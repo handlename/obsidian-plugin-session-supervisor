@@ -254,3 +254,8 @@ this.registerInterval(window.setInterval(() => { /* ... */ }, 1000));
 
 - Architectural decisions are recorded as ADRs under `doc/adr` with [`adrs`](https://github.com/joshrotenberg/adrs). Record a new decision with `adrs new "<title>"`.
 - Do not edit an accepted ADR. Replace a decision with `adrs new --supersedes <N> "<title>"`.
+
+## Terminology
+
+- Domain terminology is defined in [doc/GLOSSARY.md](doc/GLOSSARY.md). Use its canonical English terms in code, documentation, and new ADRs, and its documented Japanese labels where UI/note copy is in Japanese.
+- **Transitional note:** Until Phase 2 aligns code, schemas, and note formats, treat `doc/GLOSSARY.md` as the target vocabulary and check its **Current / Deprecated Aliases** column and [skill/references/state-schema.md](skill/references/state-schema.md) before reading or writing live `state.json` or vault notes.
