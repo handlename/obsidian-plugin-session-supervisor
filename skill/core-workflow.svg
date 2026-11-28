@@ -43,7 +43,7 @@
     <text x="696" y="317">Question copied into the note</text>
     <text x="260" y="405">sv verifies the branch or files via an observer subagent</text>
     <text x="260" y="493">Worker kept for follow-ups</text>
-    <text x="260" y="581">Workers archived</text>
+    <text x="260" y="581">Workers terminated</text>
   </g>
 
   <line x1="16" y1="624" x2="824" y2="624" stroke="#d8dee4" stroke-width="1"/>

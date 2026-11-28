@@ -1,6 +1,6 @@
 # `## Follow-ups` Format
 
-A worker's result can be verified while work remains for the user, such as reviewing the PR it opened. Rules under `## Follow-ups` in `<dir>/CLAUDE.md` turn each newly verified PR into a follow-up user action (`follow_up: {rule, url, done}`, see [state-schema.md](state-schema.md)). The script parses the section with `parse_follow_ups(text)` and reports every problem with its line number. `setup` writes a commented-out example into a new `CLAUDE.md`; it never overwrites an existing one.
+A worker's result can be verified while work remains for the user, such as reviewing the PR it opened. Rules under `## Follow-ups` in `<dir>/CLAUDE.md` turn each newly verified PR into a follow-up user action (`follow_up: {rule, url, close_on}`, see [state-schema.md](state-schema.md)). The script parses the section with `parse_follow_ups(text)` and reports every problem with its line number. `setup` writes a commented-out example into a new `CLAUDE.md`; it never overwrites an existing one.
 
 ## Example
 
@@ -10,10 +10,10 @@ A worker's result can be verified while work remains for the user, such as revie
 ### review-pr
 - on: pr
 - text: Review {label}
-- done: pr_closed
+- close_on: pr_closed
 ```
 
-With this rule, a verified PR `https://github.com/org/repo-a/pull/42` gets the user action "Review org/repo-a#42". The task stays `needs_user` until the follow-up is removed, then `commit` archives it. While a worker of the task is observed `running`, the follow-up does not make it `needs_user` ([state-schema.md](state-schema.md), Derivation).
+With this rule, a verified PR `https://github.com/org/repo-a/pull/42` gets the user action "Review org/repo-a#42". The task stays `needs_user` until the follow-up is removed, then `commit` moves it to `history[]` once confirmed. While a worker of the task is observed `running`, the follow-up does not make it `needs_user` ([state-schema.md](state-schema.md), Derivation).
 
 ## Rules
 
@@ -21,13 +21,13 @@ With this rule, a verified PR `https://github.com/org/repo-a/pull/42` gets the u
 - Exactly one `## Follow-ups` line. None means "no follow-ups" and is not an error. Two or more is an error.
 - The section runs until the next `## ` or `# ` heading, or the end of the file. Its first non-empty line must be a `### ` heading.
 - `### <rule-id>`: matches `^[a-z0-9][a-z0-9-]{0,31}$` and is unique.
-- Under each `###`, only empty lines and `- <key>: <value>` lines are allowed. The keys are `on`, `text`, and `done`, each exactly once. An unknown key, a duplicate, a missing key, or any other line is an error.
+- Under each `###`, only empty lines and `- <key>: <value>` lines are allowed. The keys are `on`, `text`, and `close_on`, each exactly once. An unknown key, a duplicate, a missing key, or any other line is an error.
 
 | Key | Value |
 | :--- | :--- |
 | `on` | `pr`: the rule applies to every `pr` artifact newly recorded after verification. |
 | `text` | The user action's description. Not empty, 200 characters or fewer. The only placeholders are `{label}` and `{url}`. |
-| `done` | `pr_closed`: also removed when the PR is merged or closed (checked by the `pr-state` observer at the start of a user turn). `manual`: removed only when the user says it is done. |
+| `close_on` | `pr_closed`: also removed when the PR is merged or closed (checked by the `pr-state` observer at the start of a user turn). `manual`: removed only when the user says it is done. |
 
 ## Substitution
 
@@ -38,7 +38,7 @@ With this rule, a verified PR `https://github.com/org/repo-a/pull/42` gets the u
 ## Errors
 
 - Every error is reported as `CLAUDE.md:<line>: <message>`, all at once.
-- While there is any error, no rule applies: no follow-up is created, and verification, archiving, and push decisions continue as usual.
+- While there is any error, no rule applies: no follow-up is created, and verification, termination, and push decisions continue as usual.
 
 Validate after every edit (the Capability check, [capability-check.md](capability-check.md) step 7, also runs this once per session):
 

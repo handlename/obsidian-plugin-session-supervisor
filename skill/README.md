@@ -84,14 +84,14 @@ graph TD
     E -->|You answer in the note| C
     D -->|done| F[sv verifies the branch or files via an observer subagent]
     F --> G[Worker kept for follow-ups]
-    G -->|You confirm the task complete| H[Workers archived]
+    G -->|You confirm the task complete| H[Workers terminated]
 "
 
 1. **Delegate**: set a task note (tagged `supervised`) to `status: backlog`, `assignee: agent`, or ask `sv-chat`. The note's `## 概要` is the request.
 2. **Dispatch**: `sv` picks the target directory (cloning a repository or creating a work directory when needed) and starts one worker per directory. Write the task's done criteria under `## 完了条件` of the note: `launch-plan` refuses to start a worker whose brief leaves out any of its lines.
 3. **Answer**: a worker's questions appear as user actions under `## アクション` of the note. The agents resolve what they can themselves and ask you only for your decisions and for what no session may do (a trust dialog, a tool approval, a sign-in). Answer there, or directly in the worker's terminal. Write further requests to the agent as `### @agent` headings. Check `- [ ] 完了にする` under an action to tell `sv` it is done; `sv` moves it to 完了 right away, even while you hold the note.
 4. **Verify**: when a worker reports `done`, `sv` checks its commit or result files through an observer subagent and records them under `## 成果物` and `## 完了報告`. A result that fails the check goes back to the worker to fix; it reaches you only when the worker cannot fix it.
-5. **Close**: the worker stays open for follow-ups. Once you confirm the task complete in the note (or cancel it), `sv` archives its workers.
+5. **Complete**: the worker stays open for follow-ups. Once you confirm the task complete in the note (or cancel it), `sv` terminates its workers.
 
 Push and pull request creation happen only when the request or a later message explicitly allows it.
 
@@ -99,7 +99,7 @@ Push and pull request creation happen only when the request or a later message e
 
 ## 5. Projects
 
-Tasks can be grouped into a **project**: a context document (a GitHub issue or a Notion page), a project directory under `work_root`, and a read-only **project manager** session (`p-NNNN`). The manager reviews each project worker's verified result (the worker is archived only after its approval), answers workers' questions, and proposes redo work and new tasks. A proposed task starts only after you approve it. A question about one task appears only in that task's note (asked by its worker, or by the manager when the task has no running worker); the project note gets only project-level questions and the knowledge (`## 知見`) learned from the tasks. When you edit the project note (for example `## 概要` or `## 知見`) and leave it for a minute, the manager is told to read the changed sections again. The project note shows its own tasks on a kanban split by assignee.
+Tasks can be grouped into a **project**: a context document (a GitHub issue or a Notion page), a project directory under `work_root`, and a read-only **project manager** session (`p-NNNN`). The manager reviews each project worker's verified result (the worker is terminated only after its approval), answers workers' questions, and proposes redo work and new tasks. A proposed task starts only after you approve it. A question about one task appears only in that task's note (asked by its worker, or by the manager when the task has no running worker); the project note gets only project-level questions and the knowledge (`## 知見`) learned from the tasks. When you edit the project note (for example `## 概要` or `## 知見`) and leave it for a minute, the manager is told to read the changed sections again. The project note shows its own tasks on a kanban split by assignee.
 
 ---
 

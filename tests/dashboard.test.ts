@@ -2,20 +2,20 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	dashboardLocations,
+	dashboardNote,
 	rootEntries,
-	supervisorNote,
 } from "../src/dashboard";
 
 const fixture = (name: string) =>
 	readFileSync(`skill/tests/fixtures/dashboard-${name}.md`, "utf8");
 
-describe("supervisorNote", () => {
+describe("dashboardNote", () => {
 	it.each([
 		["default", { templates: "_templates" }],
 		["root", { templates: "_templates", root: "supervisor/work" }],
 		["notemplates", {}],
 	])("matches dashboard-%s.md", (name, opts) => {
-		expect(supervisorNote(opts)).toBe(fixture(name));
+		expect(dashboardNote(opts)).toBe(fixture(name));
 	});
 });
 
@@ -32,18 +32,18 @@ describe("dashboardLocations", () => {
 		expect(dashboardLocations("# note\n")).toBeNull();
 		expect(
 			dashboardLocations(
-				`## タスク\n\n### ユーザーの番\n\n${supervisorNote({}).split("## エージェントの番")[0].replace("## ユーザーの番\n\n", "")}`,
+				`## タスク\n\n### ユーザーの番\n\n${dashboardNote({}).split("## エージェントの番")[0].replace("## ユーザーの番\n\n", "")}`,
 			),
 		).toBeNull();
 	});
 });
 
 describe("rootEntries", () => {
-	it("lists dashboards and the managed roots without one, sorted", () => {
+	it("lists dashboards and the tracked roots without one, sorted", () => {
 		const dashboards = [
 			{
 				path: "supervisor/work/Supervisor.md",
-				text: supervisorNote({ root: "supervisor/work", templates: "_t" }),
+				text: dashboardNote({ root: "supervisor/work", templates: "_t" }),
 			},
 			{ path: "notes/a.md", text: "plain" },
 		];

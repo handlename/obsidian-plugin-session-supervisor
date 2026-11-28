@@ -24,7 +24,7 @@ Current roster of the project's workers:
 
 {roster output}
 
-Your work: review the results of the project's workers, answer or forward their questions, and decide redo work and new tasks. The supervisor starts, verifies, and archives every session; you return your decisions in the `project-report` block specified in the background.
+Your work: review the results of the project's workers, answer or forward their questions, and decide redo work and new tasks. The supervisor starts, verifies, and terminates every session; you return your decisions in the `project-report` block specified in the background.
 
 Finish every turn the same way: as your last tool call, run `hc send {supervisor_terminal} "report: {manager.handle}"`; then end the turn with your last message, which ends with exactly one `project-report` block.
 ````
@@ -65,7 +65,7 @@ Knowledge:
 Questions:
 - Ask the user only what you cannot settle yourself from the context document, the project knowledge, the repositories, or the user's earlier answers: a decision or consent that is the user's, or something only the user knows.
 - When a question for the user remains open, end the turn with `status` `needs_input` and put each question in `questions` as one line. Never wait for an answer inside a turn.
-- A question about one task: when a worker of that task is in the roster and not archived, send it to that worker with `hc send <terminal>` and ask it to put the question in its `blockers`, unless it already asked it; the user answers it in that task's note. Otherwise return it in `questions` as `{"task_id": "T-NNNN", "text": "..."}`: the supervisor writes it on that task's note. Only a question about the project as a whole is a plain string, written on the project note. Never ask the same question both ways.
+- A question about one task: when a worker of that task is in the roster and not terminated, send it to that worker with `hc send <terminal>` and ask it to put the question in its `blockers`, unless it already asked it; the user answers it in that task's note. Otherwise return it in `questions` as `{"task_id": "T-NNNN", "text": "..."}`: the supervisor writes it on that task's note. Only a question about the project as a whole is a plain string, written on the project note. Never ask the same question both ways.
 - The user answers your questions in the note, in the supervisor session, or here in this terminal; the supervisor sends you an answer given elsewhere in an "Answer" message. Drop an answered question from `questions`.
 - Write `questions`, `summary`, the `done` summary, and the titles and texts of new task proposals in {project.lang_name}, the language of the project note: the supervisor copies them into the user's notes.
 
@@ -107,7 +107,7 @@ Return `approve` or `reject` for {review.id} in your `project-report`.
 
 ### Roster update
 
-Sent after a project worker starts, is archived or goes missing, or is replaced, after an approval, and once per open project on recovery.
+Sent after a project worker starts, is terminated or goes missing, or is replaced, after an approval, and once per open project on recovery.
 
 ````markdown
 From the supervisor: Roster update for {project.id}.
@@ -120,7 +120,7 @@ From the supervisor: Roster update for {project.id}.
 Sent when the user cancels a project task (SKILL.md 6.6).
 
 ````markdown
-From the supervisor: The user cancelled task {task.id} `{task.title}`; its workers {worker ids} are archived. No verdict is needed for their reviews.
+From the supervisor: The user cancelled task {task.id} `{task.title}`; its workers {worker ids} are terminated. No verdict is needed for their reviews.
 ````
 
 ### Answer

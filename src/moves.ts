@@ -1,13 +1,17 @@
 import MOVES from "./moves.json";
 
 export type Kind = "task" | "project";
-export type Guard = "held_only" | "unheld" | "done_proposed" | "not_proposed";
+export type Guard =
+	| "confirmable"
+	| "not_confirmable"
+	| "done_proposed"
+	| "not_proposed";
 
 export interface Move {
 	kind: Kind;
 	label: string;
 	from: string[];
-	managed?: boolean;
+	tracked?: boolean;
 	when?: Guard;
 	to: string;
 }
@@ -24,13 +28,12 @@ export function noteBody(text: string): string[] {
 /**
  * The `when` guards of the moves, from the note body (state_tool.py's note format).
  * A finished task shows in progress/user with only its completion ask (auto=task_done) open, or done/agent when it
- * belongs to a batch and waits for its review task; a project the manager proposes as done shows in progress/user
- * with its completion ask.
+ * belongs to a batch and waits for its batch confirmation task; a project the manager proposes as done shows in
+ * progress/user with its completion ask.
  */
-export function guards(body: string[], managed: boolean): Guards {
-	// The metadata line is right below the heading, or after one blank line (0.65.3 and later).
-	const meta = (i: number) =>
-		(body[i + 1] ?? "").trim() ? (body[i + 1] ?? "") : (body[i + 2] ?? "");
+export function guards(body: string[], tracked: boolean): Guards {
+	// The metadata line sits after one blank line below the heading.
+	const meta = (i: number) => body[i + 2] ?? "";
 	const open = body.flatMap((line, i) =>
 		/^### \[UA-\d+\] @user /.test(line) ? [meta(i)] : [],
 	);
@@ -39,7 +42,7 @@ export function guards(body: string[], managed: boolean): Guards {
 	const waiting =
 		!subtasks && open.every((m) => /^<!-- sv auto=task_done /.test(m));
 	const doneProposed =
-		managed &&
+		tracked &&
 		body.some(
 			(line) =>
 				line.startsWith("### [UA-") &&
@@ -47,17 +50,17 @@ export function guards(body: string[], managed: boolean): Guards {
 					line.includes("@user Confirm that the project is done")),
 		);
 	return {
-		held_only: managed && waiting,
-		unheld: managed && !waiting,
+		confirmable: tracked && waiting,
+		not_confirmable: tracked && !waiting,
 		done_proposed: doneProposed,
 		// A project the manager has not proposed as done can still be closed by the user (notes-scan row 14).
-		not_proposed: managed && !doneProposed,
+		not_proposed: tracked && !doneProposed,
 	};
 }
 
 export interface NoteState {
 	kind: Kind;
-	managed: boolean;
+	tracked: boolean;
 	status: string;
 	assignee: string;
 	body: string[];
@@ -65,26 +68,26 @@ export interface NoteState {
 
 export function availableMoves(note: NoteState): Move[] {
 	const now = `${note.status}/${note.assignee}`;
-	const when = guards(note.body, note.managed);
+	const when = guards(note.body, note.tracked);
 	return (MOVES as Move[]).filter(
 		(m) =>
 			m.kind === note.kind &&
 			m.from.includes(now) &&
-			(m.managed === undefined || m.managed === note.managed) &&
+			(m.tracked === undefined || m.tracked === note.tracked) &&
 			(m.when === undefined || when[m.when]),
 	);
 }
 
-export const ARCHIVE_REASON_SECTION = "アーカイブ理由";
+export const CANCEL_REASON_SECTION = "取り消し理由";
 
 /**
- * text with reason as the body of `## アーカイブ理由`: an existing one is replaced; a new one goes where state_tool keeps
+ * text with reason as the body of `## 取り消し理由`: an existing one is replaced; a new one goes where state_tool keeps
  * `## 完了報告`, before `## 関連ノート`, `## 関連資料`, or `## ログ`, else at the end. state_tool keeps sections it does not
  * know as they are.
  */
-export function withArchiveReason(text: string, reason: string): string {
+export function withCancelReason(text: string, reason: string): string {
 	const lines = text.split("\n");
-	const head = `## ${ARCHIVE_REASON_SECTION}`;
+	const head = `## ${CANCEL_REASON_SECTION}`;
 	const block = [head, "", reason.trim(), ""];
 	const start = lines.indexOf(head);
 	if (start >= 0) {

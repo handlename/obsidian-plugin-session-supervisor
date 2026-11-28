@@ -3,10 +3,10 @@ import {
 	datedFolder,
 	defaultTitle,
 	folderRoot,
-	managedRoots,
 	parentLink,
 	projectTags,
 	retag,
+	trackedRoots,
 	uidPath,
 } from "../src/project";
 
@@ -61,13 +61,13 @@ describe("project helpers", () => {
 });
 
 describe("roots for a note outside every root", () => {
-	it("lists the roots of managed notes only", () => {
+	it("lists the roots of tracked notes only", () => {
 		expect(
-			managedRoots([
-				{ folder: "supervisor/personal/2026/11", managed: true },
-				{ folder: "supervisor/work", managed: true },
-				{ folder: "supervisor/work/2026/10", managed: true },
-				{ folder: "_plugin/templater/template/supervisor", managed: false },
+			trackedRoots([
+				{ folder: "supervisor/personal/2026/11", tracked: true },
+				{ folder: "supervisor/work", tracked: true },
+				{ folder: "supervisor/work/2026/10", tracked: true },
+				{ folder: "_plugin/templater/template/supervisor", tracked: false },
 			]),
 		).toEqual(["supervisor/personal", "supervisor/work"]);
 	});

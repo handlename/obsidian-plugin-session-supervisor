@@ -5,7 +5,7 @@
       "not_proposed": false
     },
     "kind": "project",
-    "managed": true
+    "tracked": true
   },
   "project-done-proposed-ja": {
     "flags": {
@@ -13,7 +13,7 @@
       "not_proposed": false
     },
     "kind": "project",
-    "managed": true
+    "tracked": true
   },
   "project-open": {
     "flags": {
@@ -21,46 +21,30 @@
       "not_proposed": true
     },
     "kind": "project",
-    "managed": true
+    "tracked": true
   },
   "task-done-only": {
     "flags": {
-      "held_only": true,
-      "unheld": false
+      "confirmable": true,
+      "not_confirmable": false
     },
     "kind": "task",
-    "managed": true
-  },
-  "task-done-only-legacy": {
-    "flags": {
-      "held_only": true,
-      "unheld": false
-    },
-    "kind": "task",
-    "managed": true
+    "tracked": true
   },
   "task-done-st-unchecked": {
     "flags": {
-      "held_only": false,
-      "unheld": true
+      "confirmable": false,
+      "not_confirmable": true
     },
     "kind": "task",
-    "managed": true
+    "tracked": true
   },
   "task-ua-open": {
     "flags": {
-      "held_only": false,
-      "unheld": true
+      "confirmable": false,
+      "not_confirmable": true
     },
     "kind": "task",
-    "managed": true
-  },
-  "task-ua-open-legacy": {
-    "flags": {
-      "held_only": false,
-      "unheld": true
-    },
-    "kind": "task",
-    "managed": true
+    "tracked": true
   }
 }

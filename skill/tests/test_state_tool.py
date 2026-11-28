@@ -130,7 +130,7 @@ class NextStateTest(unittest.TestCase):
 
     def test_pending_worker_without_session_id_can_be_removed(self):
         cand = self.candidate()
-        nongit_task(cand, "T-0010", "w-0010", "/tmp/x", "pending", "none", session_id=None)
+        nongit_task(cand, "T-0010", "w-0010", "/tmp/x", "queued", "none", session_id=None)
         cand["workers"].append(dict(find(cand["workers"], "w-0010"), id="w-0011"))
         find(cand["tasks"], "T-0010")["worker_ids"].append("w-0011")
         cur = st.next_state(self.current, cand, NOW)
@@ -153,7 +153,7 @@ class NextStateTest(unittest.TestCase):
         cand = self.candidate()
         task = find(cand["tasks"], "T-0003")
         task["artifacts"] = [a for a in task["artifacts"] if a["kind"] not in ("pr",)]
-        find(cand["workers"], "w-0004")["intended_state"] = "archived"
+        find(cand["workers"], "w-0004")["intended_state"] = "terminated"
         self.assertRejected(cand, "lacks push_pr artifacts")
 
     def test_archive_push_pr_with_pushed_branch_url_accepted(self):
@@ -162,31 +162,31 @@ class NextStateTest(unittest.TestCase):
         task["artifacts"] = [a for a in task["artifacts"] if a["kind"] in ("branch", "commit")]
         task["user_actions"] = [ua for ua in task["user_actions"] if not ua.get("follow_up")]
         task["artifacts"][0]["url"] = "https://github.com/org/repo-a/tree/hn/uploader-retry-x1"
-        find(cand["workers"], "w-0004")["intended_state"] = "archived"
+        find(cand["workers"], "w-0004")["intended_state"] = "terminated"
         st.next_state(self.current, cand, NOW)
 
     def test_archive_commit_without_artifacts_rejected(self):
         git_task(self.current, "T-0020", "w-0020")
         cand = self.candidate()
         push_decision(cand, "T-0020")
-        find(cand["workers"], "w-0020")["intended_state"] = "archived"
+        find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         self.assertRejected(cand, "lacks commit artifacts")
 
     def test_archive_files_without_file_rejected(self):
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "idle")
         cand = self.candidate()
-        find(cand["workers"], "w-0030")["intended_state"] = "archived"
+        find(cand["workers"], "w-0030")["intended_state"] = "terminated"
         self.assertRejected(cand, "lacks files artifacts")
 
-    def test_archive_without_archive_consent_rejected(self):
+    def test_archive_without_termination_consent_rejected(self):
         cand = self.candidate()
-        cand["supervisor"]["archive_consent"] = None
-        find(cand["workers"], "w-0004")["intended_state"] = "archived"
-        self.assertRejected(cand, "archive_consent")
+        cand["supervisor"]["termination_consent"] = None
+        find(cand["workers"], "w-0004")["intended_state"] = "terminated"
+        self.assertRejected(cand, "termination_consent")
 
     def test_already_archived_worker_skips_consent_check(self):
-        self.current["supervisor"]["archive_consent"] = None
-        find(self.current["workers"], "w-0004")["intended_state"] = "archived"
+        self.current["supervisor"]["termination_consent"] = None
+        find(self.current["workers"], "w-0004")["intended_state"] = "terminated"
         cand = self.candidate()
         find(cand["tasks"], "T-0003")["next_action"] = "changed"
         st.next_state(self.current, cand, NOW)
@@ -195,7 +195,7 @@ class NextStateTest(unittest.TestCase):
         git_task(self.current, "T-0020", "w-0020")
         cand = self.candidate()
         commit_artifacts(cand, "T-0020")
-        find(cand["workers"], "w-0020")["intended_state"] = "archived"
+        find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         self.assertRejected(cand, "push-decision")
         push_decision(cand, "T-0020")
         new = st.next_state(self.current, cand, NOW)
@@ -224,9 +224,9 @@ class NextStateTest(unittest.TestCase):
         new = st.next_state(new, cand, NOW)
         cand = copy.deepcopy(new)
         find(cand["tasks"], "T-0020").pop("kept")
-        find(cand["workers"], "w-0020")["intended_state"] = "archived"
+        find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         new = st.next_state(new, cand, NOW)
-        self.assertEqual(find(new["workers"], "w-0020")["intended_state"], "archived")
+        self.assertEqual(find(new["workers"], "w-0020")["intended_state"], "terminated")
 
     def test_kept_worker_needs_a_live_recorded_done(self):
         base = self.kept_candidate()
@@ -243,7 +243,7 @@ class NextStateTest(unittest.TestCase):
         cand = self.candidate()
         commit_artifacts(cand, "T-0020")
         find(cand["tasks"], "T-0020")["artifacts"][1]["url"] = COMMIT_URL
-        find(cand["workers"], "w-0020")["intended_state"] = "archived"
+        find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         return cand
 
     def test_commit_delivery_pushed_at_head_skips_push_decision(self):
@@ -276,7 +276,7 @@ class NextStateTest(unittest.TestCase):
         cand["workers"].append(sibling)
         with self.assertRaises(st.StateError) as ctx:
             st.next_state(self.current, cand, NOW)
-        self.assertIn("worker w-0021: commit delivery archive requires a push-decision", str(ctx.exception))
+        self.assertIn("worker w-0021: commit delivery termination requires a push-decision", str(ctx.exception))
         self.assertNotIn("worker w-0020: commit delivery", str(ctx.exception))
 
     def test_commit_delivery_pr_between_branch_and_commit_fails_closed(self):
@@ -285,33 +285,33 @@ class NextStateTest(unittest.TestCase):
         self.assertRejected(cand, "push-decision")
 
     def test_commit_delivery_stays_needs_user_after_archive(self):
-        git_task(self.current, "T-0020", "w-0020", intended="archived", observed="idle")
+        git_task(self.current, "T-0020", "w-0020", intended="terminated", observed="idle")
         commit_artifacts(self.current, "T-0020")
         push_decision(self.current, "T-0020")
         cand = self.candidate()
-        find(cand["workers"], "w-0020")["observed_state"] = "archived"
+        find(cand["workers"], "w-0020")["observed_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "needs_user")
         self.assertIn("w-0020", [w["id"] for w in new["workers"]])
 
     def test_removing_push_decision_after_archive_moves_task(self):
-        git_task(self.current, "T-0020", "w-0020", intended="archived", observed="archived")
+        git_task(self.current, "T-0020", "w-0020", intended="terminated", observed="terminated")
         commit_artifacts(self.current, "T-0020")
         push_decision(self.current, "T-0020")
         cand = self.candidate()
-        find(cand["tasks"], "T-0020")["user_actions"] = []
+        find(cand["tasks"], "T-0020").update(user_actions=[], confirmed={"at": NOW})
         new = st.next_state(self.current, cand, NOW)
         self.assertNotIn("T-0020", [t["id"] for t in new["tasks"]])
         self.assertNotIn("w-0020", [w["id"] for w in new["workers"]])
-        self.assertEqual(new["archived"][0]["id"], "T-0020")
-        self.assertEqual(new["archived"][0]["archived_at"], NOW)
+        self.assertEqual(new["history"][0]["id"], "T-0020")
+        self.assertEqual(new["history"][0]["archived_at"], NOW)
 
     def test_removing_push_decision_while_archive_refused_accepted(self):
-        git_task(self.current, "T-0020", "w-0020", intended="archived", observed="idle")
+        git_task(self.current, "T-0020", "w-0020", intended="terminated", observed="idle")
         commit_artifacts(self.current, "T-0020")
         push_decision(self.current, "T-0020")
         cand = self.candidate()
-        find(cand["tasks"], "T-0020")["user_actions"] = []
+        find(cand["tasks"], "T-0020").update(user_actions=[], confirmed={"at": NOW})
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "running")
 
@@ -335,36 +335,37 @@ class NextStateTest(unittest.TestCase):
     def test_status_derivation(self):
         cand = self.candidate()
         nongit_task(cand, "T-0040", "w-0040", "/d/run", "running", "running")
-        cand["workers"].append(dict(find(cand["workers"], "w-0040"), id="w-0041", cwd="/d/pend", intended_state="pending", observed_state="none", session_id=None))
+        cand["workers"].append(dict(find(cand["workers"], "w-0040"), id="w-0041", cwd="/d/pend", intended_state="queued", observed_state="none", session_id=None))
         find(cand["tasks"], "T-0040")["worker_ids"].append("w-0041")
-        nongit_task(cand, "T-0041", "w-0042", "/d/wait", "pending", "none", session_id=None)
-        nongit_task(cand, "T-0042", "w-0043", "/d/done", "archived", "archived")
-        find(cand["tasks"], "T-0042")["artifacts"] = [{"kind": "file", "path": "/d/done/out.txt"}]
+        nongit_task(cand, "T-0041", "w-0042", "/d/wait", "queued", "none", session_id=None)
+        nongit_task(cand, "T-0042", "w-0043", "/d/done", "terminated", "terminated")
+        find(cand["tasks"], "T-0042").update(artifacts=[{"kind": "file", "path": "/d/done/out.txt"}], confirmed={"at": NOW})
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0003")["status"], "needs_user")
         self.assertEqual(find(new["tasks"], "T-0040")["status"], "running")
         self.assertEqual(find(new["tasks"], "T-0041")["status"], "waiting")
         self.assertNotIn("T-0042", [t["id"] for t in new["tasks"]])
-        self.assertEqual(new["archived"][0]["id"], "T-0042")
+        self.assertEqual(new["history"][0]["id"], "T-0042")
 
     def test_intended_archived_observed_idle_does_not_move(self):
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "idle")
         cand = self.candidate()
         find(cand["tasks"], "T-0030")["artifacts"] = [{"kind": "file", "path": "/data/x/a.txt"}]
-        find(cand["workers"], "w-0030")["intended_state"] = "archived"
+        find(cand["workers"], "w-0030")["intended_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0030")["status"], "running")
 
     def test_archived_truncated_to_20(self):
-        self.current["archived"] = [{"id": f"T-9{i:03d}", "title": "x", "artifacts": [], "archived_at": NOW} for i in range(20)]
-        nongit_task(self.current, "T-0030", "w-0030", "/data/x", "archived", "idle")
+        self.current["history"] = [{"id": f"T-9{i:03d}", "title": "x", "artifacts": [], "archived_at": NOW} for i in range(20)]
+        nongit_task(self.current, "T-0030", "w-0030", "/data/x", "terminated", "idle")
         find(self.current["tasks"], "T-0030")["artifacts"] = [{"kind": "file", "path": "/data/x/a.txt"}]
         cand = self.candidate()
-        find(cand["workers"], "w-0030")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0030")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0030")["observed_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
-        self.assertEqual(len(new["archived"]), 20)
-        self.assertEqual(new["archived"][0]["id"], "T-0030")
-        self.assertEqual(new["archived"][-1]["id"], "T-9018")
+        self.assertEqual(len(new["history"]), 20)
+        self.assertEqual(new["history"][0]["id"], "T-0030")
+        self.assertEqual(new["history"][-1]["id"], "T-9018")
 
     def test_last_report_shapes(self):
         cand = self.candidate()
@@ -376,10 +377,10 @@ class NextStateTest(unittest.TestCase):
         self.assertRejected(cand, "requires error")
 
     def test_waiting_nongit_task_gets_start_action_when_cwd_frees(self):
-        nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "archived", "idle")
+        nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "terminated", "idle")
         find(self.current["tasks"], "T-0005")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/a.txt"}]
         cand = self.candidate()
-        find(cand["workers"], "w-0006")["observed_state"] = "archived"
+        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         task = find(new["tasks"], "T-0004")
         self.assertEqual(task["status"], "needs_user")
@@ -391,7 +392,7 @@ class NextStateTest(unittest.TestCase):
         self.assertEqual(len(find(again["tasks"], "T-0004")["user_actions"]), 1)
         find(self.current["tasks"], "T-0004")["request"] = "Fix the release notes"
         cand = self.candidate()
-        find(cand["workers"], "w-0006")["observed_state"] = "archived"
+        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         ua = find(st.next_state(self.current, cand, NOW)["tasks"], "T-0004")["user_actions"][0]
         self.assertIn("send any message", ua["description"])
 
@@ -417,10 +418,11 @@ class NextStateTest(unittest.TestCase):
 
     def test_waiting_start_action_cleared_on_start_and_task_archives(self):
         # Start the waiting worker after the auto action, then finish it.
-        nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "archived", "idle")
+        nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "terminated", "idle")
         find(self.current["tasks"], "T-0005")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/a.txt"}]
         cand = self.candidate()
-        find(cand["workers"], "w-0006")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0005")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         state = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(state["tasks"], "T-0004")["status"], "needs_user")
 
@@ -434,20 +436,22 @@ class NextStateTest(unittest.TestCase):
 
         cand = copy.deepcopy(state)
         find(cand["tasks"], "T-0004")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/b.txt"}]
-        find(cand["workers"], "w-0007")["intended_state"] = "archived"
+        find(cand["workers"], "w-0007")["intended_state"] = "terminated"
         state = st.next_state(state, cand, NOW)
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0007")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0004")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0007")["observed_state"] = "terminated"
         state = st.next_state(state, cand, NOW)
         self.assertNotIn("T-0004", [t["id"] for t in state["tasks"]])
-        self.assertEqual(state["archived"][0]["id"], "T-0004")
+        self.assertEqual(state["history"][0]["id"], "T-0004")
 
     def test_waiting_start_action_on_every_waiting_task_then_cleared_for_the_rest(self):
-        nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "archived", "idle")
+        nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "terminated", "idle")
         find(self.current["tasks"], "T-0005")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/a.txt"}]
-        nongit_task(self.current, "T-0006", "w-0008", "/Users/handlename/notes", "pending", "none", session_id=None)
+        nongit_task(self.current, "T-0006", "w-0008", "/Users/handlename/notes", "queued", "none", session_id=None)
         cand = self.candidate()
-        find(cand["workers"], "w-0006")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0005")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         state = st.next_state(self.current, cand, NOW)
         self.assertEqual(len(find(state["tasks"], "T-0004")["user_actions"]), 1)
         self.assertEqual(len(find(state["tasks"], "T-0006")["user_actions"]), 1)
@@ -468,8 +472,8 @@ class NextStateTest(unittest.TestCase):
             lambda c: c["workers"].append(7),
             lambda c: c["tasks"][0].update(id=["T"]),
             lambda c: c["tasks"][0].update(worker_ids="w-0004"),
-            lambda c: c["supervisor"].update(archive_consent="yes"),
-            lambda c: c["archived"][0].update(artifacts={"kind": "pr"}),
+            lambda c: c["supervisor"].update(termination_consent="yes"),
+            lambda c: c["history"][0].update(artifacts={"kind": "pr"}),
         ]
         for mutate in mutations:
             cand = self.candidate()
@@ -481,13 +485,13 @@ class NextStateTest(unittest.TestCase):
         nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "running", "idle")
         cand = self.candidate()
         find(cand["tasks"], "T-0005")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/a.txt"}]
-        find(cand["workers"], "w-0006")["intended_state"] = "archived"
+        find(cand["workers"], "w-0006")["intended_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0004")["user_actions"], [])
         self.assertTrue(st.cwd_busy(new, "/Users/handlename/notes"))
 
     def test_worktree_refused_git_task_needs_user_then_waits(self):
-        git_task(self.current, "T-0050", "w-0050", intended="pending", observed="none")
+        git_task(self.current, "T-0050", "w-0050", intended="queued", observed="none")
         w = find(self.current["workers"], "w-0050")
         w["session_id"] = None
         cand = self.candidate()
@@ -533,14 +537,14 @@ class NextStateTest(unittest.TestCase):
         # records observed archived without a user action or artifacts.
         git_task(self.current, "T-0020", "w-0020", intended="running", observed="idle")
         cand = self.candidate()
-        find(cand["workers"], "w-0020")["observed_state"] = "archived"
+        find(cand["workers"], "w-0020")["observed_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "needs_user")
         self.assertIn("w-0020", [w["id"] for w in new["workers"]])
-        self.assertNotIn("T-0020", [s["id"] for s in new["archived"]])
+        self.assertNotIn("T-0020", [s["id"] for s in new["history"]])
 
         cand = copy.deepcopy(new)
-        find(cand["workers"], "w-0020")["intended_state"] = "archived"
+        find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         commit_artifacts(cand, "T-0020")
         with self.assertRaises(st.StateError) as ctx:
             st.next_state(new, cand, NOW)
@@ -550,15 +554,16 @@ class NextStateTest(unittest.TestCase):
         self.assertEqual(find(verified["tasks"], "T-0020")["status"], "needs_user")
 
         cand = copy.deepcopy(verified)
-        find(cand["tasks"], "T-0020")["user_actions"] = []
+        find(cand["tasks"], "T-0020").update(user_actions=[], confirmed={"at": NOW})
         done = st.next_state(verified, cand, NOW)
-        self.assertEqual(done["archived"][0]["id"], "T-0020")
-        self.assertEqual(len(done["archived"][0]["artifacts"]), 2)
+        self.assertEqual(done["history"][0]["id"], "T-0020")
+        self.assertEqual(len(done["history"][0]["artifacts"]), 2)
 
     def test_external_archive_of_pending_worker_is_not_done(self):
-        nongit_task(self.current, "T-0030", "w-0030", "/data/x", "pending", "none", session_id=None)
+        nongit_task(self.current, "T-0030", "w-0030", "/data/x", "queued", "none", session_id=None)
         cand = self.candidate()
-        find(cand["workers"], "w-0030")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0030")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0030")["observed_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0030")["status"], "needs_user")
 
@@ -579,7 +584,7 @@ class NextStateTest(unittest.TestCase):
         new = st.next_state(self.current, cand, NOW)
         self.assertNotIn("T-0004", [t["id"] for t in new["tasks"]])
         self.assertNotIn("w-0007", [w["id"] for w in new["workers"]])
-        self.assertEqual(new["archived"][0], {"id": "T-0004", "title": "Tidy notes folder", "request": "~/notes の重複ファイルを整理して",
+        self.assertEqual(new["history"][0], {"id": "T-0004", "title": "Tidy notes folder", "request": "~/notes の重複ファイルを整理して",
                                               "artifacts": [], "archived_at": NOW, "cancelled": True, "reason": "no longer needed"})
 
     def test_cancel_waits_for_archive_observed_without_artifact_or_push_checks(self):
@@ -589,35 +594,36 @@ class NextStateTest(unittest.TestCase):
         for tid, wid in (("T-0020", "w-0020"), ("T-0030", "w-0030")):
             find(cand["tasks"], tid)["cancel"] = {"at": NOW, "reason": "failed"}
             find(cand["tasks"], tid)["user_actions"].append({"id": "UA-0" + wid[-3:], "description": "Answer the approval", "since": NOW})
-            find(cand["workers"], wid)["intended_state"] = "archived"
+            find(cand["workers"], wid)["intended_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "needs_user")
         self.assertTrue(st.cwd_busy(new, "/data/x"))
         cand = copy.deepcopy(new)
         for wid in ("w-0020", "w-0030"):
-            find(cand["workers"], wid)["observed_state"] = "archived"
+            find(cand["workers"], wid)["observed_state"] = "terminated"
         done = st.next_state(new, cand, NOW)
         self.assertEqual([t["id"] for t in done["tasks"]], ["T-0003", "T-0004"])
-        self.assertEqual({s["id"] for s in done["archived"][:2]}, {"T-0020", "T-0030"})
-        self.assertTrue(all(s["cancelled"] and s["reason"] == "failed" for s in done["archived"][:2]))
+        self.assertEqual({s["id"] for s in done["history"][:2]}, {"T-0020", "T-0030"})
+        self.assertTrue(all(s["cancelled"] and s["reason"] == "failed" for s in done["history"][:2]))
 
-    def test_cancel_still_requires_archive_consent(self):
+    def test_cancel_still_requires_termination_consent(self):
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "idle")
         cand = self.candidate()
-        cand["supervisor"]["archive_consent"] = None
+        cand["supervisor"]["termination_consent"] = None
         find(cand["tasks"], "T-0030")["cancel"] = {"at": NOW, "reason": "x"}
-        find(cand["workers"], "w-0030")["intended_state"] = "archived"
-        self.assertRejected(cand, "archive_consent")
+        find(cand["workers"], "w-0030")["intended_state"] = "terminated"
+        self.assertRejected(cand, "termination_consent")
 
     def test_cancelled_waiting_task_gets_no_start_action(self):
-        nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "archived", "idle")
+        nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "terminated", "idle")
         find(self.current["tasks"], "T-0005")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/a.txt"}]
         nongit_task(self.current, "T-0006", "w-0008", "/Users/handlename/notes", "running", "idle")
         cand = self.candidate()
-        find(cand["workers"], "w-0006")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0005")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         state = st.next_state(self.current, cand, NOW)
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0008")["intended_state"] = "archived"
+        find(cand["workers"], "w-0008")["intended_state"] = "terminated"
         find(cand["tasks"], "T-0006")["cancel"] = {"at": NOW, "reason": "x"}
         find(cand["tasks"], "T-0004")["cancel"] = {"at": NOW, "reason": "x"}
         find(cand["tasks"], "T-0004")["user_actions"] = [
@@ -625,7 +631,7 @@ class NextStateTest(unittest.TestCase):
         state = st.next_state(state, cand, NOW)
         self.assertNotIn("T-0004", [t["id"] for t in state["tasks"]])
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0008")["observed_state"] = "archived"
+        find(cand["workers"], "w-0008")["observed_state"] = "terminated"
         state = st.next_state(state, cand, NOW)
         self.assertEqual([t["id"] for t in state["tasks"]], ["T-0003"])
 
@@ -635,18 +641,18 @@ class NextStateTest(unittest.TestCase):
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "missing")
         cand = self.candidate()
         find(cand["tasks"], "T-0030")["cancel"] = {"at": NOW, "reason": "session lost"}
-        find(cand["workers"], "w-0030")["intended_state"] = "archived"
+        find(cand["workers"], "w-0030")["intended_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertNotIn("T-0030", [t["id"] for t in new["tasks"]])
-        self.assertEqual(new["archived"][0]["id"], "T-0030")
-        self.assertTrue(new["archived"][0]["cancelled"])
+        self.assertEqual(new["history"][0]["id"], "T-0030")
+        self.assertTrue(new["history"][0]["cancelled"])
         self.assertFalse(st.cwd_busy(new, "/data/x"))
 
     def test_replacement_worker_finishes_task_with_missing_worker(self):
         # Re-review C3: the old missing worker is given up (intended archived) and a new worker completes.
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "missing")
         cand = self.candidate()
-        find(cand["workers"], "w-0030")["intended_state"] = "archived"
+        find(cand["workers"], "w-0030")["intended_state"] = "terminated"
         cand["workers"].append(dict(find(cand["workers"], "w-0030"), id="w-0031", session_id="sess_31",
                                     intended_state="running", observed_state="running"))
         find(cand["tasks"], "T-0030")["worker_ids"].append("w-0031")
@@ -654,42 +660,43 @@ class NextStateTest(unittest.TestCase):
         state = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(state["tasks"], "T-0030")["status"], "running")
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0031")["intended_state"] = "archived"
+        find(cand["workers"], "w-0031")["intended_state"] = "terminated"
         state = st.next_state(state, cand, NOW)
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0031")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0030")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0031")["observed_state"] = "terminated"
         state = st.next_state(state, cand, NOW)
         self.assertNotIn("T-0030", [t["id"] for t in state["tasks"]])
-        self.assertEqual(state["archived"][0]["id"], "T-0030")
+        self.assertEqual(state["history"][0]["id"], "T-0030")
 
-    def test_verifying_external_archive_needs_no_archive_consent(self):
+    def test_verifying_external_archive_needs_no_termination_consent(self):
         # Re-review A2: the user archived the worker; recording it needs no consent.
-        self.current["supervisor"]["archive_consent"] = None
-        git_task(self.current, "T-0020", "w-0020", intended="running", observed="archived")
+        self.current["supervisor"]["termination_consent"] = None
+        git_task(self.current, "T-0020", "w-0020", intended="running", observed="terminated")
         cand = self.candidate()
-        find(cand["workers"], "w-0020")["intended_state"] = "archived"
+        find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         commit_artifacts(cand, "T-0020")
         push_decision(cand, "T-0020")
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "needs_user")
 
-    def test_cancel_after_external_archive_needs_no_archive_consent(self):
+    def test_cancel_after_external_archive_needs_no_termination_consent(self):
         # Re-review B: cancel a task whose worker the user archived in the app.
-        self.current["supervisor"]["archive_consent"] = None
-        git_task(self.current, "T-0020", "w-0020", intended="running", observed="archived")
+        self.current["supervisor"]["termination_consent"] = None
+        git_task(self.current, "T-0020", "w-0020", intended="running", observed="terminated")
         cand = self.candidate()
         find(cand["tasks"], "T-0020")["cancel"] = {"at": NOW, "reason": "abandoned"}
-        find(cand["workers"], "w-0020")["intended_state"] = "archived"
+        find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
-        self.assertEqual(new["archived"][0]["id"], "T-0020")
-        self.assertTrue(new["archived"][0]["cancelled"])
+        self.assertEqual(new["history"][0]["id"], "T-0020")
+        self.assertTrue(new["history"][0]["cancelled"])
 
     def test_replace_missing_commit_worker_without_artifacts(self):
         # Re-review 2 C2: the missing worker is given up in the same candidate that adds its replacement.
-        self.current["supervisor"]["archive_consent"] = None
+        self.current["supervisor"]["termination_consent"] = None
         git_task(self.current, "T-0020", "w-0020", intended="running", observed="missing")
         cand = self.candidate()
-        find(cand["workers"], "w-0020")["intended_state"] = "archived"
+        find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         cand["workers"].append(dict(find(cand["workers"], "w-0020"), id="w-0021", session_id="sess_21",
                                     intended_state="running", observed_state="running"))
         find(cand["tasks"], "T-0020")["worker_ids"].append("w-0021")
@@ -700,7 +707,7 @@ class NextStateTest(unittest.TestCase):
         # Re-review 2 C2b.
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "missing")
         cand = self.candidate()
-        find(cand["workers"], "w-0030")["intended_state"] = "archived"
+        find(cand["workers"], "w-0030")["intended_state"] = "terminated"
         cand["workers"].append(dict(find(cand["workers"], "w-0030"), id="w-0031", session_id="sess_31",
                                     intended_state="running", observed_state="running"))
         find(cand["tasks"], "T-0030")["worker_ids"].append("w-0031")
@@ -708,51 +715,52 @@ class NextStateTest(unittest.TestCase):
         self.assertEqual(find(new["tasks"], "T-0030")["status"], "running")
         self.assertTrue(st.cwd_busy(new, "/data/x"))
 
-    def test_cancel_missing_worker_without_archive_consent(self):
+    def test_cancel_missing_worker_without_termination_consent(self):
         # Re-review 2 D.
-        self.current["supervisor"]["archive_consent"] = None
+        self.current["supervisor"]["termination_consent"] = None
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "missing")
         cand = self.candidate()
         find(cand["tasks"], "T-0030")["cancel"] = {"at": NOW, "reason": "session lost"}
-        find(cand["workers"], "w-0030")["intended_state"] = "archived"
+        find(cand["workers"], "w-0030")["intended_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
-        self.assertTrue(new["archived"][0]["cancelled"])
+        self.assertTrue(new["history"][0]["cancelled"])
 
     def test_running_worker_archive_still_requires_consent_and_artifacts(self):
-        self.current["supervisor"]["archive_consent"] = None
+        self.current["supervisor"]["termination_consent"] = None
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "idle")
         cand = self.candidate()
-        find(cand["workers"], "w-0030")["intended_state"] = "archived"
+        find(cand["workers"], "w-0030")["intended_state"] = "terminated"
         self.assertRejected(cand, "lacks files artifacts")
         find(cand["tasks"], "T-0030")["artifacts"] = [{"kind": "file", "path": "/data/x/out.txt"}]
-        self.assertRejected(cand, "archive_consent")
+        self.assertRejected(cand, "termination_consent")
 
     def test_only_missing_archived_workers_do_not_finish_task(self):
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "missing")
         cand = self.candidate()
-        find(cand["workers"], "w-0030")["intended_state"] = "archived"
+        find(cand["workers"], "w-0030")["intended_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0030")["status"], "needs_user")
-        self.assertNotIn("T-0030", [s["id"] for s in new["archived"]])
+        self.assertNotIn("T-0030", [s["id"] for s in new["history"]])
         self.assertFalse(st.cwd_busy(new, "/data/x"))
 
     def test_missing_archived_plus_archived_replacement_completes(self):
-        nongit_task(self.current, "T-0030", "w-0030", "/data/x", "archived", "missing")
+        nongit_task(self.current, "T-0030", "w-0030", "/data/x", "terminated", "missing")
         cand = self.candidate()
         cand["workers"].append(dict(find(cand["workers"], "w-0030"), id="w-0031", session_id="sess_31",
-                                    intended_state="archived", observed_state="idle"))
+                                    intended_state="terminated", observed_state="idle"))
         find(cand["tasks"], "T-0030")["worker_ids"].append("w-0031")
         find(cand["tasks"], "T-0030")["artifacts"] = [{"kind": "file", "path": "/data/x/out.txt"}]
         state = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(state["tasks"], "T-0030")["status"], "running")
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0031")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0030")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0031")["observed_state"] = "terminated"
         state = st.next_state(state, cand, NOW)
-        self.assertEqual(state["archived"][0]["id"], "T-0030")
-        self.assertNotIn("cancelled", state["archived"][0])
+        self.assertEqual(state["history"][0]["id"], "T-0030")
+        self.assertNotIn("cancelled", state["history"][0])
 
     def pending_push(self):
-        git_task(self.current, "T-0020", "w-0020", intended="archived", observed="archived")
+        git_task(self.current, "T-0020", "w-0020", intended="terminated", observed="terminated")
         commit_artifacts(self.current, "T-0020")
         push_decision(self.current, "T-0020")
 
@@ -764,7 +772,7 @@ class NextStateTest(unittest.TestCase):
             task["push_consent"]["message"] = message
         task["user_actions"] = []
         cand["workers"].append(dict(find(cand["workers"], "w-0020"), id="w-0021", session_id=None, delivery="push_pr",
-                                    worktree_path=None, intended_state="pending", observed_state="none"))
+                                    worktree_path=None, intended_state="queued", observed_state="none"))
         task["worker_ids"].append("w-0021")
         return cand
 
@@ -822,7 +830,7 @@ class NextStateTest(unittest.TestCase):
         find(cand["workers"], "w-0020")["last_report"] = {"message_ref": "m1", "status": "done", "summary": "s",
                                                            "next_action": "", "at": NOW}
         cand["workers"].append(dict(find(cand["workers"], "w-0020"), id="w-0021", session_id=None, delivery="push_pr",
-                                    worktree_path=None, intended_state="pending", observed_state="none"))
+                                    worktree_path=None, intended_state="queued", observed_state="none"))
         task["worker_ids"].append("w-0021")
         st.next_state(self.current, cand, NOW)
 
@@ -858,16 +866,17 @@ class NextStateTest(unittest.TestCase):
         self.assertEqual(find(state["tasks"], "T-0020")["status"], "running")
         cand = copy.deepcopy(state)
         find(cand["tasks"], "T-0020")["artifacts"].append({"kind": "pr", "url": "https://github.com/org/a/pull/7"})
-        find(cand["workers"], "w-0021")["intended_state"] = "archived"
+        find(cand["workers"], "w-0021")["intended_state"] = "terminated"
         state = st.next_state(state, cand, NOW)
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0021")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0020")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0021")["observed_state"] = "terminated"
         state = st.next_state(state, cand, NOW)
         self.assertNotIn("T-0020", [t["id"] for t in state["tasks"]])
-        self.assertEqual(state["archived"][0]["id"], "T-0020")
+        self.assertEqual(state["history"][0]["id"], "T-0020")
 
     def test_reuse_push_worker_flow(self):
-        git_task(self.current, "T-0020", "w-0020", intended="archived", observed="idle")
+        git_task(self.current, "T-0020", "w-0020", intended="terminated", observed="idle")
         commit_artifacts(self.current, "T-0020")
         push_decision(self.current, "T-0020")
         find(self.current["tasks"], "T-0020")["user_actions"].append(
@@ -881,52 +890,45 @@ class NextStateTest(unittest.TestCase):
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "running")
 
     def test_archived_stub_push_flow(self):
-        self.current["archived"].insert(0, {"id": "T-0019", "title": "old", "archived_at": NOW, "artifacts": [
+        self.current["history"].insert(0, {"id": "T-0019", "title": "old", "archived_at": NOW, "artifacts": [
             {"kind": "branch", "label": "a", "ref": "/repo/a#claude/license-x1"},
             {"kind": "commit", "label": "a", "ref": "abc123"},
         ]})
         cand = self.candidate()
-        git_task(cand, "T-0060", "w-0060", delivery="push_pr", intended="pending", observed="none")
+        git_task(cand, "T-0060", "w-0060", delivery="push_pr", intended="queued", observed="none")
         task = find(cand["tasks"], "T-0060")
         task["request"] = "T-0019 の claude/license-x1 を push して PR を作ってよい"
         task["push_consent"] = {"text": "push して PR を作ってよい", "at": NOW}
-        task["artifacts"] = copy.deepcopy(cand["archived"][0]["artifacts"])
+        task["artifacts"] = copy.deepcopy(cand["history"][0]["artifacts"])
         find(cand["workers"], "w-0060")["session_id"] = None
         state = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(state["tasks"], "T-0060")["status"], "waiting")
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0060").update(session_id="sess_60", intended_state="archived", observed_state="idle")
+        find(cand["workers"], "w-0060").update(session_id="sess_60", intended_state="terminated", observed_state="idle")
         with self.assertRaisesRegex(st.StateError, "lacks push_pr artifacts"):
             st.next_state(state, cand, NOW)
         find(cand["tasks"], "T-0060")["artifacts"].append({"kind": "pr", "url": "https://github.com/org/a/pull/8"})
         state = st.next_state(state, cand, NOW)
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0060")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0060")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0060")["observed_state"] = "terminated"
         state = st.next_state(state, cand, NOW)
-        self.assertEqual(state["archived"][0]["id"], "T-0060")
+        self.assertEqual(state["history"][0]["id"], "T-0060")
 
-    def test_followups_shape(self):
+    def test_followups_field_is_rejected(self):
+        for owner in ("task", "stub"):
+            with self.subTest(owner=owner):
+                cand = self.candidate()
+                (find(cand["tasks"], "T-0004") if owner == "task" else cand["history"][0])["followups"] = [{"text": "a", "at": NOW}]
+                self.assertRejected(cand, "followups was removed in schema_version 3")
         cand = self.candidate()
-        find(cand["tasks"], "T-0004")["followups"] = [{"text": "重複は消さずに移動して", "at": NOW}]
-        cand["archived"][1]["followups"] = [{"text": "typo をもう 1 つ直して", "at": NOW}]
-        st.next_state(self.current, cand, NOW)
-        for bad in ("x", [1], [{"text": "", "at": NOW}], [{"text": "a"}], [{"text": "a", "at": 1}]):
-            for owner in ("task", "stub"):
-                with self.subTest(bad=bad, owner=owner):
-                    cand = self.candidate()
-                    (find(cand["tasks"], "T-0004") if owner == "task" else cand["archived"][0])["followups"] = bad
-                    self.assertRejected(cand, "followups must be a list of")
-        cand = self.candidate()
-        cand["archived"][0]["request"] = ["x"]
-        self.assertRejected(cand, "archived T-0002: request must be a string")
+        cand["history"][0]["request"] = ["x"]
+        self.assertRejected(cand, "history T-0002: request must be a string")
 
     def test_request_change_accepted(self):
-        # v2: the request is the note's 概要, which the user may edit; it is no longer compared across commits.
+        # The request is the note's 概要, which the user may edit; it is no longer compared across commits.
         cand = self.candidate()
         find(cand["tasks"], "T-0004")["request"] = "~/notes を整理して"
-        st.next_state(self.current, cand, NOW)
-        cand = self.candidate()
-        find(cand["tasks"], "T-0004")["followups"] = [{"text": "~/notes を整理して", "at": NOW}]
         st.next_state(self.current, cand, NOW)
 
     def stub(self, task_id="T-0019", request="fix the LICENSE year", **extra):
@@ -934,71 +936,60 @@ class NextStateTest(unittest.TestCase):
             {"kind": "branch", "label": "a", "ref": "/repo/a#claude/license-old"},
             {"kind": "commit", "label": "a", "ref": "old111"},
             {"kind": "pr", "url": PR42},
-        ], "followups": [{"text": "年を 2026 にして", "at": NOW}]}
+        ]}
         stub.update(extra)
         return stub
 
-    def revived(self, state, followups=True):
-        git_task(state, "T-0019", "w-0019", intended="pending", observed="none")
+    def revived(self, state):
+        git_task(state, "T-0019", "w-0019", intended="queued", observed="none")
         find(state["workers"], "w-0019")["session_id"] = None
-        if followups:
-            find(state["tasks"], "T-0019")["followups"] = [{"text": "年を 2026 にして", "at": NOW}, {"text": "README も直して", "at": NOW}]
         return find(state["tasks"], "T-0019")
 
     def test_revive_stub_with_same_request(self):
-        self.current["archived"].insert(0, self.stub())
+        self.current["history"].insert(0, self.stub())
         cand = self.candidate()
         self.revived(cand)
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0019")["status"], "waiting")
-        self.assertEqual(new["archived"][0]["id"], "T-0019")
+        self.assertEqual(new["history"][0]["id"], "T-0019")
 
     def test_revive_rejected_unless_non_cancelled_stub_with_same_uid(self):
         for stub, uid in ((self.stub(uid="20261101_000000"), "20261102_000000"), (self.stub(uid="20261101_000000"), None),
                           (self.stub(cancelled=True, reason="x", uid="u"), "u")):
             with self.subTest(stub=stub, uid=uid):
                 self.current = fixture_state()
-                self.current["archived"].insert(0, stub)
+                self.current["history"].insert(0, stub)
                 cand = self.candidate()
                 self.revived(cand)["uid"] = uid
-                self.assertRejected(cand, "T-0019: id is an archived stub; revive only a non-cancelled stub with the same uid")
+                self.assertRejected(cand, "T-0019: id is a history stub; revive only a non-cancelled stub with the same uid")
         self.current = fixture_state()
-        self.current["archived"].insert(0, self.stub(request="別の依頼", uid="u"))
+        self.current["history"].insert(0, self.stub(request="別の依頼", uid="u"))
         cand = self.candidate()
         self.revived(cand)["uid"] = "u"
         st.next_state(self.current, cand, NOW)
 
     def test_rearchive_replaces_stub_and_concatenates_artifacts(self):
-        self.current["archived"].insert(0, self.stub())
+        self.current["history"].insert(0, self.stub())
         task = self.revived(self.current)
-        find(self.current["workers"], "w-0019").update(session_id="sess_19", intended_state="archived", observed_state="idle")
+        find(self.current["workers"], "w-0019").update(session_id="sess_19", intended_state="terminated", observed_state="idle")
         task["artifacts"] = [{"kind": "branch", "label": "a", "ref": "/repo/a#claude/license-new"},
                              {"kind": "commit", "label": "a", "ref": "new222"}]
         cand = self.candidate()
-        find(cand["workers"], "w-0019")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0019")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0019")["observed_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertNotIn("T-0019", [t["id"] for t in new["tasks"]])
-        stubs = [s for s in new["archived"] if s["id"] == "T-0019"]
+        stubs = [s for s in new["history"] if s["id"] == "T-0019"]
         self.assertEqual(len(stubs), 1)
-        self.assertIs(new["archived"][0], stubs[0])
+        self.assertIs(new["history"][0], stubs[0])
         refs = [a.get("ref") or a.get("url") for a in stubs[0]["artifacts"]]
         self.assertEqual(refs, ["/repo/a#claude/license-old", "old111", PR42, "/repo/a#claude/license-new", "new222"])
         self.assertEqual([a["ref"] for a in stubs[0]["artifacts"] if a["kind"] == "branch"][-1], "/repo/a#claude/license-new")
         self.assertEqual(stubs[0]["request"], "fix the LICENSE year")
-        self.assertEqual([f["text"] for f in stubs[0]["followups"]], ["年を 2026 にして", "README も直して"])
-
-    def test_stub_without_followups_has_no_followups_key(self):
-        cand = self.candidate()
-        find(cand["tasks"], "T-0004")["cancel"] = {"at": NOW, "reason": "x"}
-        new = st.next_state(self.current, cand, NOW)
-        self.assertNotIn("followups", new["archived"][0])
-        cand = self.candidate()
-        find(cand["tasks"], "T-0004").update(cancel={"at": NOW, "reason": "x"}, followups=[{"text": "やっぱり不要", "at": NOW}])
-        new = st.next_state(self.current, cand, NOW)
-        self.assertEqual(new["archived"][0]["followups"], [{"text": "やっぱり不要", "at": NOW}])
+        self.assertNotIn("followups", stubs[0])
 
     def test_revived_task_new_pr_urls_returns_only_new_pr(self):
-        self.current["archived"].insert(0, self.stub())
+        self.current["history"].insert(0, self.stub())
         cand = self.candidate()
         self.revived(cand)["artifacts"] = [{"kind": "branch", "label": "a", "ref": "/repo/a#claude/license-new"},
                                            {"kind": "commit", "label": "a", "ref": "new222"},
@@ -1009,10 +1000,10 @@ class NextStateTest(unittest.TestCase):
 
     def replace(self, cand, old_id, new_id, **successor):
         old = find(cand["workers"], old_id)
-        fresh = dict(old, id=new_id, session_id=None, intended_state="pending", observed_state="none", observed_at=None,
+        fresh = dict(old, id=new_id, session_id=None, intended_state="queued", observed_state="none", observed_at=None,
                      last_report=None)
         fresh.update(successor)
-        old.update(intended_state="archived", replaced_by=new_id)
+        old.update(intended_state="terminated", replaced_by=new_id)
         cand["workers"].append(fresh)
         find(cand["tasks"], old["task_id"])["worker_ids"].append(new_id)
         return fresh
@@ -1035,19 +1026,19 @@ class NextStateTest(unittest.TestCase):
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "waiting")
 
     def test_replace_external_archive_of_commit_worker_needs_no_push_decision_or_artifacts(self):
-        self.current["supervisor"]["archive_consent"] = None
-        git_task(self.current, "T-0020", "w-0020", intended="running", observed="archived")
+        self.current["supervisor"]["termination_consent"] = None
+        git_task(self.current, "T-0020", "w-0020", intended="running", observed="terminated")
         cand = self.candidate()
         self.replace(cand, "w-0020", "w-0021")
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "waiting")
 
-    def test_replace_still_requires_archive_consent_for_a_live_worker(self):
-        self.current["supervisor"]["archive_consent"] = None
+    def test_replace_still_requires_termination_consent_for_a_live_worker(self):
+        self.current["supervisor"]["termination_consent"] = None
         git_task(self.current, "T-0020", "w-0020", intended="running", observed="idle")
         cand = self.candidate()
         self.replace(cand, "w-0020", "w-0021")
-        self.assertRejected(cand, "archive requested without supervisor.archive_consent")
+        self.assertRejected(cand, "termination requested without supervisor.termination_consent")
 
     def test_replace_push_only_worker(self):
         self.pending_push()
@@ -1056,7 +1047,7 @@ class NextStateTest(unittest.TestCase):
         find(cand["workers"], "w-0021").update(session_id="sess_21", intended_state="running", observed_state="running")
         state = st.next_state(state, cand, NOW)
         cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0021")["observed_state"] = "archived"
+        find(cand["workers"], "w-0021")["observed_state"] = "terminated"
         fresh = self.replace(cand, "w-0021", "w-0022")
         self.assertEqual((fresh["delivery"], fresh["branch"]), ("push_pr", "claude/license-x1"))
         state = st.next_state(state, cand, NOW)
@@ -1075,11 +1066,11 @@ class NextStateTest(unittest.TestCase):
         git_task(self.current, "T-0020", "w-0020", intended="running", observed="missing")
         git_task(self.current, "T-0021", "w-0030", intended="running", observed="running")
         cases = [
-            ("w-0030", "archived", "replaced_by w-0030 must name another worker of the same task"),
-            ("w-0020", "archived", "replaced_by w-0020 must name another worker of the same task"),
-            ("w-9999", "archived", "replaced_by w-9999 must name another worker of the same task"),
-            ("w-0021", "running", "w-0020: replaced_by requires intended_state archived"),
-            (7, "archived", "replaced_by must be a string"),
+            ("w-0030", "terminated", "replaced_by w-0030 must name another worker of the same task"),
+            ("w-0020", "terminated", "replaced_by w-0020 must name another worker of the same task"),
+            ("w-9999", "terminated", "replaced_by w-9999 must name another worker of the same task"),
+            ("w-0021", "running", "w-0020: replaced_by requires intended_state terminated"),
+            (7, "terminated", "replaced_by must be a string"),
         ]
         for target, intended, pattern in cases:
             with self.subTest(target=target, intended=intended):
@@ -1092,27 +1083,27 @@ class NextStateTest(unittest.TestCase):
         git_task(self.current, "T-0020", "w-0020", intended="running", observed="missing")
         cand = self.candidate()
         self.replace(cand, "w-0020", "w-0021")
-        find(cand["workers"], "w-0021").update(intended_state="archived", observed_state="missing", replaced_by="w-0020")
+        find(cand["workers"], "w-0021").update(intended_state="terminated", observed_state="missing", replaced_by="w-0020")
         self.assertRejected(cand, "replaced_by chain loops")
 
     def test_replace_worker_already_archived_with_result_rejected(self):
-        for observed in ("archived", "missing"):
+        for observed in ("terminated", "missing"):
             with self.subTest(observed=observed):
                 self.setUp()
-                git_task(self.current, "T-0020", "w-0020", intended="archived", observed=observed)
+                git_task(self.current, "T-0020", "w-0020", intended="terminated", observed=observed)
                 commit_artifacts(self.current, "T-0020")
                 push_decision(self.current, "T-0020")
                 cand = self.candidate()
                 self.replace(cand, "w-0020", "w-0021")
-                self.assertRejected(cand, "w-0020: replaced_by cannot be added to a worker already intended archived")
+                self.assertRejected(cand, "w-0020: replaced_by cannot be added to a worker already intended terminated")
 
     def test_replaced_external_archive_and_given_up_successor_need_user(self):
-        git_task(self.current, "T-0020", "w-0020", intended="running", observed="archived")
+        git_task(self.current, "T-0020", "w-0020", intended="running", observed="terminated")
         cand = self.candidate()
-        self.replace(cand, "w-0020", "w-0021", session_id="sess_21", intended_state="archived", observed_state="missing")
+        self.replace(cand, "w-0020", "w-0021", session_id="sess_21", intended_state="terminated", observed_state="missing")
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "needs_user")
-        self.assertNotIn("T-0020", [s["id"] for s in new["archived"]])
+        self.assertNotIn("T-0020", [s["id"] for s in new["history"]])
 
     def test_reappeared_replaced_nongit_worker_must_stay_missing(self):
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "missing")
@@ -1338,14 +1329,12 @@ class GuardTest(unittest.TestCase):
 
 class CommitCliTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self.tmp.name)
-        self.state = self.dir / "state.json"
+        self.env = VaultEnv(self)
+        self.env.add_task("T-0003", "w-0004", U1)
+        self.env.save()
+        self.dir = self.env.dir
+        self.state = self.env.state_path
         self.cand = self.dir / "state.next.json"
-        self.state.write_text(st.serialize(fixture_state()), encoding="utf-8")
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     def run_commit(self, candidate):
         self.cand.write_text(json.dumps(candidate, ensure_ascii=False), encoding="utf-8")
@@ -1358,11 +1347,11 @@ class CommitCliTest(unittest.TestCase):
         return json.loads(self.state.read_text(encoding="utf-8"))
 
     def test_commit_writes_and_leaves_no_temp_files(self):
-        code, out, _ = self.run_commit(self.current())
-        self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out), {"rev": 13})
-        self.assertEqual(self.current()["rev"], 13)
-        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["state.json", "state.next.json"])
+        code, out, err = self.run_commit(self.current())
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["rev"], 1)
+        self.assertEqual(self.current()["rev"], 1)
+        self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith(".tmp-")], [])
 
     def test_legacy_dashboard_record_is_dropped(self):
         cand = self.current()
@@ -1376,17 +1365,17 @@ class CommitCliTest(unittest.TestCase):
         self.run_commit(self.current())
         before_state = self.state.read_bytes()
         cand = self.current()
-        cand["rev"] = 1
+        cand["rev"] = 99
         code, out, err = self.run_commit(cand)
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
         self.assertIn("error:", err)
         self.assertEqual(self.state.read_bytes(), before_state)
-        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["state.json", "state.next.json"])
+        self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith(".tmp-")], [])
 
     def test_malformed_candidate_is_an_error_line(self):
         cand = self.current()
-        cand["tasks"][0]["artifacts"] = ["oops"]
+        cand["tasks"][0]["worker_ids"] = "oops"
         code, out, err = self.run_commit(cand)
         self.assertEqual((code, out), (1, ""))
         self.assertTrue(err.startswith("error:"), err)
@@ -1414,7 +1403,7 @@ class NoResultTest(unittest.TestCase):
         self.assertRegex(str(ctx.exception), pattern)
 
     def archive_with_no_result(self, cand, task_id, worker_id):
-        find(cand["workers"], worker_id)["intended_state"] = "archived"
+        find(cand["workers"], worker_id)["intended_state"] = "terminated"
         find(cand["tasks"], task_id)["no_result"] = [no_result(worker_id)]
 
     def second_git_worker(self, state, task_id, worker_id, branch="claude/license-x2"):
@@ -1430,10 +1419,11 @@ class NoResultTest(unittest.TestCase):
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "running")
         cand = copy.deepcopy(new)
-        find(cand["workers"], "w-0020")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0020")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0020")["observed_state"] = "terminated"
         new = st.next_state(new, cand, NOW)
         self.assertNotIn("T-0020", [t["id"] for t in new["tasks"]])
-        self.assertEqual(new["archived"][0]["no_result"], [no_result("w-0020")])
+        self.assertEqual(new["history"][0]["no_result"], [no_result("w-0020")])
 
     def test_files_no_result_archive_accepted(self):
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "running", "idle")
@@ -1452,7 +1442,7 @@ class NoResultTest(unittest.TestCase):
         git_task(self.current, "T-0020", "w-0020")
         cand = self.candidate()
         push_decision(cand, "T-0020")
-        find(cand["workers"], "w-0020")["intended_state"] = "archived"
+        find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         self.assertRejected(cand, "lacks commit artifacts")
 
     def test_no_result_of_other_worker_does_not_exempt(self):
@@ -1460,20 +1450,20 @@ class NoResultTest(unittest.TestCase):
         self.second_git_worker(self.current, "T-0020", "w-0021")
         cand = self.candidate()
         self.archive_with_no_result(cand, "T-0020", "w-0020")
-        find(cand["workers"], "w-0021")["intended_state"] = "archived"
-        self.assertRejected(cand, "w-0021: archive requested but task lacks commit artifacts")
+        find(cand["workers"], "w-0021")["intended_state"] = "terminated"
+        self.assertRejected(cand, "w-0021: termination requested but task lacks commit artifacts")
         find(cand["tasks"], "T-0020")["artifacts"] = [
             {"kind": "branch", "label": "a", "ref": "/repo/a#claude/license-x2"},
             {"kind": "commit", "label": "a", "ref": "abc123"},
         ]
-        self.assertRejected(cand, "w-0021: commit delivery archive requires a push-decision user_action")
+        self.assertRejected(cand, "w-0021: commit delivery termination requires a push-decision user_action")
 
     def test_no_result_requires_archived_non_replaced_worker(self):
         git_task(self.current, "T-0020", "w-0020")
         self.second_git_worker(self.current, "T-0020", "w-0021")
         cases = {
             "running": lambda c: None,
-            "replaced": lambda c: find(c["workers"], "w-0020").update(intended_state="archived", replaced_by="w-0021"),
+            "replaced": lambda c: find(c["workers"], "w-0020").update(intended_state="terminated", replaced_by="w-0021"),
             "unknown": lambda c: find(c["tasks"], "T-0020").update(no_result=[no_result("w-0099")]),
             "duplicate": lambda c: find(c["tasks"], "T-0020").update(no_result=[no_result("w-0020"), no_result("w-0020")]),
             "other task": lambda c: find(c["tasks"], "T-0020").update(no_result=[no_result("w-0004")]),
@@ -1483,9 +1473,9 @@ class NoResultTest(unittest.TestCase):
                 cand = self.candidate()
                 find(cand["tasks"], "T-0020")["no_result"] = [no_result("w-0020")]
                 if name != "running":
-                    find(cand["workers"], "w-0020")["intended_state"] = "archived"
+                    find(cand["workers"], "w-0020")["intended_state"] = "terminated"
                 mutate(cand)
-                self.assertRejected(cand, "no_result w-00[0-9]+ must name an archived, non-replaced worker of the task once")
+                self.assertRejected(cand, "no_result w-00[0-9]+ must name a terminated, non-replaced worker of the task once")
 
     def test_no_result_shape_validated(self):
         for bad in ("x", [1], [{"worker_id": "w-0004", "summary": "", "at": NOW}], [{"worker_id": "w-0004", "at": NOW}],
@@ -1493,21 +1483,22 @@ class NoResultTest(unittest.TestCase):
             for owner in ("task", "stub"):
                 with self.subTest(bad=bad, owner=owner):
                     cand = self.candidate()
-                    (find(cand["tasks"], "T-0004") if owner == "task" else cand["archived"][0])["no_result"] = bad
+                    (find(cand["tasks"], "T-0004") if owner == "task" else cand["history"][0])["no_result"] = bad
                     self.assertRejected(cand, "no_result must be a list of")
 
     def test_no_result_carried_into_stub_and_concatenated_on_revival(self):
-        git_task(self.current, "T-0020", "w-0020", intended="archived", observed="idle")
+        git_task(self.current, "T-0020", "w-0020", intended="terminated", observed="idle")
         find(self.current["tasks"], "T-0020")["no_result"] = [no_result("w-0020", "first")]
         cand = self.candidate()
-        find(cand["workers"], "w-0020")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0020")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0020")["observed_state"] = "terminated"
         state = st.next_state(self.current, cand, NOW)
-        self.assertEqual(state["archived"][0]["no_result"], [no_result("w-0020", "first")])
+        self.assertEqual(state["history"][0]["no_result"], [no_result("w-0020", "first")])
         cand = copy.deepcopy(state)
-        git_task(cand, "T-0020", "w-0020", intended="archived", observed="archived")
-        find(cand["tasks"], "T-0020")["no_result"] = [no_result("w-0020", "second")]
+        git_task(cand, "T-0020", "w-0020", intended="terminated", observed="terminated")
+        find(cand["tasks"], "T-0020").update(no_result=[no_result("w-0020", "second")], confirmed={"at": NOW})
         state = st.next_state(state, cand, NOW)
-        stubs = [s for s in state["archived"] if s["id"] == "T-0020"]
+        stubs = [s for s in state["history"] if s["id"] == "T-0020"]
         self.assertEqual(len(stubs), 1)
         self.assertEqual([n["summary"] for n in stubs[0]["no_result"]], ["first", "second"])
         self.assertNotIn("w-0020", [w["id"] for w in state["workers"]])
@@ -1515,7 +1506,7 @@ class NoResultTest(unittest.TestCase):
         cand = copy.deepcopy(state)
         find(cand["tasks"], "T-0004")["cancel"] = {"at": NOW, "reason": "x"}
         state = st.next_state(state, cand, NOW)
-        self.assertNotIn("no_result", find(state["archived"], "T-0004"))
+        self.assertNotIn("no_result", find(state["history"], "T-0004"))
 
 class DigestTest(unittest.TestCase):
     def test_contents(self):
@@ -2150,12 +2141,12 @@ RULES_MD = """# Session supervisor directory
 ### review-pr
 - on: pr
 - text: Review {label}
-- done: pr_closed
+- close_on: pr_closed
 
 ### check-deploy
 - on: pr
 - text: Check the deploy of {url}
-- done: manual
+- close_on: manual
 """
 
 PR42 = "https://github.com/org/repo-a/pull/42"
@@ -2163,11 +2154,11 @@ PR43 = "https://github.com/org/repo-a/pull/43"
 COMMIT_URL = "https://github.com/org/a/commit/abc123"
 
 
-def follow_up_ua(ua_id, url, rule="review-pr", done="pr_closed", description="Review it"):
-    return {"id": ua_id, "description": description, "since": NOW, "follow_up": {"rule": rule, "url": url, "done": done}}
+def follow_up_ua(ua_id, url, rule="review-pr", close_on="pr_closed", description="Review it"):
+    return {"id": ua_id, "description": description, "since": NOW, "follow_up": {"rule": rule, "url": url, "close_on": close_on}}
 
 
-def pr_task(state, task_id="T-0040", worker_id="w-0040", intended="archived", observed="archived"):
+def pr_task(state, task_id="T-0040", worker_id="w-0040", intended="terminated", observed="terminated"):
     git_task(state, task_id, worker_id, delivery="push_pr", intended=intended, observed=observed)
     task = find(state["tasks"], task_id)
     task["request"] = "LICENSE の年を直して。push して PR を作ってよい"
@@ -2182,8 +2173,8 @@ class ParseFollowUpsTest(unittest.TestCase):
         rules, errors = st.parse_follow_ups(RULES_MD)
         self.assertEqual(errors, [])
         self.assertEqual(rules, [
-            {"id": "review-pr", "on": "pr", "text": "Review {label}", "done": "pr_closed"},
-            {"id": "check-deploy", "on": "pr", "text": "Check the deploy of {url}", "done": "manual"},
+            {"id": "review-pr", "on": "pr", "text": "Review {label}", "close_on": "pr_closed"},
+            {"id": "check-deploy", "on": "pr", "text": "Check the deploy of {url}", "close_on": "manual"},
         ])
 
     def test_no_section(self):
@@ -2194,30 +2185,30 @@ class ParseFollowUpsTest(unittest.TestCase):
 
     def test_fenced_block_and_comment_are_ignored(self):
         text = ("# T\n\n```markdown\n## Follow-ups\n### x\n- on: ci\n```\n"
-                "<!--\n## Follow-ups\n-->\n## Follow-ups\n\n### a\n- on: pr <!-- inline -->\n- text: Review {label}\n- done: manual\n")
+                "<!--\n## Follow-ups\n-->\n## Follow-ups\n\n### a\n- on: pr <!-- inline -->\n- text: Review {label}\n- close_on: manual\n")
         rules, errors = st.parse_follow_ups(text)
         self.assertEqual(errors, [])
         self.assertEqual([r["id"] for r in rules], ["a"])
 
     def test_section_ends_at_next_heading(self):
-        text = "## Follow-ups\n\n### a\n- on: pr\n- text: t\n- done: manual\n\n## Other\n\nfree text\n"
+        text = "## Follow-ups\n\n### a\n- on: pr\n- text: t\n- close_on: manual\n\n## Other\n\nfree text\n"
         self.assertEqual(len(st.parse_follow_ups(text)[0]), 1)
 
     def test_errors_carry_line_numbers(self):
         cases = [
             ("## Follow-ups\n## Follow-ups\n", "CLAUDE.md:2: duplicate '## Follow-ups' heading"),
             ("## Follow-ups\n- on: pr\n", "CLAUDE.md:2: the first entry under '## Follow-ups' must be a '### <rule-id>' heading"),
-            ("## Follow-ups\n### Bad_Id\n- on: pr\n- text: t\n- done: manual\n", "CLAUDE.md:2: invalid rule id 'Bad_Id'"),
-            ("## Follow-ups\n### a\n- on: pr\n- text: t\n- done: manual\n### a\n- on: pr\n- text: t\n- done: manual\n", "CLAUDE.md:6: duplicate rule id 'a'"),
-            ("## Follow-ups\n### a\n- on: ci\n- text: t\n- done: manual\n", "CLAUDE.md:3: on must be one of ['pr']"),
-            ("## Follow-ups\n### a\n- on: pr\n- text: t\n- done: later\n", "CLAUDE.md:5: done must be one of ['pr_closed', 'manual']"),
-            ("## Follow-ups\n### a\n- on: pr\n- text:\n- done: manual\n", "CLAUDE.md:4: text must not be empty"),
-            ("## Follow-ups\n### a\n- on: pr\n- text: " + "x" * 201 + "\n- done: manual\n", "CLAUDE.md:4: text must be at most 200 characters"),
-            ("## Follow-ups\n### a\n- on: pr\n- text: Review {title}\n- done: manual\n", "CLAUDE.md:4: text may use only {label} and {url}"),
-            ("## Follow-ups\n### a\n- on: pr\n- on: pr\n- text: t\n- done: manual\n", "CLAUDE.md:4: duplicate key 'on'"),
-            ("## Follow-ups\n### a\n- on: pr\n- when: now\n- text: t\n- done: manual\n", "CLAUDE.md:4: unknown key 'when'"),
-            ("## Follow-ups\n### a\n- on: pr\n- text: t\n", "CLAUDE.md:2: rule 'a' is missing 'done'"),
-            ("## Follow-ups\n### a\n- on: pr\nfree text\n- text: t\n- done: manual\n", "CLAUDE.md:4: expected '- <key>: <value>'"),
+            ("## Follow-ups\n### Bad_Id\n- on: pr\n- text: t\n- close_on: manual\n", "CLAUDE.md:2: invalid rule id 'Bad_Id'"),
+            ("## Follow-ups\n### a\n- on: pr\n- text: t\n- close_on: manual\n### a\n- on: pr\n- text: t\n- close_on: manual\n", "CLAUDE.md:6: duplicate rule id 'a'"),
+            ("## Follow-ups\n### a\n- on: ci\n- text: t\n- close_on: manual\n", "CLAUDE.md:3: on must be one of ['pr']"),
+            ("## Follow-ups\n### a\n- on: pr\n- text: t\n- close_on: later\n", "CLAUDE.md:5: close_on must be one of ['pr_closed', 'manual']"),
+            ("## Follow-ups\n### a\n- on: pr\n- text:\n- close_on: manual\n", "CLAUDE.md:4: text must not be empty"),
+            ("## Follow-ups\n### a\n- on: pr\n- text: " + "x" * 201 + "\n- close_on: manual\n", "CLAUDE.md:4: text must be at most 200 characters"),
+            ("## Follow-ups\n### a\n- on: pr\n- text: Review {title}\n- close_on: manual\n", "CLAUDE.md:4: text may use only {label} and {url}"),
+            ("## Follow-ups\n### a\n- on: pr\n- on: pr\n- text: t\n- close_on: manual\n", "CLAUDE.md:4: duplicate key 'on'"),
+            ("## Follow-ups\n### a\n- on: pr\n- when: now\n- text: t\n- close_on: manual\n", "CLAUDE.md:4: unknown key 'when'"),
+            ("## Follow-ups\n### a\n- on: pr\n- text: t\n", "CLAUDE.md:2: rule 'a' is missing 'close_on'"),
+            ("## Follow-ups\n### a\n- on: pr\nfree text\n- text: t\n- close_on: manual\n", "CLAUDE.md:4: expected '- <key>: <value>'"),
         ]
         for text, expected in cases:
             with self.subTest(expected=expected):
@@ -2261,9 +2252,9 @@ class FollowUpCoreTest(unittest.TestCase):
         actions = st.follow_up_actions(self.state, "T-0003", PR43, self.rules, NOW)
         self.assertEqual(actions, [
             {"id": "UA-0004", "description": "Review org/repo-a#43", "since": NOW,
-             "follow_up": {"rule": "review-pr", "url": PR43, "done": "pr_closed"}},
+             "follow_up": {"rule": "review-pr", "url": PR43, "close_on": "pr_closed"}},
             {"id": "UA-0005", "description": f"Check the deploy of {PR43}", "since": NOW,
-             "follow_up": {"rule": "check-deploy", "url": PR43, "done": "manual"}},
+             "follow_up": {"rule": "check-deploy", "url": PR43, "close_on": "manual"}},
         ])
         self.assertEqual(len(find(self.state["tasks"], "T-0003")["user_actions"]), 2)
 
@@ -2280,7 +2271,7 @@ class FollowUpCoreTest(unittest.TestCase):
     def test_closed_skips_pr_closed_rules(self):
         find(self.state["tasks"], "T-0003")["user_actions"] = []
         actions = st.follow_up_actions(self.state, "T-0003", PR42, self.rules, NOW, closed=True)
-        self.assertEqual([a["follow_up"]["done"] for a in actions], ["manual"])
+        self.assertEqual([a["follow_up"]["close_on"] for a in actions], ["manual"])
 
     def test_no_rules_no_actions(self):
         self.assertEqual(st.follow_up_actions(self.state, "T-0003", PR42, [], NOW), [])
@@ -2292,12 +2283,12 @@ class FollowUpCoreTest(unittest.TestCase):
 
     def test_validate_rejects_bad_follow_ups(self):
         cases = [
-            ({"rule": "Bad Rule", "url": PR42, "done": "manual"}, None, "follow_up.rule must be a rule id"),
-            ({"rule": "x", "url": PR42, "done": "later"}, None, "follow_up.done must be one of"),
-            ({"rule": "x", "url": "ftp://x/1", "done": "manual"}, None, "follow_up.url must be http"),
-            ({"rule": "x", "url": PR43, "done": "manual"}, None, "is not a pr artifact of the task"),
-            ({"rule": "review-pr", "url": PR42, "done": "manual"}, None, "duplicates rule 'review-pr'"),
-            ({"rule": "x", "url": PR42, "done": "manual"}, "", "requires a non-empty since"),
+            ({"rule": "Bad Rule", "url": PR42, "close_on": "manual"}, None, "follow_up.rule must be a rule id"),
+            ({"rule": "x", "url": PR42, "close_on": "later"}, None, "follow_up.close_on must be one of"),
+            ({"rule": "x", "url": "ftp://x/1", "close_on": "manual"}, None, "follow_up.url must be http"),
+            ({"rule": "x", "url": PR43, "close_on": "manual"}, None, "is not a pr artifact of the task"),
+            ({"rule": "review-pr", "url": PR42, "close_on": "manual"}, None, "duplicates rule 'review-pr'"),
+            ({"rule": "x", "url": PR42, "close_on": "manual"}, "", "requires a non-empty since"),
             ("review-pr", None, "follow_up must be an object or absent"),
         ]
         for follow_up, since, pattern in cases:
@@ -2311,7 +2302,7 @@ class FollowUpCoreTest(unittest.TestCase):
         worker = {"branch": "claude/license-x1"}
         ua = {"id": "UA-1", "description": "Decide whether to push branch claude/license-x1"}
         self.assertTrue(st._is_push_decision(ua, worker))
-        self.assertFalse(st._is_push_decision(dict(ua, follow_up={"rule": "r", "url": PR43, "done": "manual"}), worker))
+        self.assertFalse(st._is_push_decision(dict(ua, follow_up={"rule": "r", "url": PR43, "close_on": "manual"}), worker))
 
 
 class FollowUpStateTest(unittest.TestCase):
@@ -2326,10 +2317,10 @@ class FollowUpStateTest(unittest.TestCase):
         self.assertEqual(find(state["tasks"], "T-0040")["status"], "needs_user")
         self.assertIn("w-0040", [w["id"] for w in state["workers"]])
         cand = copy.deepcopy(state)
-        find(cand["tasks"], "T-0040")["user_actions"] = []
+        find(cand["tasks"], "T-0040").update(user_actions=[], confirmed={"at": NOW})
         state = st.next_state(state, cand, NOW)
         self.assertNotIn("T-0040", [t["id"] for t in state["tasks"]])
-        self.assertEqual(state["archived"][0]["id"], "T-0040")
+        self.assertEqual(state["history"][0]["id"], "T-0040")
 
     def test_follow_up_makes_idle_worker_task_needs_user(self):
         task = pr_task(self.current, intended="running", observed="idle")
@@ -2350,7 +2341,7 @@ class FollowUpStateTest(unittest.TestCase):
         self.assertEqual(st.derive_status(kept, workers), "needs_user")
 
     def test_removing_follow_up_does_not_resolve_push_decision(self):
-        git_task(self.current, "T-0020", "w-0020", intended="archived", observed="archived")
+        git_task(self.current, "T-0020", "w-0020", intended="terminated", observed="terminated")
         commit_artifacts(self.current, "T-0020")
         find(self.current["tasks"], "T-0020")["artifacts"].append({"kind": "pr", "url": PR43})
         find(self.current["tasks"], "T-0020")["user_actions"].append(
@@ -2384,17 +2375,21 @@ class FollowUpStateTest(unittest.TestCase):
 
 class FollowUpsCliTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self.tmp.name).resolve()
+        self.env = VaultEnv(self)
+        self.dir = self.env.dir
         (self.dir / ".supervisor").mkdir()
-        self.state = self.dir / "state.json"
+        self.env.add_task("T-0003", "w-0004", U1, delivery="push_pr",
+                          groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2), {"n": 3, "kind": "pr", "label": "repo-a#42", "url": PR42}]],
+                          uas=[ua(2, "repo-b の PR をレビュー"),
+                               {"id": "UA-0003", "kind": "auto", "detector": "pr_closed", "description": "Review repo-a#42",
+                                "since": NOW, "rule": "review-pr", "url": PR42}])
+        self.env.state["tasks"][0]["push_consent"] = {"text": "fix", "at": NOW}
+        self.env.save()
+        self.state = self.env.state_path
         self.cand = self.dir / "state.next.json"
+        self.ops = self.dir / "notes.ops.json"
         self.md = self.dir / "CLAUDE.md"
-        self.state.write_text(st.serialize(fixture_state()), encoding="utf-8")
         self.md.write_text(RULES_MD, encoding="utf-8")
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -2402,23 +2397,21 @@ class FollowUpsCliTest(unittest.TestCase):
             code = st.main(list(argv))
         return code, out.getvalue(), err.getvalue()
 
-    def write_candidate(self, mutate=None):
-        cand = fixture_state()
-        if mutate:
-            mutate(cand)
-        self.cand.write_text(json.dumps(cand, ensure_ascii=False), encoding="utf-8")
-
-    def candidate(self):
-        return json.loads(self.cand.read_text(encoding="utf-8"))
+    def write_candidate(self, ops=None):
+        self.cand.write_text(st.serialize(self.env.load()), encoding="utf-8")
+        if ops is not None:
+            self.ops.write_text(json.dumps(ops, ensure_ascii=False), encoding="utf-8")
+        elif self.ops.exists():
+            self.ops.unlink()
 
     def diff(self, *extra):
-        return self.run_cli("follow-ups", "--state", str(self.state), "--candidate", str(self.cand), *extra)
+        return self.run_cli("follow-ups", "--state", str(self.state), "--candidate", str(self.cand), "--notes", str(self.ops), *extra)
 
-    def add_pr43(self, cand):
-        find(cand["tasks"], "T-0003")["artifacts"].append({"kind": "pr", "url": PR43})
+    def add_pr43_ops(self):
+        return {U1: [{"op": "art_add", "items": [{"kind": "pr", "url": PR43}]}]}
 
-    def drop_user_actions(self, cand):
-        find(cand["tasks"], "T-0003")["user_actions"] = []
+    def drop_user_actions_ops(self):
+        return {U1: [{"op": "ua_ack", "id": "UA-0002"}, {"op": "ua_ack", "id": "UA-0003"}]}
 
     def test_validate_follow_ups(self):
         self.assertEqual(self.run_cli("validate-follow-ups", "--claude-md", str(self.md))[:2], (0, "ok: 2 rules\n"))
@@ -2429,67 +2422,65 @@ class FollowUpsCliTest(unittest.TestCase):
         self.assertIn("error: CLAUDE.md:16: on must be one of", err)
 
     def test_adds_for_new_pr_once_and_commits(self):
-        self.write_candidate(self.add_pr43)
-        code, out, _ = self.diff()
-        self.assertEqual(code, 0)
+        self.write_candidate(self.add_pr43_ops())
+        code, out, err = self.diff()
+        self.assertEqual(code, 0, err)
         added = json.loads(out)
         self.assertEqual([(a["task_id"], a["id"], a["description"]) for a in added],
                          [("T-0003", "UA-0004", "Review org/repo-a#43"), ("T-0003", "UA-0005", f"Check the deploy of {PR43}")])
-        self.assertEqual(len(find(self.candidate()["tasks"], "T-0003")["user_actions"]), 4)
         code, out, _ = self.diff()
         self.assertEqual((code, json.loads(out)), (0, []))
-        self.assertEqual(len(find(self.candidate()["tasks"], "T-0003")["user_actions"]), 4)
-        code, _, err = self.run_cli("commit", "--state", str(self.state), "--candidate", str(self.cand))
+        code, _, err = self.run_cli("commit", "--state", str(self.state), "--candidate", str(self.cand), "--notes", str(self.ops))
         self.assertEqual(code, 0, err)
 
     def test_existing_pr_artifact_gets_nothing(self):
-        self.write_candidate(self.drop_user_actions)
-        before = self.cand.read_bytes()
-        code, out, _ = self.diff()
-        self.assertEqual((code, json.loads(out)), (0, []))
-        self.assertEqual(self.cand.read_bytes(), before)
+        self.write_candidate(self.drop_user_actions_ops())
+        code, out, err = self.diff()
+        self.assertEqual((code, json.loads(out)), (0, []), err)
 
     def test_rule_errors_leave_candidate_unchanged(self):
-        self.write_candidate(self.add_pr43)
-        before = self.cand.read_bytes()
+        self.write_candidate(self.add_pr43_ops())
+        before = self.ops.read_bytes()
         self.md.write_text(RULES_MD + "\n### bad\n- on: ci\n", encoding="utf-8")
         code, out, err = self.diff()
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
         self.assertIn("error: CLAUDE.md:", err)
-        self.assertEqual(self.cand.read_bytes(), before)
+        self.assertEqual(self.ops.read_bytes(), before)
 
     def test_no_claude_md_or_section_is_a_no_op(self):
-        self.write_candidate(self.add_pr43)
-        before = self.cand.read_bytes()
+        self.write_candidate(self.add_pr43_ops())
         self.md.unlink()
         self.assertEqual(self.diff()[:2], (0, "[]\n"))
         self.md.write_text("# Session supervisor directory\n", encoding="utf-8")
         self.assertEqual(self.diff()[:2], (0, "[]\n"))
-        self.assertEqual(self.cand.read_bytes(), before)
 
-    def test_closed_skips_pr_closed_and_warns_on_old_url(self):
-        self.write_candidate(self.add_pr43)
-        code, out, err = self.diff("--closed", PR43, "--closed", PR42)
-        self.assertEqual(code, 0)
+    def test_closed_skips_pr_closed(self):
+        self.write_candidate(self.add_pr43_ops())
+        code, out, err = self.diff("--closed", PR43)
+        self.assertEqual(code, 0, err)
         self.assertEqual([a["follow_up"]["rule"] for a in json.loads(out)], ["check-deploy"])
-        self.assertIn(f"warning: --closed {PR42} is not a newly recorded pr artifact", err)
 
     def test_manual_mode_re_adds(self):
-        self.write_candidate(self.drop_user_actions)
-        code, out, _ = self.run_cli("follow-ups", "--candidate", str(self.cand), "--task", "T-0003", "--url", PR42)
-        self.assertEqual(code, 0)
+        self.write_candidate(self.drop_user_actions_ops())
+        code, out, err = self.run_cli("follow-ups", "--candidate", str(self.cand), "--notes", str(self.ops),
+                                      "--task", "T-0003", "--url", PR42)
+        self.assertEqual(code, 0, err)
         self.assertEqual([a["description"] for a in json.loads(out)], ["Review repo-a#42", f"Check the deploy of {PR42}"])
-        self.write_candidate(self.drop_user_actions)
-        code, out, _ = self.run_cli("follow-ups", "--candidate", str(self.cand), "--task", "T-0003", "--url", PR42, "--closed")
-        self.assertEqual([a["follow_up"]["done"] for a in json.loads(out)], ["manual"])
+        self.write_candidate(self.drop_user_actions_ops())
+        code, out, err = self.run_cli("follow-ups", "--candidate", str(self.cand), "--notes", str(self.ops),
+                                      "--task", "T-0003", "--url", PR42, "--closed")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([a["follow_up"]["close_on"] for a in json.loads(out)], ["manual"])
 
     def test_manual_mode_rejects_unknown_pr_and_mixed_flags(self):
-        self.write_candidate()
-        code, _, err = self.run_cli("follow-ups", "--candidate", str(self.cand), "--task", "T-0003", "--url", PR43)
+        self.write_candidate({})
+        code, _, err = self.run_cli("follow-ups", "--candidate", str(self.cand), "--notes", str(self.ops),
+                                    "--task", "T-0003", "--url", PR43)
         self.assertEqual(code, 1)
         self.assertIn("is not a pr artifact of task T-0003", err)
-        code, _, err = self.run_cli("follow-ups", "--state", str(self.state), "--candidate", str(self.cand), "--task", "T-0003", "--url", PR42)
+        code, _, err = self.run_cli("follow-ups", "--state", str(self.state), "--candidate", str(self.cand),
+                                    "--notes", str(self.ops), "--task", "T-0003", "--url", PR42)
         self.assertEqual(code, 1)
         self.assertIn("--state cannot be combined", err)
         self.assertEqual(self.run_cli("follow-ups", "--candidate", str(self.cand))[0], 1)
@@ -2505,7 +2496,7 @@ class FollowUpsCliTest(unittest.TestCase):
         self.assertEqual(self.state.read_bytes(), before)
         with tempfile.TemporaryDirectory() as other:
             outside = Path(other) / "state.next.json"
-            outside.write_text(json.dumps(fixture_state()), encoding="utf-8")
+            outside.write_text(st.serialize(self.env.load()), encoding="utf-8")
             outside_before = outside.read_bytes()
             code, _, err = self.run_cli("follow-ups", "--state", str(self.state), "--candidate", str(outside))
             self.assertEqual(code, 1)
@@ -2626,7 +2617,7 @@ class ProjectStateTest(unittest.TestCase):
         self.assertRegex(str(ctx.exception), pattern)
 
     def archive(self, cand, wid="w-0020", tid="T-0020"):
-        find(cand["workers"], wid)["intended_state"] = "archived"
+        find(cand["workers"], wid)["intended_state"] = "terminated"
         commit_artifacts(cand, tid)
         push_decision(cand, tid)
         return find(cand["workers"], wid)
@@ -2663,7 +2654,7 @@ class ProjectStateTest(unittest.TestCase):
         self.assertIn("task T-0020: project_id P-0002 must name an open project", st.validate(state))
         state = self.cand()
         state["projects"][0]["close"] = {"at": NOW, "reason": "done"}
-        state["projects"][0]["manager"]["intended_state"] = "archived"
+        state["projects"][0]["manager"]["intended_state"] = "terminated"
         self.assertIn("task T-0020: project_id P-0001 must name an open project", st.validate(state))
         state = self.cand()
         find(state["tasks"], "T-0020")["proposal"] = {"title": "t", "text": "x", "from": "P-0002", "message_ref": "m"}
@@ -2679,20 +2670,20 @@ class ProjectStateTest(unittest.TestCase):
         state["projects"][0]["user_actions"][0]["id"] = "UA-0950"
         self.assertEqual(st.validate(state), [])
         self.assertEqual(st._next_ua_number(state), 951)
-        state["supervisor"]["last_ua_number"] = 980
+        state["supervisor"]["last_action_number"] = 980
         self.assertEqual(st._next_ua_number(state), 981)
-        state["supervisor"]["last_ua_number"] = 10
+        state["supervisor"]["last_action_number"] = 10
         actions = st.follow_up_actions(state, "T-0020", "https://github.com/o/r/pull/1",
-                                       [{"id": "review-pr", "text": "Review {label}", "done": "pr_closed"}], NOW)
+                                       [{"id": "review-pr", "text": "Review {label}", "close_on": "pr_closed"}], NOW)
         self.assertEqual(actions[0]["id"], "UA-0951")
 
     def test_waiting_start_action_avoids_project_numbers(self):
         current = fixture_state()
         add_project(current)["user_actions"] = [{"id": "UA-0950", "description": "x", "since": NOW}]
-        nongit_task(current, "T-0005", "w-0006", "/Users/handlename/notes", "archived", "idle")
+        nongit_task(current, "T-0005", "w-0006", "/Users/handlename/notes", "terminated", "idle")
         find(current["tasks"], "T-0005")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/a.txt"}]
         cand = copy.deepcopy(current)
-        find(cand["workers"], "w-0006")["observed_state"] = "archived"
+        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         new = st.next_state(current, cand, NOW)
         ids = [ua["id"] for ua in find(new["tasks"], "T-0004")["user_actions"]]
         self.assertEqual(ids, ["UA-0951"])
@@ -2705,7 +2696,7 @@ class ProjectStateTest(unittest.TestCase):
             if ok:
                 st.next_state(self.current, cand, NOW)
             else:
-                self.assertRejected(cand, r"worker w-0020: archived project worker needs an approved review of its latest report")
+                self.assertRejected(cand, r"worker w-0020: terminated project worker needs an approved review of its latest report")
         cand = self.cand()
         self.archive(cand)["review"] = review("R-0001", "waived", reason="the user said no review")
         st.next_state(self.current, cand, NOW)
@@ -2714,7 +2705,7 @@ class ProjectStateTest(unittest.TestCase):
         self.assertRejected(cand, "needs an approved review")
 
     def test_gate_holds_for_archived_or_missing_sessions(self):
-        for observed in ("archived", "missing"):
+        for observed in ("terminated", "missing"):
             cand = self.cand()
             w = self.archive(cand)
             w["observed_state"] = observed
@@ -2725,22 +2716,22 @@ class ProjectStateTest(unittest.TestCase):
         cand = self.cand()
         find(cand["tasks"], "T-0020")["cancel"] = {"at": NOW, "reason": "stop"}
         w = find(cand["workers"], "w-0020")
-        w["intended_state"] = "archived"
+        w["intended_state"] = "terminated"
         del w["review"]
         st.next_state(self.current, cand, NOW)
         cand = self.cand()
         w = find(cand["workers"], "w-0020")
         succ = copy.deepcopy(w)
-        succ.update(id="w-0021", session_id=None, intended_state="pending", observed_state="none", last_report=None)
+        succ.update(id="w-0021", session_id=None, intended_state="queued", observed_state="none", last_report=None)
         del succ["review"]
         cand["workers"].append(succ)
         find(cand["tasks"], "T-0020")["worker_ids"].append("w-0021")
-        w.update(intended_state="archived", replaced_by="w-0021")
+        w.update(intended_state="terminated", replaced_by="w-0021")
         st.next_state(self.current, cand, NOW)
 
     def test_gate_is_not_applied_outside_projects(self):
         cand = self.cand()
-        find(cand["workers"], "w-0004")["intended_state"] = "archived"
+        find(cand["workers"], "w-0004")["intended_state"] = "terminated"
         self.assertNotRegex("; ".join(st.validate(cand)), "approved review")
 
     def test_approval_binds_to_the_latest_report(self):
@@ -2749,7 +2740,7 @@ class ProjectStateTest(unittest.TestCase):
         w["review"]["state"] = "approved"
         commit_artifacts(current, "T-0020")
         push_decision(current, "T-0020")
-        w["intended_state"] = "archived"
+        w["intended_state"] = "terminated"
         self.assertEqual(st.validate(current), [])
         cand = copy.deepcopy(current)
         find(cand["workers"], "w-0020")["last_report"] = rep("m2", "in_progress")
@@ -2759,7 +2750,7 @@ class ProjectStateTest(unittest.TestCase):
         st.next_state(current, cand, NOW)
         ext = copy.deepcopy(current)
         ext_w = find(ext["workers"], "w-0020")
-        ext_w.update(last_report=None, observed_state="archived")
+        ext_w.update(last_report=None, observed_state="terminated")
         ext_w["review"]["message_ref"] = "external:" + NOW
         self.assertEqual(st.validate(ext), [])
 
@@ -2781,7 +2772,7 @@ class ProjectStateTest(unittest.TestCase):
     def test_reuse_push_after_approval(self):
         current = self.cand()
         w = find(current["workers"], "w-0020")
-        w["review"]["state"], w["intended_state"] = "approved", "archived"
+        w["review"]["state"], w["intended_state"] = "approved", "terminated"
         commit_artifacts(current, "T-0020")
         push_decision(current, "T-0020")
         find(current["tasks"], "T-0020")["push_consent"] = {"text": "push it", "message": "push it please"}
@@ -2793,7 +2784,7 @@ class ProjectStateTest(unittest.TestCase):
         reused = st.next_state(current, reuse, NOW)
         done = copy.deepcopy(reused)
         dw = find(done["workers"], "w-0020")
-        dw["last_report"], dw["intended_state"] = rep("m3"), "archived"
+        dw["last_report"], dw["intended_state"] = rep("m3"), "terminated"
         find(done["tasks"], "T-0020")["artifacts"][0]["url"] = "https://github.com/o/r/tree/claude/license-x1"
         st.next_state(reused, done, NOW)
         kept = copy.deepcopy(done)
@@ -2854,7 +2845,7 @@ class ProjectStateTest(unittest.TestCase):
 
     def test_nongit_cwd_must_not_overlap_project_dir(self):
         state = self.cand()
-        nongit_task(state, "T-0030", "w-0030", PROJECT_DIR + "/sub", "pending", "none", session_id=None)
+        nongit_task(state, "T-0030", "w-0030", PROJECT_DIR + "/sub", "queued", "none", session_id=None)
         self.assertRegex("; ".join(st.validate(state)), "w-0030: cwd overlaps the directory of project P-0001")
         self.assertTrue(st.cwd_busy(self.current, PROJECT_DIR))
         self.assertTrue(st.cwd_busy(self.current, PROJECT_DIR + "/x"))
@@ -2887,19 +2878,19 @@ class ProjectStateTest(unittest.TestCase):
         cand = copy.deepcopy(current)
         p = cand["projects"][0]
         p["close"] = {"at": NOW, "reason": "close it"}
-        p["manager"]["intended_state"] = "archived"
+        p["manager"]["intended_state"] = "terminated"
         new = st.next_state(current, cand, NOW)
         self.assertEqual(len(new["projects"]), 1)
         cand = copy.deepcopy(new)
-        cand["projects"][0]["manager"]["observed_state"] = "archived"
+        cand["projects"][0]["manager"]["observed_state"] = "terminated"
         newer = st.next_state(new, cand, NOW)
         self.assertEqual(newer["projects"], [])
         self.assertEqual(newer["supervisor"]["last_project_number"], 1)
 
     def test_manager_archive_needs_close_or_gone(self):
         cand = self.cand()
-        cand["projects"][0]["manager"]["intended_state"] = "archived"
-        self.assertRejected(cand, "the manager is archived only when")
+        cand["projects"][0]["manager"]["intended_state"] = "terminated"
+        self.assertRejected(cand, "the manager is terminated only when")
         cand["projects"][0]["manager"]["observed_state"] = "missing"
         st.next_state(self.current, cand, NOW)
 
@@ -2909,18 +2900,19 @@ class ProjectStateTest(unittest.TestCase):
         t["proposal"] = {"title": "t", "text": "x", "from": "P-0001", "message_ref": "m0"}
         t["redos"] = [{"text": "again", "at": NOW, "from": "P-0001", "review_id": "R-0001"}]
         w = self.archive(cand)
-        w["review"]["state"], w["observed_state"] = "approved", "archived"
+        w["review"]["state"], w["observed_state"] = "approved", "terminated"
         t["user_actions"] = []
+        t["confirmed"] = {"at": NOW}
         t["artifacts"][1]["url"] = "https://github.com/o/r/commit/abc123"
         new = st.next_state(self.current, cand, NOW)
-        stub = find(new["archived"], "T-0020")
+        stub = find(new["history"], "T-0020")
         self.assertEqual(stub["project"], {"id": "P-0001", "name": "Work MCP"})
         self.assertEqual(stub["proposal"]["title"], "t")
         self.assertEqual(stub["redos"][0]["text"], "again")
 
     def test_reviewing_worker_gone_keeps_task_open(self):
         cand = self.cand()
-        find(cand["workers"], "w-0020")["observed_state"] = "archived"
+        find(cand["workers"], "w-0020")["observed_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         self.assertEqual(find(new["tasks"], "T-0020")["status"], "needs_user")
         cand = self.cand()
@@ -3011,7 +3003,7 @@ class ProjectCliTest(unittest.TestCase):
         del w["review"]["stale_notified"]
         w["last_report"] = rep("m2", "in_progress")
         self.assertEqual(self.kinds(self.actions(approve)), ["stale_notify"])
-        w["observed_state"] = "archived"
+        w["observed_state"] = "terminated"
         self.assertEqual(self.kinds(self.actions(approve)), ["approve_ok"])
         for state_ in ("superseded", "rejected", "approved", "waived"):
             w["review"]["state"] = state_
@@ -3055,7 +3047,7 @@ class ProjectCliTest(unittest.TestCase):
         task["redos"] = [{"text": "redo it", "at": NOW, "from": "P-0001"}]
         self.assertEqual(self.kinds(self.actions(plan())), ["redo_dup"])
         self.assertEqual(self.kinds(self.actions(plan(task_id="T-0003"))), ["redo_foreign"])
-        self.state["archived"].insert(0, {"id": "T-0040", "title": "old", "request": "r", "artifacts": [], "archived_at": NOW,
+        self.state["history"].insert(0, {"id": "T-0040", "title": "old", "request": "r", "artifacts": [], "archived_at": NOW,
                                           "project": {"id": "P-0001", "name": "Work MCP"}})
         self.assertEqual(self.kinds(self.actions(plan(task_id="T-0040"))), ["redo_archived"])
         self.assertEqual(self.kinds(self.actions(plan(task_id="T-9999"))), ["redo_foreign"])
@@ -3130,7 +3122,7 @@ class ProjectCliTest(unittest.TestCase):
             proc = run("parse-project-report", "--file", str(msg), "--expect-project", "P-0001")
             self.assertEqual(proc.returncode, 0)
             self.assertIn("| w-0020 |", run("roster", "--state", str(path), "--project", "P-0001").stdout)
-            self.assertEqual(json.loads(run("waits", "--state", str(path), "--now", NOW).stdout), [])
+            self.assertEqual(json.loads(run("stale-waits", "--state", str(path), "--now", NOW).stdout), [])
             hc_ls = Path(d) / "hc-ls.json"
             hc_ls.write_text(json.dumps({"terminals": []}), encoding="utf-8")
             proc = run("manager-reconcile", "--state", str(path), "--project", "P-0001", "--from", str(hc_ls))
@@ -3257,8 +3249,9 @@ class SubcommandSurfaceTest(unittest.TestCase):
         parser = st.build_parser()
         names = set(next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices)
         self.assertTrue({"setup", "commit", "digest", "parse-report", "guard", "prepare-dir", "check-cwd", "follow-ups",
-                         "validate-follow-ups", "version", "parse-project-report", "plan-actions", "roster", "waits",
+                         "validate-follow-ups", "version", "parse-project-report", "plan-actions", "roster", "stale-waits",
                          "manager-reconcile"} <= names, names)
+        self.assertEqual(names & {"waits", "migrate-v2", "export-v1", "retag-notes"}, set())
 
 
 class ProjectDigestTest(unittest.TestCase):
@@ -3348,10 +3341,10 @@ class InvestigationTest(unittest.TestCase):
             self.assertInvalid(bad, pattern)
         stub = {"id": "T-0091", "title": "old", "request": "x", "artifacts": [], "archived_at": NOW,
                 "investigation": True, "findings": [finding("w-0999")]}
-        state["archived"].insert(0, stub)
+        state["history"].insert(0, stub)
         self.assertEqual(st.validate(state), [])
         stub["findings"][0]["title"] = ""
-        self.assertInvalid(state, r"archived T-0091: findings must be a list of")
+        self.assertInvalid(state, r"history T-0091: findings must be a list of")
 
     def test_interactive_worker_flag_is_true_when_present(self):
         state = fixture_state()
@@ -3365,25 +3358,25 @@ class InvestigationTest(unittest.TestCase):
         investigation_task(self.current, "T-0090", "w-0090")
         cand = copy.deepcopy(self.current)
         task = find(cand["tasks"], "T-0090")
-        task["no_result"], task["findings"] = [no_result("w-0090")], [finding("w-0090")]
-        find(cand["workers"], "w-0090").update(intended_state="archived", observed_state="archived")
+        task.update(no_result=[no_result("w-0090")], findings=[finding("w-0090")], confirmed={"at": NOW})
+        find(cand["workers"], "w-0090").update(intended_state="terminated", observed_state="terminated")
         new = st.next_state(self.current, cand, NOW)
-        stub = find(new["archived"], "T-0090")
+        stub = find(new["history"], "T-0090")
         self.assertEqual((stub["investigation"], stub["findings"]), (True, [finding("w-0090")]))
 
         investigation_task(new, "T-0090", "w-0091")
         cand = copy.deepcopy(new)
         task = find(cand["tasks"], "T-0090")
-        task["no_result"], task["findings"] = [no_result("w-0091")], [finding("w-0091", "m2")]
-        find(cand["workers"], "w-0091").update(intended_state="archived", observed_state="archived")
+        task.update(no_result=[no_result("w-0091")], findings=[finding("w-0091", "m2")], confirmed={"at": NOW})
+        find(cand["workers"], "w-0091").update(intended_state="terminated", observed_state="terminated")
         new = st.next_state(new, cand, NOW)
-        self.assertEqual(find(new["archived"], "T-0090")["findings"], [finding("w-0090"), finding("w-0091", "m2")])
+        self.assertEqual(find(new["history"], "T-0090")["findings"], [finding("w-0090"), finding("w-0091", "m2")])
 
         nongit_task(self.current, "T-0092", "w-0092", "/data/plain", "running", "idle")
         cand = copy.deepcopy(self.current)
-        find(cand["tasks"], "T-0092")["no_result"] = [no_result("w-0092")]
-        find(cand["workers"], "w-0092").update(intended_state="archived", observed_state="archived")
-        stub = find(st.next_state(self.current, cand, NOW)["archived"], "T-0092")
+        find(cand["tasks"], "T-0092").update(no_result=[no_result("w-0092")], confirmed={"at": NOW})
+        find(cand["workers"], "w-0092").update(intended_state="terminated", observed_state="terminated")
+        stub = find(st.next_state(self.current, cand, NOW)["history"], "T-0092")
         self.assertNotIn("findings", stub)
         self.assertNotIn("investigation", stub)
 
@@ -3431,7 +3424,7 @@ class InvestigationTest(unittest.TestCase):
         task["artifacts"], task["no_result"] = [], [no_result("w-0090")]
         st.next_state(fixture_state(), state, NOW)
         task["user_actions"] = []
-        self.assertRejected(state, "no_result w-0090 must name an archived, non-replaced worker of the task once",
+        self.assertRejected(state, "no_result w-0090 must name a terminated, non-replaced worker of the task once",
                             current=fixture_state())
 
     def test_read_action_invariants(self):
@@ -3447,8 +3440,8 @@ class InvestigationTest(unittest.TestCase):
             lambda s: find(s["tasks"], "T-0090").pop("investigation"),
             lambda s: find(s["tasks"], "T-0090").update(findings=[]),
             lambda s: find(s["tasks"], "T-0090")["user_actions"].append(read_action("w-0090", "UA-0201")),
-            lambda s: find(s["workers"], "w-0090").update(intended_state="archived"),
-            lambda s: find(s["workers"], "w-0090").update(observed_state="archived"),
+            lambda s: find(s["workers"], "w-0090").update(intended_state="terminated"),
+            lambda s: find(s["workers"], "w-0090").update(observed_state="terminated"),
             lambda s: find(s["workers"], "w-0090").update(observed_state="missing"),
         ):
             bad = copy.deepcopy(base)
@@ -3476,34 +3469,35 @@ class InvestigationTest(unittest.TestCase):
         current = self.held()
         cand = copy.deepcopy(current)
         find(cand["tasks"], "T-0090")["user_actions"] = []
-        find(cand["workers"], "w-0090")["intended_state"] = "archived"
+        find(cand["workers"], "w-0090")["intended_state"] = "terminated"
         new = st.next_state(current, cand, NOW)
         cand = copy.deepcopy(new)
-        find(cand["workers"], "w-0090")["observed_state"] = "archived"
+        find(cand["tasks"], "T-0090")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0090")["observed_state"] = "terminated"
         new = st.next_state(new, cand, NOW)
-        self.assertEqual(find(new["archived"], "T-0090")["findings"], [finding("w-0090")])
+        self.assertEqual(find(new["history"], "T-0090")["findings"], [finding("w-0090")])
 
         current = self.held("git")
         cand = copy.deepcopy(current)
         find(cand["tasks"], "T-0090")["user_actions"] = []
-        find(cand["workers"], "w-0090")["intended_state"] = "archived"
-        self.assertRejected(cand, "commit delivery archive requires a push-decision user_action", current=current)
+        find(cand["workers"], "w-0090")["intended_state"] = "terminated"
+        self.assertRejected(cand, "commit delivery termination requires a push-decision user_action", current=current)
         push_decision(cand, "T-0090")
         st.next_state(current, cand, NOW)
 
     def test_held_missing_worker_finishes_task(self):
         current = self.held()
         cand = copy.deepcopy(current)
-        find(cand["tasks"], "T-0090")["user_actions"] = []
-        find(cand["workers"], "w-0090").update(intended_state="archived", observed_state="missing")
+        find(cand["tasks"], "T-0090").update(user_actions=[], confirmed={"at": NOW})
+        find(cand["workers"], "w-0090").update(intended_state="terminated", observed_state="missing")
         new = st.next_state(current, cand, NOW)
         self.assertNotIn("T-0090", [t["id"] for t in new["tasks"]])
-        self.assertEqual(find(new["archived"], "T-0090")["findings"], [finding("w-0090")])
+        self.assertEqual(find(new["history"], "T-0090")["findings"], [finding("w-0090")])
 
         cand = copy.deepcopy(current)
         task = find(cand["tasks"], "T-0090")
         task["user_actions"], task["findings"] = [], []
-        find(cand["workers"], "w-0090").update(intended_state="archived", observed_state="missing")
+        find(cand["workers"], "w-0090").update(intended_state="terminated", observed_state="missing")
         self.assertEqual(find(st.next_state(current, cand, NOW)["tasks"], "T-0090")["status"], "needs_user")
 
     def test_project_hold_review_cycle(self):
@@ -3531,21 +3525,22 @@ class InvestigationTest(unittest.TestCase):
             find(cand["tasks"], "T-0090")["user_actions"] = []
             push_decision(cand, "T-0090")
             cw = find(cand["workers"], "w-0090")
-            cw.update(last_report=rep("m2"), review=review_value, intended_state="archived", observed_state=observed)
+            cw.update(last_report=rep("m2"), review=review_value, intended_state="terminated", observed_state=observed)
             return cand
 
-        # (c) archiving on an approval of an older report fails the approval gate.
-        self.assertRejected(resolve(review(state="approved"), "archived"),
-                            "archived project worker needs an approved review of its latest report", current=current)
+        # (c) terminating on an approval of an older report fails the approval gate.
+        self.assertRejected(resolve(review(state="approved"), "terminated"),
+                            "terminated project worker needs an approved review of its latest report", current=current)
         # (d) closing the held session waives the same review id, so only the approved findings reach the stub.
         reason = "session closed while holding R-0001; later turns were not reviewed"
-        for observed in ("archived", "missing"):
+        for observed in ("terminated", "missing"):
             cand = resolve(review(state="waived", reason=reason), observed)
             ctask = find(cand["tasks"], "T-0090")
             ctask["user_actions"] = []
+            ctask["confirmed"] = {"at": NOW}
             ctask["artifacts"][1]["url"] = "https://github.com/org/repo-a/commit/abc123"
             new = st.next_state(current, cand, NOW)
-            self.assertEqual(find(new["archived"], "T-0090")["findings"], [finding("w-0090")])
+            self.assertEqual(find(new["history"], "T-0090")["findings"], [finding("w-0090")])
 
 
 
@@ -3733,7 +3728,7 @@ def actions_note(lines):
     return f"---\nuid: \"u\"\ntags: [\"supervised\"]\n---\n{section_of(lines)}"
 
 
-TRICKY = "見出しのような行:\n## 二段\n### 三段\n#### 回答\n> [!done]- 完了 (1)\n\n  先頭の空白"
+TRICKY = "見出しのような行:\n## 二段\n### 三段\n#### やりとり\n> [!done]- 完了 (1)\n\n  先頭の空白"
 
 
 class ActionSectionTest(unittest.TestCase):
@@ -3788,17 +3783,18 @@ class ActionSectionTest(unittest.TestCase):
         lines = [
             "### [UA-0001] @user メタデータの無い番号つき見出し",
             "",
-            "### [UA-0002] @user 空行なし",
+            "### [UA-0002] @user 空行なしメタデータは拾わない",
             "<!-- sv ask since=s -->",
             "本文",
-            "#### 回答",
+            "#### やりとり",
             "答え",
             "### [UA-0003] @user 空行あり",
+            "",
             "<!-- sv ask since=s -->",
             "",
             "本文",
             "",
-            "#### 回答",
+            "#### やりとり",
             "",
             "答え",
             "",
@@ -3806,10 +3802,11 @@ class ActionSectionTest(unittest.TestCase):
             "### 自由な見出し",
             "ユーザーのメモ",
             "### [UA-0004] @user フェンス",
+            "",
             "<!-- sv auto=worker_started since=s -->",
             "```",
             "### [UA-0009] @user フェンスの中",
-            "#### 回答",
+            "#### やりとり",
             "```",
             "### @agent 依頼",
             "",
@@ -3817,10 +3814,10 @@ class ActionSectionTest(unittest.TestCase):
         ]
         uas = st.parse_user_actions("\n".join(lines))
         self.assertEqual([(u["id"], u["description"]) for u in uas],
-                         [("UA-0002", "空行なし"), ("UA-0003", "空行あり"), ("UA-0004", "フェンス"), (None, "依頼")])
-        self.assertEqual([(u["body"], u["answer"]) for u in uas[:2]], [("本文", "答え"), ("本文", "答え")])
-        self.assertEqual((uas[2]["body"], uas[2]["answer"]), ("```\n### [UA-0009] @user フェンスの中\n#### 回答\n```", ""))
-        self.assertEqual(uas[3]["body"], "ユーザーの文")
+                         [("UA-0003", "空行あり"), ("UA-0004", "フェンス"), (None, "依頼")])
+        self.assertEqual((uas[0]["body"], uas[0]["answer"]), ("本文", "答え"))
+        self.assertEqual((uas[1]["body"], uas[1]["answer"]), ("```\n### [UA-0009] @user フェンスの中\n#### やりとり\n```", ""))
+        self.assertEqual(uas[2]["body"], "ユーザーの文")
 
     def test_an_unclosed_comment_in_outside_text_hides_nothing(self):
         text = note("task_managed")
@@ -3922,12 +3919,12 @@ class ActionSectionTest(unittest.TestCase):
         self.assertTrue(section.rstrip().endswith(
             "> - [UA-0160] @user Decide whether to push branch `claude/t0120-fix-typo` of `repo-a` "
             f"<!-- sv ask answer since=2026-11-09T22:30:00+09:00 done={NOTE_NOW} r13 -->\n>     > typo を 3 か所直した。\n>\n"
-            ">     #### 回答\n>\n>     push してください\n>\n>     main への PR も作ってください"))
+            ">     #### やりとり\n>\n>     push してください\n>\n>     main への PR も作ってください"))
         self.assertTrue(st.journal_reflected(out, {"new_ids": []}, 13))
         self.assertEqual(st.apply_note_ops(text, [{"op": "ua_ack", "id": "UA-0163"}], NOTE_NOW, 13)[0], text)
 
     def test_ack_creates_the_callout(self):
-        text = actions_note(["### [UA-0001] @user q", "<!-- sv ask since=s -->", "", "### メモ", "", "自由な文"])
+        text = actions_note(["### [UA-0001] @user q", "", "<!-- sv ask since=s -->", "", "### メモ", "", "自由な文"])
         out, _, _ = apply_twice(self, text, [{"op": "ua_ack", "id": "UA-0001"}])
         self.assertEqual(out, actions_note(["### メモ", "", "自由な文", "", "> [!done]- 完了 (1)",
                                             f"> - [UA-0001] @user q <!-- sv ask since=s done={NOTE_NOW} r13 -->"]))
@@ -3936,21 +3933,21 @@ class ActionSectionTest(unittest.TestCase):
         text = note("task_managed")
         out, _, _ = apply_twice(self, text, [{"op": "ua_answer", "id": "UA-0164", "text": "~/notes"},
                                              {"op": "ua_answer", "id": "UA-0161", "text": "マージ済み"}])
-        self.assertIn("#### 回答\n\n~/notes\n\n\n### @agent", out)
+        self.assertIn("#### やりとり\n\n~/notes\n\n\n### @agent", out)
         self.assertIn("[repo-a#42](https://github.com/org/repo-a/pull/42)\n\n#### やりとり\n\nマージ済み\n\n### [UA-0164]", out)
         self.assertEqual((note_uas(out)["UA-0164"]["answer"], note_uas(out)["UA-0161"]["answer"]), ("~/notes", "マージ済み"))
         # ua_ack before ua_answer keeps the answer as well.
         acked = st.apply_note_ops(text, [{"op": "ua_ack", "id": "UA-0164"}, {"op": "ua_answer", "id": "UA-0164", "text": "~/notes"}], NOTE_NOW, 13)[0]
         self.assertEqual(note_uas(acked)["UA-0164"]["answer"], "~/notes")
-        self.assertIn("r13 -->\n>     #### 回答\n>\n>     ~/notes\n", acked)
+        self.assertIn("r13 -->\n>     #### やりとり\n>\n>     ~/notes\n", acked)
 
     def test_answer_appends_once(self):
         cases = (
-            ("plain", ["### [UA-0001] @user q", "<!-- sv ask since=s -->", "", "#### 回答", "A", "", "### メモ"], "B(w-0001 のセッションで回答)",
+            ("plain", ["### [UA-0001] @user q", "", "<!-- sv ask since=s -->", "", "#### やりとり", "A", "", "### メモ"], "B(w-0001 のセッションで回答)",
              "A\n\nB(w-0001 のセッションで回答)"),
-            ("quoted", ["### [UA-0001] @user q", "<!-- sv ask since=s -->", "", "#### 回答", "> A1", "> A2"], "B",
+            ("quoted", ["### [UA-0001] @user q", "", "<!-- sv ask since=s -->", "", "#### やりとり", "> A1", "> A2"], "B",
              "A1\nA2\n\nB"),
-            ("callout", ["> [!done]- 完了 (1)", "> - [UA-0001] @user q <!-- sv ask since=s done=d r1 -->", ">     #### 回答",
+            ("callout", ["> [!done]- 完了 (1)", "> - [UA-0001] @user q <!-- sv ask since=s done=d r1 -->", ">     #### やりとり",
                          ">     A"], "B1\nB2", "A\n\nB1\nB2"),
         )
         for name, lines, answer, expected in cases:
@@ -3958,7 +3955,7 @@ class ActionSectionTest(unittest.TestCase):
                 out, _, _ = apply_twice(self, actions_note(lines), [{"op": "ua_answer", "id": "UA-0001", "text": answer}])
                 self.assertEqual(note_uas(out)["UA-0001"]["answer"], expected)
         out = st.apply_note_ops(actions_note(cases[2][1]), [{"op": "ua_answer", "id": "UA-0001", "text": "B1\nB2"}], NOTE_NOW, 13)[0]
-        self.assertIn(">     #### 回答\n>\n>     A\n>\n>     > B1\n>     > B2\n", out)
+        self.assertIn(">     #### やりとり\n>\n>     A\n>\n>     > B1\n>     > B2\n", out)
 
     def test_adopt_numbers_the_request_with_the_same_heading(self):
         lines = ["### @agent CHANGELOG も直す", "本文 1", "", "### @agent docs も見る", "", "本文 2"]
@@ -4028,11 +4025,6 @@ class ActionSectionTest(unittest.TestCase):
         self.assertNotIn("- [ ] v1", acked)
         self.assertNotIn("- [ ] 完了にする", acked)
         self.assertEqual(note_uas(acked)["UA-0001"]["thread"], ua["thread"] + [{"from": "user", "text": "v2 で。**急ぎ**です", "at": None}])
-        # The `[!sv-input]` mark of 0.65.x notes is no text, and the next write removes it.
-        legacy = actions_note(["### [UA-0002] @user q", "<!-- sv ask since=s -->", "", "#### やりとり", "> [!sv-input] この下に書いてください", ">", "はい"])
-        self.assertEqual(note_uas(legacy)["UA-0002"]["answer"], "はい")
-        later = st.apply_note_ops(legacy, [{"op": "ua_answer", "id": "UA-0002", "from": "agent", "text": "了解"}], NOTE_NOW, 14)[0]
-        self.assertIn(f"#### やりとり\n\nはい\n\n> [!sv-agent] {at}\n> 了解\n>\n", later)
         for bad in ({"options": "a"}, {"options": ["a\nb"]}, {"from": "worker"}):
             with self.subTest(bad=bad), self.assertRaises(st.StateError):
                 st.apply_note_ops(out, [dict({"op": "ua_answer", "id": "UA-0001", "text": "x"}, **bad)], NOTE_NOW, 13)
@@ -4058,11 +4050,10 @@ class ActionSectionTest(unittest.TestCase):
         self.assertFalse(note_uas(req)["AA-0002"]["done_marked"])
 
     def test_agent_action_follow_up_in_the_thread(self):
-        legacy = ["### [AA-0001] @agent r", "<!-- sv req since=s -->", "", "本文", "", "#### 回答", "w-0001 に送りました。"]
-        ua = note_uas(actions_note(legacy))["AA-0001"]
-        self.assertEqual((ua["answer"], ua["thread"]), ("", [{"from": "agent", "text": "w-0001 に送りました。", "at": None}]))
-        out, _, _ = apply_twice(self, actions_note(legacy), [{"op": "ua_answer", "id": "AA-0001", "text": "直しました"}])
-        self.assertNotIn("sv-input", out)
+        req = ["### [AA-0001] @agent r", "", "<!-- sv req since=s -->", "", "本文", "", "#### やりとり", "", "> [!sv-agent] 2026-11-10 08:00", "> w-0001 に送りました。", ">"]
+        ua = note_uas(actions_note(req))["AA-0001"]
+        self.assertEqual((ua["answer"], ua["thread"]), ("", [{"from": "agent", "text": "w-0001 に送りました。", "at": "2026-11-10 08:00"}]))
+        out, _, _ = apply_twice(self, actions_note(req), [{"op": "ua_answer", "id": "AA-0001", "text": "直しました"}])
         self.assertIn("> 直しました\n>\n\n- [ ] 完了にする\n\n\n\n## ログ", out)
         follow = out.replace("- [ ] 完了にする\n\n\n", "- [ ] 完了にする\n\nテストも足してください\n")
         ua = note_uas(follow)["AA-0001"]
@@ -4117,12 +4108,10 @@ class ActionNumberTest(unittest.TestCase):
         vt = find(view["tasks"], "T-0020")
         self.assertEqual([u["id"] for u in vt["user_actions"]], ["UA-0001"])
         self.assertEqual([u["id"] for u in vt["agent_actions"]], ["AA-0002", "AA-0005"])
-        self.assertEqual((view["supervisor"]["last_ua_number"], st._next_ua_number(view)), (5, 6))
+        self.assertEqual((view["supervisor"]["last_action_number"], st._next_ua_number(view)), (5, 6))
         self.assertEqual(st.validate(view), [])
         self.assertNotIn("AA-", st.digest(view, "/Users/example/supervisor/state.json"))
         self.assertIn("UA-0001", st.digest(view, "/Users/example/supervisor/state.json"))
-        exported = find(st.export_v1(state, notes)["tasks"], "T-0020")
-        self.assertNotIn("agent_actions", exported)
         # Requests never count as waiting for the user.
         only_req = copy.deepcopy(state)
         notes2 = dict(notes)
@@ -4338,10 +4327,10 @@ class ViewTest(unittest.TestCase):
                                                     "texts": ["CHANGELOG も直す"]}])
         self.assertTrue(task["user_actions"][0]["needs_answer"])
         self.assertEqual(task["user_actions"][1]["follow_up"],
-                         {"rule": "review-pr", "url": "https://github.com/org/repo-a/pull/42", "done": "pr_closed"})
+                         {"rule": "review-pr", "url": "https://github.com/org/repo-a/pull/42", "close_on": "pr_closed"})
         self.assertEqual([a["kind"] for a in task["artifacts"]], ["branch", "commit", "pr"])
         self.assertEqual((task["status"], task["last_artifact_number"]), ("needs_user", 3))
-        self.assertEqual(view["supervisor"]["last_ua_number"], 3)
+        self.assertEqual(view["supervisor"]["last_action_number"], 3)
         self.assertEqual(st._next_ua_number(view), 4)
 
     def test_missing_note_falls_back_to_uid_and_path(self):
@@ -4358,32 +4347,32 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(st._storage_errors(state, self.notes), [])
         self.assertEqual(dict(state, rev=0, updated_at=None),
                          dict(self.state, tasks=[dict(self.task, last_artifact_number=3)],
-                              supervisor=dict(self.state["supervisor"], last_ua_number=3)))
-        self.assertEqual(state["supervisor"]["last_ua_number"], 3)
+                              supervisor=dict(self.state["supervisor"], last_action_number=3)))
+        self.assertEqual(state["supervisor"]["last_action_number"], 3)
 
     def test_cancel_acks_every_open_action(self):
         view = st.join_view(self.state, self.notes)
         cand = copy.deepcopy(view)
         find(cand["tasks"], "T-0020")["cancel"] = {"at": NOW, "reason": "Obsidian で archived"}
-        find(cand["workers"], "w-0020").update(intended_state="archived", observed_state="archived")
+        find(cand["workers"], "w-0020").update(intended_state="terminated", observed_state="terminated")
         new = st.next_state(view, cand, NOW)
         state, ops = st.split_view(cand, new)
         self.assertEqual(ops, {"20261110_090000": [{"op": "ua_ack", "id": "UA-0001"}, {"op": "ua_ack", "id": "UA-0003"},
                                                    {"op": "ua_ack", "id": "AA-0002"}]})
         acked = st.apply_note_ops(self.notes["20261110_090000"], ops["20261110_090000"], NOTE_NOW, 2)[0]
         self.assertEqual(find(st.join_view(dict(self.state), {"20261110_090000": acked})["tasks"], "T-0020")["agent_actions"], [])
-        self.assertEqual(state["archived"][0]["uid"], "20261110_090000")
-        self.assertNotIn("title", state["archived"][0])
+        self.assertEqual(state["history"][0]["uid"], "20261110_090000")
+        self.assertNotIn("title", state["history"][0])
         self.assertEqual(st._storage_errors(state, self.notes), [])
 
     def test_completion_ask_follows_the_finished_state(self):
         state, notes = v2_state()
-        nongit_task(state, "T-0005", "w-0006", "/Users/example/notes", "archived", "idle")
+        nongit_task(state, "T-0005", "w-0006", "/Users/example/notes", "terminated", "idle")
         v2_note(notes, "u5", groups=[[{"n": 1, "kind": "file", "path": "/Users/example/notes/a.txt"}]], request="メモを整理して")
         to_v2(find(state["tasks"], "T-0005"), "tasks", "u5")
         view = st.join_view(state, notes)
         cand = copy.deepcopy(view)
-        find(cand["workers"], "w-0006")["observed_state"] = "archived"
+        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         new = st.next_state(view, cand, NOW)
         task = find(new["tasks"], "T-0005")
         self.assertEqual((task["status"], [(u["description"], u["detector"]) for u in task["user_actions"]]),
@@ -4391,7 +4380,7 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(st.note_props("task", task, {w["id"]: w for w in new["workers"]}), ("in progress", "user"))
         self.assertEqual(st.next_state(new, copy.deepcopy(new), NOW)["tasks"][0]["user_actions"], task["user_actions"])
         follow = copy.deepcopy(new)
-        nongit_task(follow, "T-0009", "w-0009", "/tmp/x", "pending", "none", session_id=None)
+        nongit_task(follow, "T-0009", "w-0009", "/tmp/x", "queued", "none", session_id=None)
         follow["tasks"] = [t for t in follow["tasks"] if t["id"] != "T-0009"]
         w = find(follow["workers"], "w-0009")
         w["task_id"] = "T-0005"
@@ -4401,20 +4390,20 @@ class ViewTest(unittest.TestCase):
             done = copy.deepcopy(new)
             find(done["tasks"], "T-0005")[key] = value
             after = st.next_state(new, done, NOW)
-            self.assertEqual(([t["id"] for t in after["tasks"]], after["archived"][0]["id"]), ([], "T-0005"), key)
+            self.assertEqual(([t["id"] for t in after["tasks"]], after["history"][0]["id"]), ([], "T-0005"), key)
 
     def test_waiting_start_action_becomes_a_ua_add(self):
         state, notes = v2_state()
-        nongit_task(state, "T-0005", "w-0006", "/Users/example/notes", "archived", "idle")
-        nongit_task(state, "T-0007", "w-0007", "/Users/example/notes", "pending", "none", session_id=None)
+        nongit_task(state, "T-0005", "w-0006", "/Users/example/notes", "terminated", "idle")
+        nongit_task(state, "T-0007", "w-0007", "/Users/example/notes", "queued", "none", session_id=None)
         v2_note(notes, "u5", groups=[[{"n": 1, "kind": "file", "path": "/Users/example/notes/a.txt"}]])
         v2_note(notes, "u7")
         to_v2(find(state["tasks"], "T-0005"), "tasks", "u5")
         to_v2(find(state["tasks"], "T-0007"), "tasks", "u7")
-        state["supervisor"]["last_ua_number"] = 40
+        state["supervisor"]["last_action_number"] = 40
         view = st.join_view(state, notes)
         cand = copy.deepcopy(view)
-        find(cand["workers"], "w-0006")["observed_state"] = "archived"
+        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         new = st.next_state(view, cand, NOW)
         out, ops = st.split_view(cand, new)
         self.assertEqual(ops, {"u7": [{"op": "ua_add", "ua": {
@@ -4422,7 +4411,7 @@ class ViewTest(unittest.TestCase):
             "detector": "start_possible", "since": NOW}}],
             "u5": [{"op": "ua_add", "ua": {"id": "UA-0042", "description": st.COMPLETION_ASK["en"], "kind": "auto",
                                            "detector": "task_done", "since": NOW}}]})
-        self.assertEqual(out["supervisor"]["last_ua_number"], 42)
+        self.assertEqual(out["supervisor"]["last_action_number"], 42)
         self.assertEqual(find(out["tasks"], "T-0005")["uid"], "u5")
         applied = dict(notes, u7=st.apply_note_ops(notes["u7"], ops["u7"], NOW, 2)[0])
         self.assertEqual(find(st.join_view(out, applied)["tasks"], "T-0007")["user_actions"][0]["id"], "UA-0041")
@@ -4433,18 +4422,18 @@ class ViewTest(unittest.TestCase):
             find(held["tasks"], "T-0007")[key] = value
             view = st.join_view(held, notes)
             cand = copy.deepcopy(view)
-            find(cand["workers"], "w-0006")["observed_state"] = "archived"
+            find(cand["workers"], "w-0006")["observed_state"] = "terminated"
             self.assertNotIn("u7", st.split_view(cand, st.next_state(view, cand, NOW))[1])
             workers = {w["id"]: w for w in view["workers"]}
             self.assertEqual(st._startable_workers(view, find(view["tasks"], "T-0007"), workers), [])
 
     def test_held_worker_reads_as_a_read_action(self):
-        self.task["held"] = ["w-0020"]
+        self.task["awaiting_read"] = ["w-0020"]
         view = st.join_view(self.state, self.notes)
         task = find(view["tasks"], "T-0020")
         self.assertEqual(st._held_ids(task), {"w-0020"})
         state, _ = st.split_view(view, view)
-        self.assertEqual(find(state["tasks"], "T-0020")["held"], ["w-0020"])
+        self.assertEqual(find(state["tasks"], "T-0020")["awaiting_read"], ["w-0020"])
         cleared = copy.deepcopy(view)
         find(cleared["tasks"], "T-0020")["user_actions"] = [u for u in task["user_actions"] if not st._read_action_worker(u)]
         state, ops = st.split_view(view, cleared)
@@ -4463,10 +4452,10 @@ class ViewTest(unittest.TestCase):
         cases = [
             (lambda s: self.task.__setitem__("title", "x"), "['title'] belong to the note"),
             (lambda s: self.task.__setitem__("uid", "nope"), "note nope not found"),
-            (lambda s: self.task.__setitem__("held", ["w-9999"]), "held must list workers of the task"),
+            (lambda s: self.task.__setitem__("awaiting_read", ["w-9999"]), "awaiting_read must list workers of the task"),
             (lambda s: self.task.__setitem__("user_hold", {"at": NOW, "reason": "later"}), "user_hold must be"),
             (lambda s: self.task.__setitem__("note_seen", {"status": 1}), "note_seen must be"),
-            (lambda s: s["archived"].append({"id": "T-0020", "uid": "20261110_090000", "archived_at": NOW}),
+            (lambda s: s["history"].append({"id": "T-0020", "uid": "20261110_090000", "archived_at": NOW}),
              "a revived task needs art_from"),
             (lambda s: s["supervisor"].__setitem__("note_journal", {"rev": -1}), "note_journal must be"),
         ]
@@ -4494,17 +4483,17 @@ class NotePropsTest(unittest.TestCase):
         read = {"id": "held-w-0020", "description": "Read the result of w-0020 (held)", "since": NOW}
         rows = [
             (item(confirmed={"at": NOW}), wk(), ("done", "user")),
-            (item(cancel={"at": NOW, "reason": "x"}), wk("archived", "idle"), ("archived", None)),
+            (item(cancel={"at": NOW, "reason": "x"}), wk("terminated", "idle"), ("archived", None)),
             (item(user_hold={"at": NOW, "reason": "pause"}), wk(), None),
             (item(user_hold={"at": NOW, "reason": "pause"}, artifacts_quarantine={"at": NOW, "ua": "UA-0001"},
                   user_actions=[{"id": "UA-0001", "description": "q", "since": NOW}]), wk(), None),
-            (item(), wk("archived", "archived"), ("done", "user")),
+            (item(), wk("terminated", "terminated"), ("done", "user")),
             (item(user_actions=[read]), wk(), ("in progress", "user")),
             (item(user_actions=[read, {"id": "UA-0001", "description": "q", "since": NOW}]), wk(), ("in progress", "user")),
             (item(artifacts_quarantine={"at": NOW, "ua": "UA-0001"},
                   user_actions=[{"id": "UA-0001", "description": "q", "since": NOW}]), wk(), ("in progress", "user")),
-            (item(), wk("archived", "archived", **{"intended_state": "running"}), ("in progress", "user")),
-            (item(), wk("pending", "none"), ("in progress", "agent")),
+            (item(), wk("terminated", "terminated", **{"intended_state": "running"}), ("in progress", "user")),
+            (item(), wk("queued", "none"), ("in progress", "agent")),
             (item(), wk(), ("in progress", "agent")),
         ]
         for task, workers, expected in rows:
@@ -4544,7 +4533,7 @@ class NotePropsTest(unittest.TestCase):
 
     def cancel(self, state, task_id, worker_id):
         find(state["tasks"], task_id)["cancel"] = {"at": NOW, "reason": "Obsidian で archived"}
-        find(state["workers"], worker_id).update(intended_state="archived", observed_state="archived")
+        find(state["workers"], worker_id).update(intended_state="terminated", observed_state="terminated")
 
     def test_confirmed_project_closes_with_its_last_task(self):
         current = self.project_state()
@@ -4559,7 +4548,7 @@ class NotePropsTest(unittest.TestCase):
         new = st.next_state(new, cand, NOW)
         project = find(new["projects"], "P-0001")
         self.assertEqual(project["close"], {"at": NOW, "reason": st.AUTO_CLOSE_REASON})
-        self.assertEqual(project["manager"]["intended_state"], "archived")
+        self.assertEqual(project["manager"]["intended_state"], "terminated")
         self.assertEqual(project["user_actions"], [])
         self.assertEqual(st.validate(new), [])
 
@@ -4570,9 +4559,9 @@ def nv(status, assignee, ua="u0", art="a0", doc=None):
 
 IPA, IPU, PU, BU, BA = nv("in progress", "agent"), nv("in progress", "user"), nv("pending", "user"), nv("backlog", "user"), nv("backlog", "agent")
 DA, DU, AR, PA = nv("done", "agent"), nv("done", "user"), nv("archived", "agent"), nv("pending", "agent")
-LIVE = {"managed": True, "live": True, "kind": "task"}
-PROJ = {"managed": True, "live": True, "kind": "project"}
-STUB = {"managed": True, "live": False, "kind": "task"}
+LIVE = {"tracked": True, "live": True, "kind": "task"}
+PROJ = {"tracked": True, "live": True, "kind": "project"}
+STUB = {"tracked": True, "live": False, "kind": "task"}
 PAUSED = dict(LIVE, hold="pause")
 
 
@@ -4610,7 +4599,7 @@ class UserTransitionTest(unittest.TestCase):
         (IPA, BA, LIVE, "restore", 12),
         (DA, DU, LIVE, "confirm", 13),
         (DA, DU, STUB, "confirm", 13),
-        (IPU, DU, dict(LIVE, open_ua=True, held_only=True), "confirm", 13),
+        (IPU, DU, dict(LIVE, open_ua=True, confirmable=True), "confirm", 13),
         (DA, DU, PROJ, "confirm", 14),
         (IPA, DU, PROJ, "confirm", 14),
         (IPU, DU, PROJ, "confirm", 14),
@@ -4618,8 +4607,8 @@ class UserTransitionTest(unittest.TestCase):
         (IPA, DA, LIVE, "cancel", 15),
         (IPU, DU, dict(LIVE, open_ua=True), "cancel", 15),
         (PU, DU, PAUSED, "cancel", 15),
-        (DA, BA, LIVE, "follow_up", 16),
-        (DU, BA, STUB, "follow_up", 16),
+        (DA, BA, LIVE, "reopen", 16),
+        (DU, BA, STUB, "reopen", 16),
         (IPA, AR, dict(LIVE, active=True), "cancel", 17),
         (DU, nv("archived", "user"), STUB, "cancel", 17),
         (IPU, AR, PROJ, "close", 18),
@@ -4631,8 +4620,8 @@ class UserTransitionTest(unittest.TestCase):
         (DA, IPU, PROJ, "reject_done", 21),
         (IPU, IPA, dict(PROJ, open_ua=True, done_proposed=True), "reject_done", 24),
         (IPU, BA, dict(PROJ, open_ua=True, done_proposed=True), "resume", 11),
-        (IPA, DU, dict(LIVE, held_only=True), "confirm", 13),
-        (IPA, DA, dict(LIVE, held_only=True), "cancel", 15),
+        (IPA, DU, dict(LIVE, confirmable=True), "confirm", 13),
+        (IPA, DA, dict(LIVE, confirmable=True), "cancel", 15),
         (IPA, nv("in progress", "agent", art="a1"), dict(LIVE, artifacts_ok=True), "artifacts_edit", 22),
         (DU, nv("done", "user", art="a1"), dict(STUB, artifacts_ok=False), "artifacts_edit", 22),
         (IPA, nv("in progress", "agent", art="a1"), dict(LIVE, artifacts_ok=False), "artifacts_broken", 23),
@@ -4677,12 +4666,12 @@ class UserTransitionTest(unittest.TestCase):
         self.assertFalse(st.user_transition(DA, IPA, PROJ)["pause"])
         self.assertTrue(st.user_transition(DA, IPU, PROJ)["pause"])
 
-    def test_a_stub_handed_to_the_agent_is_a_follow_up(self):
+    def test_a_stub_handed_to_the_agent_is_a_reopen(self):
         for prev in (PU, IPU, IPA, DA, DU):
             for cur in (IPA, BA):
                 with self.subTest(prev=prev, cur=cur):
                     got = st.user_transition(prev, cur, STUB)
-                    self.assertEqual((got["event"], got["row"]), ("none", 0) if prev == cur else ("follow_up", 16))
+                    self.assertEqual((got["event"], got["row"]), ("none", 0) if prev == cur else ("reopen", 16))
         self.assertEqual(st.user_transition(IPU, IPA, LIVE)["row"], 11)
         self.assertEqual(st.user_transition(PU, IPA, PAUSED)["row"], 8)
 
@@ -4698,7 +4687,7 @@ class ArtifactDependencyTest(unittest.TestCase):
 
     def setUp(self):
         self.state, self.notes = v2_state()
-        self.task = v2_git_task(self.state, self.notes, "T-0020", "w-0020", self.UID, intended="archived", observed="archived",
+        self.task = v2_git_task(self.state, self.notes, "T-0020", "w-0020", self.UID, intended="terminated", observed="terminated",
                                 uas=[ua(1, PUSH_DESC), ua(2, "Review repo-a#42", kind="auto", detector="pr_closed",
                                                          rule="review-pr", url="https://github.com/org/repo-a/pull/42")],
                                 groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2)],
@@ -4746,16 +4735,16 @@ class ArtifactDependencyTest(unittest.TestCase):
         return st.join_view(self.state, self.notes)
 
     def test_quarantine_relieves_only_what_current_already_has(self):
-        self.assertIn("w-0020: archive requested but task lacks commit artifacts", "; ".join(st.validate(self.quarantined(False))))
+        self.assertIn("w-0020: termination requested but task lacks commit artifacts", "; ".join(st.validate(self.quarantined(False))))
         current = self.quarantined()
         cand = copy.deepcopy(current)
         find(cand["tasks"], "T-0020")["next_action"] = "wait for the user"
         st.next_state(current, cand, NOW)
         cand = copy.deepcopy(current)
-        find(cand["workers"], "w-0021").update(intended_state="archived", observed_state="archived")
+        find(cand["workers"], "w-0021").update(intended_state="terminated", observed_state="terminated")
         with self.assertRaises(st.StateError) as ctx:
             st.next_state(current, cand, NOW)
-        self.assertIn("w-0021: archive requested but task lacks commit artifacts", str(ctx.exception))
+        self.assertIn("w-0021: termination requested but task lacks commit artifacts", str(ctx.exception))
         self.assertNotIn("w-0020", str(ctx.exception))
 
     def test_follow_up_url_is_relieved_while_quarantined(self):
@@ -4778,7 +4767,7 @@ class ArtifactDependencyTest(unittest.TestCase):
     def test_quarantined_task_starts_nothing(self):
         view = self.quarantined()
         view["workers"].append(dict(find(view["workers"], "w-0021"), id="w-0022", kind="non-git", delivery="files",
-                                    cwd="/Users/example/notes", intended_state="pending", observed_state="none"))
+                                    cwd="/Users/example/notes", intended_state="queued", observed_state="none"))
         task = find(view["tasks"], "T-0020")
         task["worker_ids"].append("w-0022")
         self.assertEqual(st._startable_workers(view, task, {w["id"]: w for w in view["workers"]}), [])
@@ -4787,13 +4776,13 @@ class ArtifactDependencyTest(unittest.TestCase):
 
     def test_revived_stub_keeps_only_rows_before_art_from(self):
         state, notes = v2_state()
-        task = v2_git_task(state, notes, "T-0019", "w-0019", "u19", intended="pending", observed="none",
+        task = v2_git_task(state, notes, "T-0019", "w-0019", "u19", intended="queued", observed="none",
                            groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2)], [dict(BRANCH_A, n=3), dict(COMMIT_A, n=4, ref="def456")]])
         task["art_from"] = 3
-        state["archived"].append({"id": "T-0019", "uid": "u19", "archived_at": NOW, "last_artifact_number": 2})
+        state["history"].append({"id": "T-0019", "uid": "u19", "archived_at": NOW, "last_artifact_number": 2})
         self.assertEqual(st._storage_errors(state, notes), [])
         view = st.join_view(state, notes)
-        self.assertEqual([a["ref"] for a in view["archived"][0]["artifacts"]], ["/repo/a#claude/license-x1", "abc123"])
+        self.assertEqual([a["ref"] for a in view["history"][0]["artifacts"]], ["/repo/a#claude/license-x1", "abc123"])
         self.assertEqual([a["ref"] for a in find(view["tasks"], "T-0019")["artifacts"]], ["/repo/a#claude/license-x1", "def456"])
         self.assertEqual(find(view["tasks"], "T-0019")["last_artifact_number"], 4)
         self.assertEqual(st.validate(view), [])
@@ -4801,9 +4790,9 @@ class ArtifactDependencyTest(unittest.TestCase):
     def test_stub_row_deletion_falls_back_to_an_older_group(self):
         state, notes = v2_state()
         v2_note(notes, "u19", groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2)], [dict(BRANCH_A, n=3), dict(COMMIT_A, n=4, ref="def456")]])
-        state["archived"].append({"id": "T-0019", "uid": "u19", "archived_at": NOW})
+        state["history"].append({"id": "T-0019", "uid": "u19", "archived_at": NOW})
         notes["u19"] = drop_line(notes["u19"], "sv-art-4")
-        stub = st.join_view(state, notes)["archived"][0]
+        stub = st.join_view(state, notes)["history"][0]
         self.assertEqual([a["ref"] for a in stub["artifacts"]], ["/repo/a#claude/license-x1", "abc123"])
         got = st.user_transition(nv("done", "user"), nv("done", "user", art="a1"), dict(STUB, artifacts_ok=False))
         self.assertEqual(got["event"], "artifacts_edit")
@@ -4922,7 +4911,7 @@ class NoteCommitTest(unittest.TestCase):
         self.assertEqual(reserved["path"], st._new_note_path(reserved["uid"]))
         cand = self.env.load()
         git_task(cand, "T-0022", "w-0022")
-        find(cand["workers"], "w-0022").update(cwd="/repo/c", intended_state="pending", observed_state="none", session_id=None)
+        find(cand["workers"], "w-0022").update(cwd="/repo/c", intended_state="queued", observed_state="none", session_id=None)
         to_v2(find(cand["tasks"], "T-0022"), "tasks", reserved["uid"])
         code, out, err = self.env.commit(cand, {reserved["uid"]: [
             {"op": "create", "uid": reserved["uid"], "title": "README の typo", "kind": "task", "status": "in progress",
@@ -4939,9 +4928,9 @@ class NoteCommitTest(unittest.TestCase):
         code, out, err = self.env.run("new-note", "--state", str(self.env.state_path), "--kind", "project", "--count", "2")
         project_note, task_note = json.loads(out)
         cand = self.env.load()
-        to_v2(add_project(cand), "projects", project_note["uid"])["manager"].update(intended_state="pending", observed_state="none")
+        to_v2(add_project(cand), "projects", project_note["uid"])["manager"].update(intended_state="queued", observed_state="none")
         git_task(cand, "T-0022", "w-0022")
-        find(cand["workers"], "w-0022").update(cwd="/repo/c", intended_state="pending", observed_state="none", session_id=None)
+        find(cand["workers"], "w-0022").update(cwd="/repo/c", intended_state="queued", observed_state="none", session_id=None)
         to_v2(find(cand["tasks"], "T-0022"), "tasks", task_note["uid"])["project_id"] = "P-0001"
         code, out, err = self.env.commit(cand, {
             project_note["uid"]: [{"op": "create", "uid": project_note["uid"], "title": "Work MCP", "kind": "project",
@@ -4961,7 +4950,7 @@ class NoteCommitTest(unittest.TestCase):
         cand = self.env.load()
         f = dict(finding("w-0020"), title=find(cand["workers"], "w-0020").get("title"),
                  session_id=find(cand["workers"], "w-0020").get("session_id"))
-        find(cand["tasks"], "T-0020").update(held=["w-0020"], investigation=True, findings=[f])
+        find(cand["tasks"], "T-0020").update(awaiting_read=["w-0020"], investigation=True, findings=[f])
         code, _, err = self.env.commit(cand)
         self.assertEqual(code, 0, err)
         self.assertEqual(st._pair(self.env.values(U1)), ("in progress", "user"))
@@ -5080,7 +5069,7 @@ class NoteCommitTest(unittest.TestCase):
         self.env.put(U1, answered.replace('assignee: "user"', 'assignee: "agent"'))
         event = self.env.scan()["events"][0]
         self.assertEqual((event["event"], event["row"]), ("resume", 11))
-        self.assertEqual(next(u for u in event["user_actions"] if u["id"] == "UA-0001")["answer"], "済み")
+        self.assertEqual(next(u for u in event["actions"] if u["id"] == "UA-0001")["answer"], "済み")
         cand = self.env.load()
         find(cand["tasks"], "T-0020")["note_seen"] = event["ack"]
         code, out, err = self.env.commit(cand, {U1: [{"op": "ua_ack", "id": "UA-0001"}, {"op": "log", "text": "q2 が残っています"}]})
@@ -5100,7 +5089,7 @@ class NoteCommitTest(unittest.TestCase):
         self.env.put(U1, marked)
         event = self.env.scan()["events"][0]
         self.assertEqual((event["event"], event["row"], st._pair(event["cur"])), ("ua_done", 25, ("in progress", "user")))
-        self.assertEqual([u["id"] for u in event["user_actions"] if u["done_marked"]], ["UA-0001"])
+        self.assertEqual([u["id"] for u in event["actions"] if u["done_marked"]], ["UA-0001"])
         cand = self.env.load()
         find(cand["tasks"], "T-0020")["note_seen"] = event["ack"]
         code, _, err = self.env.commit(cand, {U1: [{"op": "log", "text": "x"}]})
@@ -5119,19 +5108,19 @@ class NoteCommitTest(unittest.TestCase):
         cand = self.env.load()
         task = find(cand["tasks"], "T-0020")
         task.update(note_seen=event["ack"], cancel={"at": NOW, "reason": "Obsidian で done"}, confirmed={"at": NOW})
-        find(cand["workers"], "w-0020").update(intended_state="archived", observed_state="archived")
+        find(cand["workers"], "w-0020").update(intended_state="terminated", observed_state="terminated")
         code, out, err = self.env.commit(cand)
         self.assertEqual(code, 0, err)
         props = st.parse_frontmatter(self.env.text(U1))[0]
         self.assertEqual((props["status"], props["assignee"]), ("done", "user"))
         self.assertRegex(props["completed_at"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
-        stub = self.env.load()["archived"][0]
+        stub = self.env.load()["history"][0]
         self.assertEqual((stub["uid"], stub["note_seen"]["status"]), (U1, "done"))
         self.assertEqual(self.env.scan()["events"], [])
 
     def test_finished_task_gets_done_user_when_archived(self):
         nongit = self.env.load()
-        nongit_task(nongit, "T-0030", "w-0030", "/Users/example/notes", "archived", "idle")
+        nongit_task(nongit, "T-0030", "w-0030", "/Users/example/notes", "terminated", "idle")
         v2_note({}, U3)
         notes = {}
         v2_note(notes, U3, groups=[[{"n": 1, "kind": "file", "path": "/Users/example/notes/a.txt"}]])
@@ -5140,12 +5129,12 @@ class NoteCommitTest(unittest.TestCase):
         self.env.state = nongit
         self.env.save()
         cand = self.env.load()
-        find(cand["workers"], "w-0030")["observed_state"] = "archived"
+        find(cand["workers"], "w-0030")["observed_state"] = "terminated"
         code, out, err = self.env.commit(cand, {U3: [REPORT_OP]})
         self.assertEqual(code, 0, err)
         self.assertEqual(find(self.env.load()["tasks"], "T-0030")["uid"], U3)
         confirm_finished(self, self.env, U3, "T-0030")
-        self.assertEqual(self.env.load()["archived"][0]["uid"], U3)
+        self.assertEqual(self.env.load()["history"][0]["uid"], U3)
         self.assertNotIn("T-0030", [t["id"] for t in self.env.load()["tasks"]])
 
     def crash_ops(self):
@@ -5237,11 +5226,12 @@ class NoteCommitTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(st.parse_frontmatter(self.env.text(U1))[0]["summary"], "w-0001 が実装中")
 
-    def test_v1_state_rejects_notes(self):
-        self.env.state_path.write_text(st.serialize(fixture_state()), encoding="utf-8")
-        code, _, err = self.env.commit(fixture_state(), {})
+    def test_v2_state_is_refused(self):
+        v2 = dict(self.env.load(), schema_version=2)
+        self.env.state_path.write_text(st.serialize(v2), encoding="utf-8")
+        code, _, err = self.env.commit(v2, {})
         self.assertEqual(code, 1)
-        self.assertIn("--notes needs a schema_version 2 state", err)
+        self.assertIn("is not a schema_version 3 state", err)
 
     def test_artifact_rows_written_before_a_crash_do_not_quarantine(self):
         writes, _ = failing_writes({1})
@@ -5284,7 +5274,7 @@ class NotesScanCliTest(unittest.TestCase):
 
     def test_artifacts_broken_lists_the_needs(self):
         env = VaultEnv(self)
-        env.add_task("T-0020", "w-0020", U1, intended="archived", observed="archived", uas=[ua(1, PUSH_DESC)],
+        env.add_task("T-0020", "w-0020", U1, intended="terminated", observed="terminated", uas=[ua(1, PUSH_DESC)],
                      groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2)]])
         env.save()
         env.put(U1, drop_line(env.text(U1), "sv-art-2"))
@@ -5320,11 +5310,12 @@ class NotesScanCliTest(unittest.TestCase):
         event = self.env.scan()["events"][0]
         self.assertEqual((event["event"], event["clear_invalid"]), ("none", True))
 
-    def test_v1_state_is_refused(self):
-        self.env.state_path.write_text(st.serialize(fixture_state()), encoding="utf-8")
+    def test_v2_state_is_refused(self):
+        v2 = dict(self.env.load(), schema_version=2)
+        self.env.state_path.write_text(st.serialize(v2), encoding="utf-8")
         code, _, err = self.env.run("notes-scan", "--state", str(self.env.state_path))
         self.assertEqual(code, 1)
-        self.assertIn("is not a schema_version 2 state", err)
+        self.assertIn("is not a schema_version 3 state", err)
 
     def test_note_show(self):
         self.env.put(U1, self.env.text(U1).replace("## 成果物", "### @agent 追加\n\n本文\n\n## 成果物"))
@@ -5347,11 +5338,11 @@ class NotesScanCliTest(unittest.TestCase):
         self.env.save()
         event = self.env.scan()["events"][0]
         self.assertEqual((event["event"], event["row"]), ("resume", 8))
-        self.assertEqual([(u["id"], u["kind"], u["assignee"], u["description"], u["body"]) for u in event["user_actions"]],
+        self.assertEqual([(u["id"], u["kind"], u["assignee"], u["description"], u["body"]) for u in event["actions"]],
                          [(None, "req", "agent", "CHANGELOG も直す", "Unreleased に 1 行")])
         self.env.put(U3, st.new_note_text(U3, "新しい依頼", "task", "backlog", "agent", NOTE_NOW, "やって").replace("## 成果物", request))
         pickup = next(e for e in self.env.scan()["events"] if e["uid"] == U3)
-        self.assertEqual((pickup["event"], [u["description"] for u in pickup["user_actions"]]), ("pickup", ["CHANGELOG も直す"]))
+        self.assertEqual((pickup["event"], [u["description"] for u in pickup["actions"]]), ("pickup", ["CHANGELOG も直す"]))
         self.assertEqual(self.env.run("note-show", "--state", str(self.env.state_path), "--uid", "nope")[0], 1)
 
 
@@ -5365,48 +5356,48 @@ def pair_values(value):
 
 
 class StatusShortcutTest(unittest.TestCase):
-    CTX = {"unmanaged": {"managed": False}, "active": dict(LIVE, active=True), "idle": LIVE, "paused": PAUSED, "stub": STUB,
+    CTX = {"untracked": {"tracked": False}, "active": dict(LIVE, active=True), "idle": LIVE, "paused": PAUSED, "stub": STUB,
            "project": dict(PROJ, active=True), "project_idle": PROJ, "project_paused": dict(PROJ, hold="pause"),
-           "held": dict(LIVE, open_ua=True, held_only=True), "unheld": dict(LIVE, open_ua=True, unheld=True), "project_done": dict(PROJ, active=True, open_ua=True, done_proposed=True),
+           "held": dict(LIVE, open_ua=True, confirmable=True), "not_confirmable": dict(LIVE, open_ua=True, not_confirmable=True), "project_done": dict(PROJ, active=True, open_ua=True, done_proposed=True),
            "project_open": dict(PROJ, active=True, not_proposed=True), "project_open_paused": dict(PROJ, hold="pause", not_proposed=True)}
     CANCEL_FROM = ("backlog/user", "backlog/agent", "in progress/user", "in progress/agent", "pending/user", "pending/agent")
     CASES = [
         # (kind, label, from, ctx, event, row)
-        ("task", "agent に渡す", "backlog/user", "unmanaged", "pickup", 1),
+        ("task", "agent に渡す", "backlog/user", "untracked", "pickup", 1),
         ("task", "agent に渡す", "backlog/user", "paused", "resume", 8),
-        ("task", "agent に渡す", "backlog/user", "stub", "follow_up", 16),
+        ("task", "agent に渡す", "backlog/user", "stub", "reopen", 16),
         ("task", "agent に渡す", "in progress/user", "idle", "resume", 11),
         ("task", "agent に渡す", "in progress/user", "paused", "resume", 8),
-        ("task", "agent に渡す", "in progress/user", "stub", "follow_up", 16),
+        ("task", "agent に渡す", "in progress/user", "stub", "reopen", 16),
         ("task", "agent に渡す", "pending/user", "paused", "resume", 8),
-        ("task", "agent に渡す", "pending/user", "stub", "follow_up", 16),
-        ("task", "agent に渡す", "in progress/user", "unmanaged", "pickup", 1),
-        ("task", "agent に渡す", "pending/user", "unmanaged", "pickup", 1),
-        ("task", "agent に渡す", "done/agent", "idle", "follow_up", 16),
-        ("task", "agent に渡す", "done/user", "idle", "follow_up", 16),
-        ("task", "agent に渡す", "done/agent", "stub", "follow_up", 16),
-        ("task", "agent に渡す", "done/user", "stub", "follow_up", 16),
+        ("task", "agent に渡す", "pending/user", "stub", "reopen", 16),
+        ("task", "agent に渡す", "in progress/user", "untracked", "pickup", 1),
+        ("task", "agent に渡す", "pending/user", "untracked", "pickup", 1),
+        ("task", "agent に渡す", "done/agent", "idle", "reopen", 16),
+        ("task", "agent に渡す", "done/user", "idle", "reopen", 16),
+        ("task", "agent に渡す", "done/agent", "stub", "reopen", 16),
+        ("task", "agent に渡す", "done/user", "stub", "reopen", 16),
         ("task", "自分に引き取る", "in progress/agent", "active", "pause", 5),
         ("task", "自分に引き取る", "in progress/agent", "idle", "pause", 7),
-        ("task", "自分に引き取る", "in progress/agent", "unmanaged", "none", 2),
+        ("task", "自分に引き取る", "in progress/agent", "untracked", "none", 2),
         ("task", "保留", "in progress/agent", "active", "pause", 5),
         ("task", "保留", "in progress/user", "active", "pause", 6),
         ("task", "保留", "in progress/agent", "idle", "pause", 7),
         ("task", "保留", "in progress/user", "idle", "pause", 7),
         ("task", "保留", "in progress/user", "paused", "none", 9),
-        ("task", "保留", "in progress/agent", "unmanaged", "none", 2),
-        ("task", "保留", "backlog/user", "unmanaged", "none", 2),
-        ("task", "保留", "backlog/agent", "unmanaged", "none", 2),
+        ("task", "保留", "in progress/agent", "untracked", "none", 2),
+        ("task", "保留", "backlog/user", "untracked", "none", 2),
+        ("task", "保留", "backlog/agent", "untracked", "none", 2),
         ("task", "完了確認", "in progress/user", "held", "confirm", 13),
         ("task", "完了確認", "done/agent", "idle", "confirm", 13),
         ("task", "完了確認", "done/agent", "stub", "confirm", 13),
-        ("task", "完了にする(残りの作業は取り消し)", "in progress/user", "unheld", "cancel", 15),
+        ("task", "完了にする(残りの作業は取り消し)", "in progress/user", "not_confirmable", "cancel", 15),
         ("task", "完了にする(残りの作業は取り消し)", "in progress/agent", "active", "cancel", 15),
         ("task", "完了にする(残りの作業は取り消し)", "pending/user", "paused", "cancel", 15),
         *[("task", "取り消す", f, "active", "cancel", 17) for f in CANCEL_FROM],
-        ("task", "取り消す", "backlog/agent", "unmanaged", "none", 2),
-        ("project", "agent に渡す", "backlog/user", "unmanaged", "pickup", 1),
-        ("project", "agent に渡す", "in progress/user", "unmanaged", "pickup", 1),
+        ("task", "取り消す", "backlog/agent", "untracked", "none", 2),
+        ("project", "agent に渡す", "backlog/user", "untracked", "pickup", 1),
+        ("project", "agent に渡す", "in progress/user", "untracked", "pickup", 1),
         ("project", "agent に渡す", "in progress/user", "project", "resume", 11),
         ("project", "agent に渡す", "pending/user", "project_paused", "resume", 8),
         ("project", "agent に渡す", "backlog/user", "project_paused", "resume", 8),
@@ -5417,8 +5408,8 @@ class StatusShortcutTest(unittest.TestCase):
         ("project", "保留", "in progress/agent", "project", "pause", 5),
         ("project", "保留", "in progress/user", "project", "pause", 6),
         ("project", "保留", "in progress/user", "project_paused", "none", 9),
-        ("project", "保留", "backlog/user", "unmanaged", "none", 2),
-        ("project", "保留", "backlog/agent", "unmanaged", "none", 2),
+        ("project", "保留", "backlog/user", "untracked", "none", 2),
+        ("project", "保留", "backlog/agent", "untracked", "none", 2),
         ("project", "完了確認", "in progress/user", "project_done", "confirm", 14),
         ("project", "完了確認", "done/agent", "project", "confirm", 14),
         ("project", "完了", "in progress/agent", "project_open", "confirm", 14),
@@ -5426,7 +5417,7 @@ class StatusShortcutTest(unittest.TestCase):
         ("project", "完了", "in progress/user", "project_open_paused", "confirm", 14),
         ("project", "完了", "pending/user", "project_open_paused", "confirm", 14),
         *[("project", "取り消す", f, "project", "close", 18) for f in CANCEL_FROM],
-        ("project", "取り消す", "backlog/agent", "unmanaged", "none", 2),
+        ("project", "取り消す", "backlog/agent", "untracked", "none", 2),
     ]
 
     def test_moves_classify_as_the_table_says(self):
@@ -5435,13 +5426,13 @@ class StatusShortcutTest(unittest.TestCase):
         for kind, label, frm, ctx_name, event, row in self.CASES:
             ctx = self.CTX[ctx_name]
             with self.subTest(kind=kind, label=label, frm=frm, ctx=ctx_name):
-                managed = ctx["managed"]
-                offered = [i for i, m in enumerate(moves) if m["kind"] == kind and frm in m["from"] and m.get("managed") in (None, managed)
+                tracked = ctx["tracked"]
+                offered = [i for i, m in enumerate(moves) if m["kind"] == kind and frm in m["from"] and m.get("tracked") in (None, tracked)
                            and (m.get("when") is None or ctx.get(m["when"])) and m["label"] == label]
                 self.assertEqual(len(offered), 1)
                 covered.add((offered[0], frm))
-                seen = pair_values(frm) if managed else None
-                got = st.user_transition(seen, pair_values(moves[offered[0]]["to"]), dict(ctx, kind=kind) if managed else ctx)
+                seen = pair_values(frm) if tracked else None
+                got = st.user_transition(seen, pair_values(moves[offered[0]]["to"]), dict(ctx, kind=kind) if tracked else ctx)
                 self.assertEqual((got["event"], got["row"]), (event, row))
         every = {(i, f) for i, m in enumerate(moves) for f in m["from"]}
         self.assertEqual(every - covered, set())
@@ -5658,35 +5649,25 @@ class VaultGuardTest(unittest.TestCase):
 
 
 class SetupVaultTest(unittest.TestCase):
-    def test_replaces_an_unedited_earlier_dashboard_only(self):
+    def test_keeps_existing_dashboard_without_overwriting(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "sup"
             dashboard = target / "vault" / "Supervisor.md"
-            for old in (*st.legacy_supervisor_notes("_templates"), "mine\n"):
-                dashboard.parent.mkdir(parents=True, exist_ok=True)
-                dashboard.write_text(old, encoding="utf-8")
-                proc = subprocess.run([sys.executable, str(SCRIPT), "setup", "--dir", str(target)], capture_output=True, text=True)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                edited = old == "mine\n"
-                self.assertIn(f"{'exists' if edited else 'updated'}: {dashboard}", proc.stdout)
-                self.assertEqual(dashboard.read_text(encoding="utf-8"), old if edited else st.supervisor_note("_templates"))
+            dashboard.parent.mkdir(parents=True, exist_ok=True)
+            dashboard.write_text("mine\n", encoding="utf-8")
+            proc = subprocess.run([sys.executable, str(SCRIPT), "setup", "--dir", str(target)], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn(f"exists: {dashboard}", proc.stdout)
+            self.assertEqual(dashboard.read_text(encoding="utf-8"), "mine\n")
 
     def test_task_kanbans_sort_by_priority_then_last_change(self):
-        note = st.supervisor_note("_templates")
+        note = st.dashboard_note("_templates")
         tasks, projects = note.split("## プロジェクト")
         self.assertEqual(tasks.count(st.TASK_SORT + "\n"), 2)
         self.assertEqual(tasks.count(st.PRIORITY_FORMULA + "\n"), 2)
         self.assertEqual(tasks.count(st.TASK_ORDER), 2)
         self.assertNotIn("sort:", projects)
         self.assertNotIn("priority", projects)
-        # The dashboard before 0.82 (no sort) is an earlier version that setup brings up to date.
-        old = note.replace(st.PROJECT_ORDER, st.PROJECT_ORDER_CREATED_AT)
-        self.assertIn(old.replace(st.TASK_SORT, "").replace(st.PRIORITY_FORMULA, "").replace(st.TASK_ORDER, st.KANBAN_ORDER),
-                      st.legacy_supervisor_notes("_templates"))
-        # So is the one whose task cards showed `project_id` instead of the `parent` link.
-        self.assertIn(old.replace(st.TASK_ORDER, st.TASK_ORDER_PROJECT_ID), st.legacy_supervisor_notes("_templates"))
-        # And the one whose cards showed `created_at`.
-        self.assertIn(old.replace(st.TASK_ORDER, st.TASK_ORDER_CREATED_AT), st.legacy_supervisor_notes("_templates"))
         self.assertNotIn("created_at", note)
 
     def test_creates_the_vault_once(self):
@@ -5733,7 +5714,7 @@ class ProjectContextDocTest(unittest.TestCase):
     def test_project_waits_for_its_context_document(self):
         state, notes = v2_state()
         project = to_v2(add_project(state), "projects", U3)
-        project["manager"].update(session_id=None, started_by=None, intended_state="pending", observed_state="none", observed_at=None)
+        project["manager"].update(session_id=None, started_by=None, intended_state="queued", observed_state="none", observed_at=None)
         v2_note(notes, U3, kind="project", request="MCP サーバを作る", uas=[ua(1, "context document の URL を教えてください", answer_required=True)])
         view = st.join_view(state, notes)
         self.assertIsNone(view["projects"][0]["context_doc_url"])
@@ -5904,7 +5885,7 @@ class ProposalNoteTest(unittest.TestCase):
         self.assertEqual(st.project_tags("a, #b a"), ["a", "b"])
 
     def test_task_from_a_proposal_note_takes_title_and_text_from_it(self):
-        task = v2_git_task(self.state, self.notes, "T-0020", "w-0020", U1, intended="pending", observed="none")
+        task = v2_git_task(self.state, self.notes, "T-0020", "w-0020", U1, intended="queued", observed="none")
         task.update(project_id="P-0001", proposal={"from": "P-0001", "message_ref": f"note:{U1}"})
         view = st.join_view(self.state, self.notes)
         self.assertEqual(find(view["tasks"], "T-0020")["proposal"],
@@ -5920,173 +5901,6 @@ class ProposalNoteTest(unittest.TestCase):
             self.assertFalse(st.parse_project_report(text)["ok"])
         self.project["done_proposed"] = {"at": NOW, "summary": "すべて完了しました"}
         self.assertEqual(st.note_props("project", st.join_view(self.state, self.notes)["projects"][0], {}), ("in progress", "user"))
-
-
-LIVE_SHAPE = FIXTURES / "state_v1_live_shape.json"
-MIGRATE_NOW = "2026-11-10T09:00:00+09:00"
-
-
-def live_shape():
-    return json.loads(LIVE_SHAPE.read_text(encoding="utf-8"))
-
-
-class MigrateExportTest(unittest.TestCase):
-    def setUp(self):
-        self.v1 = live_shape()
-        self.v2, self.creates = st.migrate_v2(self.v1, MIGRATE_NOW)
-        self.notes = {c["uid"]: c["text"] for c in self.creates}
-
-    def note_of(self, task_id, key="tasks"):
-        return self.notes[find(self.v2[key], task_id)["uid"]]
-
-    def test_notes_carry_the_task_and_project_ids(self):
-        ids = {}
-        for key in ("archived", "tasks", "projects"):
-            for item in self.v2.get(key, []):
-                pid = item["id"] if key == "projects" else item.get("project_id") or (item.get("project") or {}).get("id")
-                ids[item["uid"]] = (None if key == "projects" else item["id"], pid)
-        for uid, (task_id, project_id) in ids.items():
-            with self.subTest(uid=uid):
-                props = st.parse_frontmatter(self.notes[uid])[0]
-                self.assertEqual((props.get("task_id"), props.get("project_id")), (task_id, project_id))
-        self.assertTrue(any(pid for _, pid in ids.values()))
-
-    def test_fixture_covers_the_live_shapes(self):
-        shapes = {"+".join(sorted(a)) for o in self.v1["tasks"] + self.v1["archived"] for a in o["artifacts"]}
-        self.assertEqual(shapes, {"kind+label+url", "kind+label+ref+url", "kind+ref+url", "kind+ref", "kind+label+ref", "kind+path"})
-        self.assertEqual(st.validate(self.v1), [])
-
-    def test_storage_form_is_valid(self):
-        self.assertEqual(self.v2["schema_version"], 2)
-        self.assertEqual(st._storage_errors(self.v2, self.notes), [])
-        self.assertEqual(st.validate(st.join_view(self.v2, self.notes)), [])
-        self.assertEqual(len(self.creates), 13)
-        self.assertEqual(self.v2["supervisor"]["last_ua_number"], 160)
-        self.assertEqual(st.migrate_v2(self.v1, "2030-01-01T00:00:00+09:00")[1], self.creates)
-
-    def test_round_trip_keeps_titles_requests_actions_and_artifacts(self):
-        exported = st.export_v1(self.v2, self.notes)
-        self.assertEqual(st.validate(exported), [])
-        self.assertEqual(exported["schema_version"], 1)
-        for key in ("tasks", "archived"):
-            for old, new in zip(self.v1[key], exported[key]):
-                with self.subTest(key=key, id=old["id"]):
-                    self.assertEqual(new["id"], old["id"])
-                    self.assertEqual((new["title"], new["request"]), (old["title"], old["request"]))
-                    self.assertEqual(new["artifacts"], old["artifacts"])
-                    keep = [(u["id"], u["description"], u.get("follow_up")) for u in old.get("user_actions", [])
-                            if not u["description"].startswith(st.READ_ACTION_PREFIX)]
-                    self.assertEqual([(u["id"], u["description"], u.get("follow_up")) for u in new.get("user_actions", [])
-                                      if not u["id"].startswith(st.HELD_UA_PREFIX)], keep)
-                    self.assertFalse(set(st.V2_RUNTIME_KEYS) & set(new))
-        for old, new in zip(self.v1["projects"], exported["projects"]):
-            self.assertEqual((new["name"], new["context_doc_url"]), (old["name"], old["context_doc_url"]))
-            self.assertEqual([u["id"] for u in new["user_actions"]], [u["id"] for u in old["user_actions"] if "proposal" not in u])
-        self.assertEqual(find(exported["tasks"], "T-0120")["proposal"], find(self.v1["tasks"], "T-0120")["proposal"])
-
-    def test_uids_notes_and_props(self):
-        self.assertEqual(find(self.v2["tasks"], "T-0102")["uid"], "20261028_110000")
-        self.assertEqual(find(self.v2["tasks"], "T-0101")["uid"], "20261028_110001")
-        expected = {"T-0102": ("in progress", "user"), "T-0090": ("in progress", "user"), "T-0106": ("in progress", "agent"),
-                    "T-0120": ("in progress", "agent")}
-        for task_id, pair in expected.items():
-            self.assertEqual(st._pair(st.note_values(self.note_of(task_id))), pair, task_id)
-        self.assertEqual(find(self.v2["tasks"], "T-0090")["held"], ["w-0090"])
-        self.assertEqual(st.parse_frontmatter(self.note_of("T-0120"))[0]["parent"], f"[[{find(self.v2['projects'], 'P-0001')['uid']}]]")
-        for stub_id, pair, date_key in (("T-0088", ("done", "user"), "completed_at"), ("T-0050", ("archived", "user"), "archived_at")):
-            props = st.parse_frontmatter(self.note_of(stub_id, "archived"))[0]
-            self.assertEqual(((props["status"], props["assignee"])), pair)
-            self.assertTrue(props[date_key])
-        self.assertEqual(find(self.v2["archived"], "T-0050")["project"], {"id": "P-0002"})
-        self.assertEqual(note_section(self.note_of("T-0102"), "概要").strip(), "repo-a の不具合を直して。push して PR を作ってよい")
-        log = note_section(self.note_of("T-0095"), "ログ")
-        self.assertIn("    > b.md も\n    > 見直して", log)
-
-    def test_migrated_notes_use_the_action_format(self):
-        text = st._migrated_note("u", "t", "task", "in progress", "agent", NOW, "依頼", 1,
-                                 uas=[{"id": "UA-0001", "kind": "ask", "answer_required": True, "description": "q"}])
-        self.assertIn("## アクション\n\n### [UA-0001] @user q\n\n<!-- sv ask answer since=", text)
-        self.assertEqual(list(note_uas(text)), ["UA-0001"])
-
-    def test_user_action_kinds(self):
-        uas = note_uas(self.note_of("T-0102"))
-        self.assertEqual((uas["UA-0121"]["kind"], uas["UA-0121"]["detector"], uas["UA-0121"]["rule"]), ("auto", "pr_closed", "merge-pr"))
-        self.assertEqual((uas["UA-0122"]["kind"], uas["UA-0122"]["url"]), ("ask", "https://github.com/org/repo-a/pull/12"))
-        self.assertEqual(uas["UA-0153"]["detector"], "worker_report")
-        self.assertTrue(note_uas(self.note_of("T-0101"))["UA-0156"]["answer_required"])
-        self.assertEqual(note_uas(self.note_of("T-0090")), {})
-        project = note_uas(self.note_of("P-0001", "projects"))
-        self.assertEqual(list(project), ["UA-0148"])
-        self.assertEqual(project["UA-0148"]["detector"], "manager_report")
-        child = next(c for c in self.creates if "ドキュメントを足す" in c["text"])
-        props = st.parse_frontmatter(child["text"])[0]
-        self.assertEqual((props["status"], props["assignee"], props["parent"]),
-                         ("backlog", "user", f"[[{find(self.v2['projects'], 'P-0001')['uid']}]]"))
-        self.assertEqual(note_section(child["text"], "概要").strip(), "README に使い方を書く")
-
-    def test_artifact_groups_and_generations(self):
-        def rows(task_id, key="tasks"):
-            return [(i["g"], i["n"], i["kind"]) for i in st.parse_artifacts(note_section(self.note_of(task_id, key), "成果物"))[0]]
-        self.assertEqual(rows("T-0102"), [(1, 1, "branch"), (1, 2, "commit"), (3, 3, "pr"), (4, 4, "branch"), (4, 5, "commit"), (6, 6, "pr")])
-        self.assertEqual(rows("T-0095"), [(1, 1, "file"), (1, 2, "file")])
-        self.assertEqual(rows("T-0088", "archived"), [(1, 1, "file"), (1, 2, "file")])
-        self.assertEqual(rows("T-0096", "archived"), [(1, 1, "file"), (2, 2, "branch"), (2, 3, "commit"), (4, 4, "pr")])
-        revived = find(self.v2["tasks"], "T-0103")
-        self.assertEqual((revived["art_from"], revived["last_artifact_number"]), (4, 5))
-        self.assertEqual(find(self.v2["archived"], "T-0103")["uid"], revived["uid"])
-        self.assertEqual(rows("T-0103"), [(1, 1, "branch"), (1, 2, "commit"), (3, 3, "pr"), (4, 4, "branch"), (4, 5, "commit")])
-        self.assertEqual(find(self.v2["tasks"], "T-0106")["art_from"], 1)
-
-    def test_cli_migrate_and_export(self):
-        env = VaultEnv(self)
-        env.state_path.write_text(LIVE_SHAPE.read_text(encoding="utf-8"), encoding="utf-8")
-        code, out, err = env.run("migrate-v2", "--state", str(env.state_path), "--dry-run")
-        self.assertEqual(code, 0, err)
-        self.assertEqual((json.loads(out)["dry_run"], len(json.loads(out)["notes"])), (True, 13))
-        self.assertFalse(env.vault.exists())
-        # An interrupted run (notes written, state still v1) is completed by running again.
-        with mock.patch.object(st, "_write_atomic", side_effect=Crash):
-            with self.assertRaises(Crash):
-                env.run("migrate-v2", "--state", str(env.state_path))
-        code, out, err = env.run("migrate-v2", "--state", str(env.state_path))
-        self.assertEqual(code, 0, err)
-        self.assertEqual(env.load()["schema_version"], 2)
-        self.assertEqual(len(st._index_vault(str(env.vault))[0]), 13)
-        self.assertNotIn("dashboard", env.load()["supervisor"])
-        self.assertEqual(env.run("migrate-v2", "--state", str(env.state_path))[0], 1)
-        self.assertEqual(env.scan(), {"events": [], "warnings": []})
-        out_path = env.dir / "rollback" / "state.v1.json"
-        self.assertEqual(env.run("export-v1", "--state", str(env.state_path), "--out", str(env.state_path))[0], 1)
-        code, out, err = env.run("export-v1", "--state", str(env.state_path), "--out", str(out_path))
-        self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)["tasks_without_workers"], [])
-        exported = json.loads(out_path.read_text(encoding="utf-8"))
-        self.assertEqual([t["title"] for t in exported["tasks"]], [t["title"] for t in self.v1["tasks"]])
-        code, _, err = env.commit(None, {find(env.load()["tasks"], "T-0095")["uid"]: [REPORT_OP]})
-        self.assertEqual(code, 0, err)
-        state = env.load()
-        state["tasks"][0]["worker_ids"] = []
-        env.state_path.write_text(st.serialize(state), encoding="utf-8")
-        code, out, err = env.run("export-v1", "--state", str(env.state_path), "--out", str(out_path))
-        self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)["tasks_without_workers"], [state["tasks"][0]["id"]])
-
-    def test_main_digest_reads_the_export(self):
-        main_tool = subprocess.run(["git", "-C", str(SKILL), "show", "main:skill/scripts/state_tool.py"],
-                                   capture_output=True, text=True)
-        if main_tool.returncode != 0:
-            self.skipTest("main branch not available")
-        with tempfile.TemporaryDirectory() as tmp:
-            tool = Path(tmp) / "state_tool.py"
-            tool.write_text(main_tool.stdout, encoding="utf-8")
-            exported = Path(tmp) / "state.json"
-            exported.write_text(st.serialize(st.export_v1(self.v2, self.notes)), encoding="utf-8")
-            proc = subprocess.run([sys.executable, str(tool), "digest", "--state", str(exported)], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 0)
-        self.assertNotIn("state not readable", proc.stdout)
-        for needle in ("T-0102", "UA-0153", "作業 T-0090", "P-0001 サンプル基盤"):
-            self.assertIn(needle, proc.stdout)
-
 
 
 class VerifyFixesTest(unittest.TestCase):
@@ -6123,13 +5937,13 @@ class VerifyFixesTest(unittest.TestCase):
 
     def finished_note_without_stub(self):
         cand = self.env.load()
-        find(cand["workers"], "w-0020").update(intended_state="archived", observed_state="archived")
+        find(cand["workers"], "w-0020").update(intended_state="terminated", observed_state="terminated")
         commit_ops = {U1: [{"op": "art_add", "items": [{"kind": "branch", "ref": "/repo/a#claude/license-x1"}, {"kind": "commit", "ref": "abc123",
                                                                                                                   "url": "https://github.com/org/repo-a/commit/abc123"}]}, REPORT_OP]}
         self.assertEqual(self.env.commit(cand, commit_ops)[0], 0)
         confirm_finished(self, self.env, U1, "T-0020")
         state = self.env.load()
-        state["archived"] = []  # the stub left the ARCHIVED_KEEP window
+        state["history"] = []  # the stub left the ARCHIVED_KEEP window
         self.env.state = state
         self.env.save()
 
@@ -6141,11 +5955,11 @@ class VerifyFixesTest(unittest.TestCase):
         text = self.env.text(U1).replace('status: "pending"', 'status: "backlog"').replace('assignee: "user"', 'assignee: "agent"')
         self.env.put(U1, text.replace("## 成果物", "### @agent README の別の typo も直して\n\nCHANGELOG も\n\n## 成果物"))
         event = self.env.scan()["events"][0]
-        self.assertEqual((event["event"], event["row"], event["live"], event["former"]), ("follow_up", 16, False, True))
-        self.assertEqual(([(u["id"], u["kind"], u["description"], u["body"]) for u in event["user_actions"] if u["kind"] == "req"],
+        self.assertEqual((event["event"], event["row"], event["live"], event["former"]), ("reopen", 16, False, True))
+        self.assertEqual(([(u["id"], u["kind"], u["description"], u["body"]) for u in event["actions"] if u["kind"] == "req"],
                           event["last_artifact_number"]), ([(None, "req", "README の別の typo も直して", "CHANGELOG も")], 2))
         cand = self.env.load()
-        git_task(cand, "T-0030", "w-0030", intended="pending", observed="none")
+        git_task(cand, "T-0030", "w-0030", intended="queued", observed="none")
         find(cand["workers"], "w-0030")["session_id"] = None
         task = to_v2(find(cand["tasks"], "T-0030"), "tasks", U1)
         task.update(note_seen=event["ack"], art_from=event["last_artifact_number"] + 1, last_artifact_number=event["last_artifact_number"])
@@ -6165,7 +5979,7 @@ class VerifyFixesTest(unittest.TestCase):
     def test_invalid_change_on_a_stub_uses_note_warnings(self):
         self.finished_note_without_stub()
         state = self.env.load()
-        state["archived"] = [{"id": "T-0020", "uid": U1, "archived_at": NOW, "note_seen": self.env.values(U1)}]
+        state["history"] = [{"id": "T-0020", "uid": U1, "archived_at": NOW, "note_seen": self.env.values(U1)}]
         self.env.state = state
         self.env.save()
         self.env.put(U1, self.env.text(U1).replace('status: "done"', "status: doing"))
@@ -6218,12 +6032,12 @@ class BatchReviewTest(unittest.TestCase):
         self.finish(cand, "T-0021", "w-0021")
         code, _, err = self.env.commit(cand, {U2: [REPORT_OP]})
         self.assertEqual(code, 1)
-        self.assertIn("batch T-0020 is finished: create its review task", err)
-        # Step 3: the supervisor creates the review task in the same candidate.
+        self.assertIn("batch T-0020 is finished: create its batch confirmation task", err)
+        # Step 3: the supervisor creates the batch confirmation task in the same candidate.
         reserved = json.loads(self.env.run("new-note", "--state", str(self.env.state_path), "--kind", "task")[1])
         uid = reserved["uid"]
         cand["tasks"].append({"id": "T-0022", "title": "成果確認", "request": "T-0020, T-0021 の成果確認",
-                              "next_action": "", "worker_ids": [], "user_actions": [], "reviews": ["T-0020", "T-0021"],
+                              "next_action": "", "worker_ids": [], "user_actions": [], "confirms": ["T-0020", "T-0021"],
                               "status": "waiting"})
         to_v2(find(cand["tasks"], "T-0022"), "tasks", uid)
         create = {"op": "create", "uid": uid, "title": "成果確認", "kind": "task", "status": "in progress",
@@ -6235,9 +6049,9 @@ class BatchReviewTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(st._pair(self.env.values(U2)), ("done", "agent"))
         self.assertEqual(st._pair(self.env.values(uid)), ("in progress", "user"))
-        self.assertIn(st.REVIEW_ASK["ja"].format(ids="T-0020, T-0021"), self.env.text(uid))
-        self.assertIn("reviews T-0020, T-0021", st.digest(self.env.load(), str(self.env.state_path)))
-        # Step 4: the user sets the review note to done/user.
+        self.assertIn(st.BATCH_CONFIRM_ASK["ja"].format(ids="T-0020, T-0021"), self.env.text(uid))
+        self.assertIn("confirms T-0020, T-0021", st.digest(self.env.load(), str(self.env.state_path)))
+        # Step 4: the user sets the batch confirmation note to done/user.
         self.env.put(uid, self.env.text(uid).replace('status: "in progress"', 'status: "done"'))
         events = self.env.scan()["events"]
         self.assertEqual([(e["uid"], e["event"], e["row"]) for e in events], [(uid, "confirm", 13)])
@@ -6249,11 +6063,11 @@ class BatchReviewTest(unittest.TestCase):
         self.assertIn("record confirmed on T-0020, T-0021 too", err)
         for tid, wid in (("T-0020", "w-0020"), ("T-0021", "w-0021")):
             find(cand["tasks"], tid).update(confirmed={"at": NOW}, kept=[])
-            find(cand["workers"], wid).update(intended_state="archived", observed_state="archived")
+            find(cand["workers"], wid).update(intended_state="terminated", observed_state="terminated")
         code, _, err = self.env.commit(cand)
         self.assertEqual(code, 0, err)
         state = self.env.load()
-        self.assertEqual((state["tasks"], sorted(s["id"] for s in state["archived"])), ([], ["T-0020", "T-0021", "T-0022"]))
+        self.assertEqual((state["tasks"], sorted(s["id"] for s in state["history"])), ([], ["T-0020", "T-0021", "T-0022"]))
         self.assertEqual([st._pair(self.env.values(u)) for u in (U1, U2, uid)], [("done", "user")] * 3)
 
     def test_a_member_can_still_be_confirmed_or_reopened_alone(self):
@@ -6264,21 +6078,21 @@ class BatchReviewTest(unittest.TestCase):
         self.env.put(U1, done.replace('assignee: "agent"', 'assignee: "user"'))
         self.assertEqual([(e["event"], e["row"]) for e in self.env.scan()["events"]], [("confirm", 13)])
         self.env.put(U1, done.replace('status: "done"', 'status: "backlog"'))
-        self.assertEqual([(e["event"], e["row"]) for e in self.env.scan()["events"]], [("follow_up", 16)])
-        # A member confirmed alone leaves the batch: the rest needs no review of it.
+        self.assertEqual([(e["event"], e["row"]) for e in self.env.scan()["events"]], [("reopen", 16)])
+        # A member confirmed alone leaves the batch: the rest needs no batch confirmation of it.
         cand = self.env.load()
         find(cand["tasks"], "T-0020")["confirmed"] = {"at": NOW}
         self.finish(cand, "T-0021", "w-0021")
         code, _, err = self.env.commit(cand, {U2: [REPORT_OP]})
         self.assertEqual(code, 1)
-        self.assertIn("reviews ['T-0021']", err)
+        self.assertIn("confirms ['T-0021']", err)
 
-    def test_batch_and_reviews_are_validated(self):
+    def test_batch_and_confirms_are_validated(self):
         state = st.join_view(self.env.load(), {u: self.env.text(u) for u in (U1, U2)})
         self.assertEqual(st.validate(state), [])
-        for key, bad, needle in (("batch", "x", "batch must be"), ("reviews", [], "reviews must be"),
-                                 ("reviews", ["T-0020"], "reviews must be"), ("reviews", ["T-0021", "T-0021"], "reviews must be"),
-                                 ("reviews", ["T-0021"], "a review task has no batch")):
+        for key, bad, needle in (("batch", "x", "batch must be"), ("confirms", [], "confirms must be"),
+                                 ("confirms", ["T-0020"], "confirms must be"), ("confirms", ["T-0021", "T-0021"], "confirms must be"),
+                                 ("confirms", ["T-0021"], "a batch confirmation task has no batch")):
             bad_state = copy.deepcopy(state)
             find(bad_state["tasks"], "T-0020")[key] = bad
             self.assertTrue(any(needle in e for e in st.validate(bad_state)), (key, bad))
@@ -6301,7 +6115,7 @@ class SerialQueueTest(unittest.TestCase):
     def queue(self, observed="idle"):
         state = fixture_state()
         git_task(state, "T-0030", "w-0030", observed=observed)
-        git_task(state, "T-0031", "w-0031", intended="pending", observed="none")
+        git_task(state, "T-0031", "w-0031", intended="queued", observed="none")
         find(state["tasks"], "T-0031")["after"] = "T-0030"
         return state
 
@@ -6319,7 +6133,7 @@ class SerialQueueTest(unittest.TestCase):
 
     def test_cancelled_predecessor_is_skipped_and_archived_one_counts_as_finished(self):
         state = self.queue()
-        state["archived"].insert(0, {"id": "T-0029", "title": "t", "request": "r", "archived_at": NOW,
+        state["history"].insert(0, {"id": "T-0029", "title": "t", "request": "r", "archived_at": NOW,
                                      "artifacts": [{"kind": "branch", "ref": "/repo/a#claude/prev"},
                                                    {"kind": "commit", "ref": "def456"}]})
         t30 = find(state["tasks"], "T-0030")
@@ -6327,7 +6141,7 @@ class SerialQueueTest(unittest.TestCase):
         self.assertEqual(st.serial_status(state, "T-0031", "/repo/a"),
                          {"task": "T-0031", "ready": True, "waiting_for": None, "base": "claude/prev"})
         # A predecessor no longer in the state does not block.
-        state["archived"].pop(0)
+        state["history"].pop(0)
         self.assertEqual(st.serial_status(state, "T-0031", "/repo/a")["ready"], True)
 
     def test_after_is_validated(self):
@@ -6362,7 +6176,7 @@ class SerialQueueTest(unittest.TestCase):
         cand = copy.deepcopy(current)
         find(cand["tasks"], "T-0031")["cancel"] = {"at": NOW, "reason": "やめる"}
         new = st.next_state(current, cand, NOW)
-        self.assertEqual(find(new["archived"], "T-0031")["after"], "T-0030")
+        self.assertEqual(find(new["history"], "T-0031")["after"], "T-0030")
 
     def test_launch_refuses_before_the_predecessor_finishes(self):
         state = self.queue()
@@ -6435,10 +6249,7 @@ class HerdrSchemaTest(unittest.TestCase):
         add_project(state)
         state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
         self.assertEqual(st.validate(state), [])
-        # A manager started before 0.66.0 keeps its old name.
-        state["projects"][0]["manager"]["handle"] = "m-p-0001"
-        self.assertEqual(st.validate(state), [])
-        for bad in ("P-0001", "m-P-0001", "p-0002"):
+        for bad in ("P-0001", "m-p-0001", "m-P-0001", "p-0002"):
             state["projects"][0]["manager"]["handle"] = bad
             self.assertTrue(any("handle" in e for e in st.validate(state)), bad)
 
@@ -6485,8 +6296,6 @@ class LaunchPlanTest(unittest.TestCase):
         state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
         argv = st.launch_argv(state, "p-0001", "Review.", {})
         self.assertIn("sv=manager", argv)
-        state["projects"][0]["manager"]["handle"] = "m-p-0001"
-        self.assertIn("project=P-0001", st.launch_argv(state, "m-p-0001", "Review.", {}))
         self.assertIn("project=P-0001", argv)
         self.assertEqual(argv[argv.index("--cwd") + 1], PROJECT_DIR)
         self.assertNotIn("env", argv)
@@ -6502,9 +6311,7 @@ class LaunchPlanTest(unittest.TestCase):
         self.assertEqual(st.project_worker_parent(state, "w-0030", hc(True)), "t9")
         asked = []
         st.project_worker_parent(state, "w-0030", lambda argv: asked.append(argv[2]) or hc(True)(argv))
-        state["projects"][0]["manager"].update(runtime="herdr", handle="m-p-0001")
-        st.project_worker_parent(state, "w-0030", lambda argv: asked.append(argv[2]) or hc(True)(argv))
-        self.assertEqual(asked, ["p-0001", "m-p-0001"])
+        self.assertEqual(asked, ["p-0001"])
         self.assertIsNone(st.project_worker_parent(state, "w-0030", hc(False)))
         gone = lambda argv: subprocess.CompletedProcess(argv, 1, "", "not found")
         self.assertIsNone(st.project_worker_parent(state, "w-0030", gone))
@@ -6669,9 +6476,9 @@ class ManagerHcRowsTest(unittest.TestCase):
         finished = [{"address": "t5", "name": "p-0001", "state": "finished"}]
         rows = st.manager_rows_from_hc(self.manager(), "p-0001", finished)
         self.assertEqual(st.manager_reconcile(self.manager(), rows), [{"decision": "external_archive", "session_id": SID}])
-        rows = st.manager_rows_from_hc(self.manager(intended_state="archived"), "p-0001", finished)
-        self.assertEqual(st.manager_reconcile(self.manager(intended_state="archived"), rows),
-                         [{"decision": "update", "observed_state": "archived"}])
+        rows = st.manager_rows_from_hc(self.manager(intended_state="terminated"), "p-0001", finished)
+        self.assertEqual(st.manager_reconcile(self.manager(intended_state="terminated"), rows),
+                         [{"decision": "update", "observed_state": "terminated"}])
         self.assertEqual(st.manager_reconcile(self.manager(), st.manager_rows_from_hc(self.manager(), "p-0001", [])),
                          [{"decision": "missing", "session_id": SID}])
 
@@ -6679,7 +6486,7 @@ class ManagerHcRowsTest(unittest.TestCase):
 class ObserveHcTest(unittest.TestCase):
     def test_mapping(self):
         state = fixture_state()
-        for i, intended in enumerate(("running",) * 5 + ("archived",)):
+        for i, intended in enumerate(("running",) * 5 + ("terminated",)):
             herdr_worker(state, f"T-004{i}", f"w-004{i}", intended_state=intended, observed_state="idle")
         terminals = [
             {"address": "t1", "name": "w-0040", "state": "live", "status": "working", "turn": 2},
@@ -6693,7 +6500,7 @@ class ObserveHcTest(unittest.TestCase):
         got = {o["id"]: o for o in st.observe_hc(state, terminals)}
         self.assertEqual({k: v["observed_state"] for k, v in got.items()},
                          {"w-0040": "running", "w-0041": "needs_input", "w-0042": "idle", "w-0043": "missing",
-                          "w-0044": "missing", "w-0045": "archived"})
+                          "w-0044": "missing", "w-0045": "terminated"})
         self.assertEqual(got["w-0041"]["blocked_msg"], "approve Bash: ls")
         self.assertEqual((got["w-0043"]["exit_code"], got["w-0043"]["reason"]), (129, "killed"))
         self.assertNotIn("w-0030", got)
@@ -6755,9 +6562,6 @@ class WatchVaultTest(unittest.TestCase):
                 {"id": "tb5", "name": "w-0099", "terminals": [{"terminal": "t9", "name": "w-0099"}]}]
         self.assertEqual(st.tab_renames(state, [{"tabs": tabs}]),
                          [("tb1", "w-0030 T-0030|w-0030 fix it"), ("tb2", "p-0001 Uploader reliability")])
-        project["manager"]["handle"] = "m-p-0001"
-        tabs[1].update(name="m-p-0001", terminals=[{"terminal": "t6", "name": "m-p-0001"}])
-        self.assertIn(("tb2", "m-p-0001 Uploader reliability"), st.tab_renames(state, [{"tabs": tabs}]))
 
     def test_tick_renames_tabs_and_tolerates_no_window(self):
         env = VaultEnv(self)
@@ -6889,9 +6693,9 @@ class ChatSessionTest(unittest.TestCase):
         self.assertIn(f"updated: {launcher}", proc.stdout)
         self.assertTrue(os.access(launcher, os.X_OK))
 
-        # Fake hc and herdr-app record their argv; every terminal exists, at address t9, and `hc ls --json` lists two
-        # managers (p-NNNN and one from before 0.66.0) and a worker. herdr-app fails on its first call, as when the
-        # window does not know a terminal started a moment ago.
+        # Fake hc and herdr-app record their argv; every terminal exists, at address t9, and `hc ls --json` lists one
+        # manager (p-NNNN), an ignored legacy name (m-p-NNNN), and a worker. herdr-app fails on its first call, as when
+        # the window does not know a terminal started a moment ago.
         bin_dir, log = self.sup.parent / "bin", self.sup.parent / "calls.log"
         bin_dir.mkdir()
         flag = self.sup.parent / "herdr-app-called"
@@ -6910,7 +6714,7 @@ class ChatSessionTest(unittest.TestCase):
         self.assertTrue(calls[5].startswith("hc run --bg --name sv-watch --parent sv"))
         keep = "herdr-app do terminal.keep --terminal t9"
         self.assertEqual(calls[6:], ["hc get sv --json", keep, keep, "hc ls --json", "hc get p-0001 --json", keep,
-                                     "hc get m-p-0002 --json", keep, "hc ls"])
+                                     "hc ls"])
         self.assertNotIn("warning", proc.stderr)
         self.assertFalse(any("sv-chat" in c for c in calls))
         log.unlink()
@@ -6936,6 +6740,7 @@ class HcGuardTest(unittest.TestCase):
         "hc run --bg --name w-0001 claude 'x'",
         "hc kill t1",
         "hc rm build",
+        "hc rm m-p-0006",
         "hc send --force w-0001 yes",
     ]
     ALLOW = [
@@ -6943,7 +6748,6 @@ class HcGuardTest(unittest.TestCase):
         "hc run --bg --name sv-watch --label=sv=watch python3 state_tool.py watch-vault --state s.json",
         "hc kill w-0001",
         "hc rm p-0006",
-        "hc rm m-p-0006",
         "hc kill sv-watch",
         "hc send w-0001 'continue'",
         "hc ls --all --json",
@@ -7155,7 +6959,7 @@ class ObsidianVaultTest(unittest.TestCase):
                                            "- now_format: YYYY-MM-DDTHH:mm:ss\n", encoding="utf-8")
         cand = env.load()
         find(cand["tasks"], "T-0020")["cancel"] = {"at": NOW, "reason": "不要"}
-        find(cand["workers"], "w-0020").update(intended_state="archived", observed_state="archived")
+        find(cand["workers"], "w-0020").update(intended_state="terminated", observed_state="terminated")
         code, out, err = env.commit(cand)
         self.assertEqual(code, 0, err)
         props = st.parse_frontmatter(env.text(U1))[0]
@@ -7166,26 +6970,6 @@ class ObsidianVaultTest(unittest.TestCase):
         self.assertEqual(st.note_kind({"tags": ["task"]}), None)
         self.assertEqual(st.note_kind({"tags": ["supervised"]}), "task")
         self.assertEqual(st.note_kind({"tags": ["supervised", "project", "task"]}), "project")
-        self.assertEqual(st.retagged(["task", "oss"]), ["supervised", "oss"])
-        self.assertEqual(st.retagged(["project"]), ["supervised", "project", "task"])
-        self.assertIsNone(st.retagged(["supervised", "oss"]))
-        self.assertIsNone(st.retagged(["doc"]))
-
-    def test_retag_notes_only_on_the_supervisor_vault(self):
-        env = VaultEnv(self)
-        env.save()
-        env.put(None, '---\ntitle: a\ntags: ["task"]\nstatus: backlog\n---\n', rel="a.md")
-        env.put(None, '---\ntitle: g\ntags: ["doc"]\n---\n', rel="guide.md")
-        code, out, err = env.run("retag-notes", "--state", str(env.state_path), "--dry-run")
-        self.assertEqual((code, json.loads(out)["notes"]), (0, [{"path": "a.md", "tags": ["supervised"]}]), err)
-        self.assertIn('tags: ["task"]', (env.vault / "a.md").read_text(encoding="utf-8"))
-        self.assertEqual(env.run("retag-notes", "--state", str(env.state_path))[0], 0)
-        self.assertEqual(st.parse_frontmatter((env.vault / "a.md").read_text(encoding="utf-8"))[0]["tags"], ["supervised"])
-        self.assertEqual(json.loads(env.run("retag-notes", "--state", str(env.state_path))[1])["notes"], [])
-        (env.dir / "CLAUDE.md").write_text(f"## Locations\n- vault: {env.dir}/elsewhere\n", encoding="utf-8")
-        code, out, err = env.run("retag-notes", "--state", str(env.state_path))
-        self.assertEqual(code, 1)
-        self.assertIn("runs only on", err)
 
     def test_check_template(self):
         good = '---\ntitle: ""\ntags: ["supervised", "work/sre"]\nstatus: backlog\nassignee: user\nsummary: null\n---\n## 概要\n\n## ログ\n'
@@ -7283,9 +7067,9 @@ class SharedVaultRootTest(unittest.TestCase):
         project_note, task_note = json.loads(out)
         self.assertEqual(project_note["path"], st._new_note_path(project_note["uid"]))
         cand = env.load()
-        to_v2(add_project(cand), "projects", project_note["uid"])["manager"].update(intended_state="pending", observed_state="none")
+        to_v2(add_project(cand), "projects", project_note["uid"])["manager"].update(intended_state="queued", observed_state="none")
         git_task(cand, "T-0022", "w-0022")
-        find(cand["workers"], "w-0022").update(cwd="/repo/c", intended_state="pending", observed_state="none", session_id=None)
+        find(cand["workers"], "w-0022").update(cwd="/repo/c", intended_state="queued", observed_state="none", session_id=None)
         to_v2(find(cand["tasks"], "T-0022"), "tasks", task_note["uid"])["project_id"] = "P-0001"
         code, out, err = env.commit(cand, {
             project_note["uid"]: [{"op": "create", "uid": project_note["uid"], "title": "P", "kind": "project",
@@ -7338,11 +7122,11 @@ class SharedVaultRootTest(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(SCRIPT), "setup", "--dir", str(self.sup)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         board = (self.v / "sv1/Supervisor.md").read_text(encoding="utf-8")
-        self.assertEqual(board, st.supervisor_note("_templates", root="sv1"))
+        self.assertEqual(board, st.dashboard_note("_templates", root="sv1"))
         self.assertEqual(board.count("type: kanban"), 3)
         self.assertEqual(board.count('    - file.inFolder("sv1")\n'), 3)
         self.assertFalse((self.v / "Supervisor.md").exists())
-        self.assertNotIn("inFolder(\"sv1\")", st.supervisor_note("_templates"))
+        self.assertNotIn("inFolder(\"sv1\")", st.dashboard_note("_templates"))
 
     def test_setup_creates_the_root_when_the_dashboard_is_outside(self):
         env = VaultEnv(self, self.sup)
@@ -7376,15 +7160,6 @@ class SharedVaultRootTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)[0]["path"], f"{st.ATTACHMENTS_DIR}/{U1}/a.png")
         self.assertTrue((self.v / st.ATTACHMENTS_DIR / U1 / "a.png").exists())
-
-    def test_retag_notes_refuses_a_root(self):
-        env = VaultEnv(self, self.sup)
-        env.save()
-        (self.sup / "vault/sv1").mkdir(parents=True)
-        self.claude_md("root: sv1")
-        code, _, err = env.run("retag-notes", "--state", str(env.state_path))
-        self.assertEqual(code, 1)
-        self.assertIn("runs only on", err)
 
     def test_guard_covers_the_root(self):
         self.claude_md(f"vault: {self.v}", "root: sv1")
@@ -7461,7 +7236,7 @@ class CancelWithoutWorkersTest(unittest.TestCase):
         find(cand["tasks"], "T-0099").update(cancel={"at": NOW, "reason": "不要"}, user_actions=[])
         new = st.next_state(cur, cand, NOW)
         self.assertNotIn("T-0099", [t["id"] for t in new["tasks"]])
-        self.assertTrue(new["archived"][0]["cancelled"])
+        self.assertTrue(new["history"][0]["cancelled"])
 
 
 def subtask_note(lines, uid="u5"):
@@ -7471,7 +7246,7 @@ def subtask_note(lines, uid="u5"):
 
 def finished_task(lines):
     state, notes = v2_state()
-    nongit_task(state, "T-0005", "w-0006", "/Users/example/notes", "archived", "archived")
+    nongit_task(state, "T-0005", "w-0006", "/Users/example/notes", "terminated", "terminated")
     notes["u5"] = st.apply_note_ops(subtask_note(lines), [{"op": "art_add", "g": 1, "items": [
         {"n": 1, "kind": "file", "path": "/Users/example/notes/a.txt"}]}], NOTE_NOW, 1)[0]
     to_v2(find(state["tasks"], "T-0005"), "tasks", "u5")
@@ -7557,7 +7332,7 @@ class SubtaskTest(unittest.TestCase):
                                         {"op": "st_add", "st": {"text": "y"}}]}, 5, {})
         self.assertEqual([o.get("st", o.get("ua"))["id"] for o in ops["u"]], ["ST-0005", "UA-0006", "ST-0007"])
         state, notes = finished_task(["- [x] [ST-0030] a"])
-        self.assertEqual(st.join_view(state, notes)["supervisor"]["last_ua_number"], 30)
+        self.assertEqual(st.join_view(state, notes)["supervisor"]["last_action_number"], 30)
 
     def test_open_subtasks_hold_the_completion_ask(self):
         for lines, status, asked in ((["- [ ] [ST-0001] @user 確認する"], "needs_user", False),
@@ -7582,7 +7357,7 @@ class SubtaskTest(unittest.TestCase):
                 state, notes = finished_task(lines)
                 view = st.join_view(state, notes)
                 ctx, _ = st._scan_ctx("task", state["tasks"][0], find(view["tasks"], "T-0005"), view["workers"], True, False, [])
-                self.assertEqual(ctx["held_only"], held_only)
+                self.assertEqual(ctx["confirmable"], held_only)
                 seen = {"status": "in progress", "assignee": "user"}
                 self.assertEqual(st.user_transition(seen, {"status": "done", "assignee": "user"}, ctx)["event"],
                                  "confirm" if held_only else "cancel")
@@ -7590,7 +7365,7 @@ class SubtaskTest(unittest.TestCase):
         state, notes = finished_task(["- [x] [ST-0001] @user 確認する"])
         find(state["workers"], "w-0006").update(intended_state="running", observed_state="running")
         view = st.join_view(state, notes)
-        self.assertFalse(st._scan_ctx("task", state["tasks"][0], find(view["tasks"], "T-0005"), view["workers"], True, False, [])[0]["held_only"])
+        self.assertFalse(st._scan_ctx("task", state["tasks"][0], find(view["tasks"], "T-0005"), view["workers"], True, False, [])[0]["confirmable"])
 
     def test_commit_writes_the_progress_prop(self):
         env = VaultEnv(self)
@@ -7604,7 +7379,7 @@ class SubtaskTest(unittest.TestCase):
         props = st.parse_frontmatter(env.text(U1))[0]
         self.assertEqual(props["subtasks"], "0/2")
         self.assertIn("- [ ] [ST-0001] 調べる\n- [ ] [ST-0002] @user 足す\n", env.text(U1))
-        self.assertEqual(env.load()["supervisor"]["last_ua_number"], 2)
+        self.assertEqual(env.load()["supervisor"]["last_action_number"], 2)
         code, out, _ = env.run("note-show", "--state", str(env.state_path), "--uid", U1)
         self.assertEqual([s["id"] for s in json.loads(out)["subtasks"]], ["ST-0001", "ST-0002"])
 
@@ -7640,10 +7415,10 @@ class NamePrefixTest(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_parse_name_prefix_and_herdr_space(self):
-        for value in ("work-", "a_", "a-", "x" * 23 + "-", "sv2-", "a-b_"):
+        for value in ("work-", "a_", "a-", "m-", "a-m-", "x" * 23 + "-", "sv2-", "a-b_"):
             with self.subTest(value=value):
                 self.assertEqual(st.parse_locations(f"## Locations\n- name_prefix: {value}\n"), ({"name_prefix": value}, []))
-        for value in ("-", "", "x" * 24 + "-", "Work-", "work", "-work-", "m-", "a-m-", "wo rk-", "é-"):
+        for value in ("-", "", "x" * 24 + "-", "Work-", "work", "-work-", "wo rk-", "é-"):
             with self.subTest(value=value):
                 values, errors = st.parse_locations(f"## Locations\n- name_prefix: {value}\n")
                 self.assertEqual(values, {})
@@ -7658,7 +7433,7 @@ class NamePrefixTest(unittest.TestCase):
     def test_own_terminals(self):
         terminals = [{"address": "t1", "name": "w-0001"}, {"address": "t2", "name": "work-w-0001"},
                      {"address": "t3", "name": "sv"}, {"address": "t4", "name": "work-sv"},
-                     {"address": "t5", "name": "m-p-0002"}, {"address": "t6", "name": "helper"}, {"address": "t7"}]
+                     {"address": "t5", "name": "p-0002"}, {"address": "t6", "name": "helper"}, {"address": "t7"}]
         self.assertIs(st.own_terminals(terminals, ""), terminals)
         self.assertEqual([t.get("name") for t in st.own_terminals(terminals, "work-")],
                          [None, "w-0001", None, "sv", None, "helper", None])
@@ -7787,7 +7562,7 @@ class NamePrefixTest(unittest.TestCase):
         self.write_md(PREFIX_MD + "- herdr_space: work\n")
         self.assertEqual(self.run_cli("locations", "--dir", str(self.dir), "--key", "name_prefix")[:2], (0, "work-\n"))
         self.assertEqual(self.run_cli("locations", "--dir", str(self.dir), "--key", "herdr_space")[:2], (0, "work\n"))
-        self.write_md("## Locations\n- name_prefix: m-\n")
+        self.write_md("## Locations\n- name_prefix: Bad-\n")
         code, out, err = self.run_cli("locations", "--dir", str(self.dir), "--key", "herdr_space")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("name_prefix must be", err)
@@ -7798,13 +7573,13 @@ class NamePrefixTest(unittest.TestCase):
 
     def test_sv_guard_limits_hc_targets_to_its_own_terminals(self):
         self.write_md()
-        for command in ("hc send work-w-0001 'continue'", "hc kill work-w-0001", "hc rm work-p-0002", "hc rm work-m-p-0002",
+        for command in ("hc send work-w-0001 'continue'", "hc kill work-w-0001", "hc rm work-p-0002",
                         "hc kill work-sv-watch", "hc send t12 'x'", "hc send work-sv 'x'", "hc send work-sv-chat 'x'",
                         "bash -c 'hc send work-p-0001 x'", "hc get w-0001 --json", "hc read --lines 5 sv"):
             with self.subTest(command=command):
                 self.assertIsNone(self.guard(command))
         for command in ("hc send w-0001 'x'", "hc kill w-0001", "hc send other-sv 'x'", "hc send sv 'x'", "hc rm p-0002",
-                        "hc kill t12", "hc kill work-sv", "hc send work-w-0001x 'x'", "sh -c 'hc send w-0001 x'"):
+                        "hc rm work-m-p-0002", "hc kill t12", "hc kill work-sv", "hc send work-w-0001x 'x'", "sh -c 'hc send w-0001 x'"):
             with self.subTest(command=command):
                 self.assertIsNotNone(self.guard(command))
         self.assertIn("only this supervisor's terminals work-sv,", self.guard("hc send w-0001 'x'"))
@@ -7983,7 +7758,7 @@ class DashboardFixtureTest(unittest.TestCase):
     def test_matches_fixtures(self):
         for name, kwargs in self.CASES.items():
             with self.subTest(name=name):
-                check_fixture(self, FIXTURES / f"dashboard-{name}.md", st.supervisor_note(**kwargs))
+                check_fixture(self, FIXTURES / f"dashboard-{name}.md", st.dashboard_note(**kwargs))
 
 
 class GuardFixtureTest(unittest.TestCase):
@@ -8000,17 +7775,15 @@ class GuardFixtureTest(unittest.TestCase):
 
     # name: (kind, ops, expected flags)
     SCENARIOS = {
-        "task-ua-open": ("task", [("ua_add", ASK)], {"held_only": False, "unheld": True}),
-        "task-done-only": ("task", [("ua_add", DONE)], {"held_only": True, "unheld": False}),
-        "task-done-st-unchecked": ("task", [("ua_add", DONE), ("st_add", ST)], {"held_only": False, "unheld": True}),
+        "task-ua-open": ("task", [("ua_add", ASK)], {"confirmable": False, "not_confirmable": True}),
+        "task-done-only": ("task", [("ua_add", DONE)], {"confirmable": True, "not_confirmable": False}),
+        "task-done-st-unchecked": ("task", [("ua_add", DONE), ("st_add", ST)], {"confirmable": False, "not_confirmable": True}),
         "project-done-proposed-ja": ("project", [("ua_add", "プロジェクトの完了を確認してください")],
                                      {"done_proposed": True, "not_proposed": False}),
         "project-done-proposed-en": ("project", [("ua_add", "Confirm that the project is done")],
                                      {"done_proposed": True, "not_proposed": False}),
         "project-open": ("project", [("ua_add", ASK)], {"done_proposed": False, "not_proposed": True}),
     }
-    # Notes from before 0.65.3 have the metadata line right below the heading; state_tool no longer writes them.
-    LEGACY = {"task-done-only-legacy": "task-done-only", "task-ua-open-legacy": "task-ua-open"}
 
     def note(self, kind, ops):
         text = st.new_note_text(self.UID, "t", kind, "in progress", "user", NOTE_NOW)
@@ -8031,12 +7804,7 @@ class GuardFixtureTest(unittest.TestCase):
         notes = {}
         for name, (kind, ops, flags) in self.SCENARIOS.items():
             notes[name] = self.note(kind, ops)
-            expected[name] = {"kind": kind, "managed": True, "flags": flags}
-        for name, source in self.LEGACY.items():
-            legacy = re.sub(r"^(### \[UA-\d+\] .*)\n\n(<!-- sv )", r"\1\n\2", notes[source], flags=re.M)
-            self.assertNotEqual(legacy, notes[source])
-            notes[name] = legacy
-            expected[name] = expected[source]
+            expected[name] = {"kind": kind, "tracked": True, "flags": flags}
         for name, text in notes.items():
             with self.subTest(name=name):
                 check_fixture(self, out / f"{name}.md", text)

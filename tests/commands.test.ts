@@ -13,15 +13,19 @@ vi.mock("obsidian", () => ({
 
 const calls: string[] = [];
 const noteDialog = vi.fn();
+const pick = vi.fn();
+const askReason = vi.fn();
 vi.mock("../src/ui", () => ({
+	askReason: (...args: unknown[]) => askReason(...args),
 	closeRenamePrompts: () => calls.push("closeRenamePrompts"),
 	noteDialog: (...args: unknown[]) => {
 		calls.push("noteDialog");
 		return noteDialog(...args);
 	},
+	pick: (...args: unknown[]) => pick(...args),
 }));
 
-const { setTitleAndProject } = await import("../src/commands");
+const { changeStatus, setTitleAndProject } = await import("../src/commands");
 
 type Fm = Record<string, unknown>;
 const fakeFile = (path: string, fm: Fm) => {
@@ -254,5 +258,53 @@ describe("markSupervisedViews", () => {
 			["memo.md", false],
 			["empty", false],
 		]);
+	});
+});
+
+describe("changeStatus", () => {
+	beforeEach(() => {
+		pick.mockReset();
+		askReason.mockReset();
+	});
+
+	it("asks a cancel reason and writes ## 取り消し理由 when cancelling a tracked task", async () => {
+		const fm: Fm = {
+			tags: ["supervised"],
+			status: "in progress",
+			assignee: "user",
+			task_id: "T-0001",
+		};
+		let content =
+			"---\ntags: supervised\nstatus: in progress\nassignee: user\ntask_id: T-0001\n---\n## 概要\n\nx\n";
+		const file = fakeFile("sv/work/2026/11/t.md", fm);
+		const app = {
+			workspace: {
+				getActiveFile: () => file,
+				getActiveViewOfType: () => null,
+			},
+			metadataCache: {
+				getFileCache: () => ({ frontmatter: fm }),
+			},
+			vault: {
+				read: async () => content,
+				process: async (_f: unknown, fn: (t: string) => string) => {
+					content = fn(content);
+				},
+			},
+			fileManager: {
+				processFrontMatter: async (_f: unknown, fn: (front: Fm) => void) =>
+					fn(fm),
+			},
+		};
+		pick.mockImplementationOnce(async (_app, items) =>
+			items.find((m: { to: string }) => m.to === "archived/user"),
+		);
+		askReason.mockResolvedValueOnce("不要になった");
+		// biome-ignore lint/suspicious/noExplicitAny: a minimal fake of App
+		await changeStatus(app as any);
+		expect(askReason).toHaveBeenCalledWith(app, "取り消し理由");
+		expect(content).toContain("## 取り消し理由\n\n不要になった\n");
+		expect(fm.status).toBe("archived");
+		expect(fm.assignee).toBe("user");
 	});
 });

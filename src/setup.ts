@@ -7,12 +7,12 @@ import {
 	Setting,
 } from "obsidian";
 import {
+	dashboardNote,
 	defaultDashboard,
 	type RootEntry,
 	rootEntries,
-	supervisorNote,
 } from "./dashboard";
-import { managedRoots } from "./project";
+import { trackedRoots } from "./project";
 
 /**
  * Creates the root folder and, when it is missing, the dashboard note of one root. Nothing is saved: the values
@@ -34,7 +34,7 @@ export async function setupRoot(
 		await app.vault.createFolder(parent);
 	await app.vault.create(
 		dashboard,
-		supervisorNote({
+		dashboardNote({
 			root: root || undefined,
 			templates: opts.templates.trim() || undefined,
 		}),
@@ -116,23 +116,23 @@ class SetupModal extends Modal {
 	}
 }
 
-/** The roots of the vault: the dashboard notes it holds and the roots of its managed notes. */
+/** The roots of the vault: the dashboard notes it holds and the roots of its tracked notes. */
 async function findRoots(app: App): Promise<RootEntry[]> {
 	const dashboards: { path: string; text: string }[] = [];
-	const notes: { folder: string; managed: boolean }[] = [];
+	const notes: { folder: string; tracked: boolean }[] = [];
 	for (const f of app.vault.getMarkdownFiles()) {
 		const cache = app.metadataCache.getFileCache(f);
 		const fm = cache?.frontmatter ?? {};
 		notes.push({
 			folder: f.parent?.path ?? "",
-			managed:
+			tracked:
 				([] as unknown[]).concat(fm.tags ?? []).includes("supervised") &&
 				Boolean(fm.task_id || fm.project_id),
 		});
 		if (cache?.sections?.some((s) => s.type === "code"))
 			dashboards.push({ path: f.path, text: await app.vault.cachedRead(f) });
 	}
-	return rootEntries(dashboards, managedRoots(notes));
+	return rootEntries(dashboards, trackedRoots(notes));
 }
 
 export class SetupSettingTab extends PluginSettingTab {
