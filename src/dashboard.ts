@@ -1,4 +1,4 @@
-// Port of state_tool.py's supervisor_note (current layout only). Both are checked against
+// Port of state_tool.py's dashboard_note (current layout only). Both are checked against
 // skill/tests/fixtures/dashboard-*.md, so change them together.
 
 const PRIORITY_FORMULA = `\n  priority_rank: 'if(priority == "A", 1, if(priority == "C", 3, 2))'`;
@@ -45,7 +45,7 @@ views:
 `;
 }
 
-export function supervisorNote(opts: {
+export function dashboardNote(opts: {
 	root?: string;
 	templates?: string;
 }): string {
@@ -78,7 +78,7 @@ export const defaultDashboard = (root: string) =>
 		? `${root.trim().replace(/\/+$/, "")}/Supervisor.md`
 		: "Supervisor.md";
 
-/** The root and templates a dashboard note was made for (by supervisorNote or an earlier layout); null for other notes. */
+/** The root and templates a dashboard note was made for (by dashboardNote or an earlier layout); null for other notes. */
 export function dashboardLocations(
 	text: string,
 ): { root: string; templates: string } | null {
@@ -94,23 +94,23 @@ export type RootEntry = {
 	root: string;
 	templates: string;
 	dashboard: string;
-	/** False for a root that holds managed notes but has no dashboard note. */
+	/** False for a root that holds tracked notes but has no dashboard note. */
 	exists: boolean;
 };
 
 /**
- * The roots of the vault with the values setup uses: one per dashboard note, plus each root of managed notes
+ * The roots of the vault with the values setup uses: one per dashboard note, plus each root of tracked notes
  * that no dashboard covers (with the values setup offers by default). Sorted by root, then dashboard.
  */
 export function rootEntries(
 	dashboards: { path: string; text: string }[],
-	managed: string[],
+	tracked: string[],
 ): RootEntry[] {
 	const found: RootEntry[] = dashboards.flatMap(({ path, text }) => {
 		const loc = dashboardLocations(text);
 		return loc ? [{ ...loc, dashboard: path, exists: true }] : [];
 	});
-	const missing = managed
+	const missing = tracked
 		.filter((root) => !found.some((e) => e.root === root))
 		.map((root) => ({
 			root,

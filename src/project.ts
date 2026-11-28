@@ -27,12 +27,12 @@ export function uidPath(
 	return `${folder && folder !== "/" ? `${folder}/` : ""}${uid}.md`;
 }
 
-/** The roots that hold notes the supervisor manages (with a task_id or project_id), sorted. Template folders hold none. */
-export function managedRoots(
-	notes: { folder: string; managed: boolean }[],
+/** The roots that hold notes the supervisor tracks (with a task_id or project_id), sorted. Template folders hold none. */
+export function trackedRoots(
+	notes: { folder: string; tracked: boolean }[],
 ): string[] {
 	return [
-		...new Set(notes.filter((n) => n.managed).map((n) => folderRoot(n.folder))),
+		...new Set(notes.filter((n) => n.tracked).map((n) => folderRoot(n.folder))),
 	].sort();
 }
 

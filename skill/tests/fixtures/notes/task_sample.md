@@ -28,16 +28,18 @@ handlename/agent-skills の README.md にある typo を探して直す。
 ## アクション
 
 ### [UA-0240] @user Decide whether to push branch `claude/t0999-readme-typo-1a2b3c` of `agent-skills` (and whether to open a PR)
+
 <!-- sv ask answer since=2026-11-11T22:40:00+09:00 -->
 
 README.md の typo を 3 か所直した e9d32372d6。テストへの影響はない。
 
 [比較](https://github.com/handlename/agent-skills/compare/main...claude/t0999-readme-typo-1a2b3c)
 
-#### 回答 
+#### やりとり 
 
 
 ### [UA-0241] @user Answer w-0130 (T-0999 README の typo) in Herdr
+
 <!-- sv auto=worker_report since=2026-11-11T22:45:00+09:00 -->
 
 > 「Compatibilty」の表記は表の見出しにも使われています。
@@ -47,10 +49,11 @@ README.md の typo を 3 か所直した e9d32372d6。テストへの影響は�
 
 [w-0130 の報告](https://github.com/handlename/agent-skills/blob/main/README.md)
 
-#### 回答
+#### やりとり
 
 
 ### [AA-0242] @agent CHANGELOG にも typo 修正を記載する
+
 <!-- sv req since=2026-11-11T22:50:00+09:00 -->
 
 > README の修正内容を CHANGELOG の Unreleased に 1 行で足してください。
@@ -64,12 +67,12 @@ README.md の typo を 3 か所直した e9d32372d6。テストへの影響は�
 > - [UA-0238] @user 作業場所を教えてください <!-- sv ask answer since=2026-11-11T22:10:00+09:00 done=2026-11-11T22:15:00+09:00 r901 -->
 >     > どのリポジトリ (owner/repo) の README ですか。
 >
->     #### 回答
+>     #### やりとり
 >     handlename/agent-skills
 > - [UA-0239] @user Answer w-0130 (T-0999 README の typo) in Herdr <!-- sv auto=worker_report since=2026-11-11T22:20:00+09:00 done=2026-11-11T22:30:00+09:00 r905 -->
 >     > 英語の綴りは米国式と英国式のどちらに揃えますか。
 >
->     #### 回答
+>     #### やりとり
 >     米国式(w-0130 のセッションで回答)
 
 ## サブタスク

@@ -95,7 +95,7 @@ git -C "<repo>" rev-parse --verify "refs/heads/<branch>"
 
 ### verify-git
 
-Used by SKILL.md 6.3 step 5 for every git worker, including push workers, and by 6.4 for a worker archived outside the supervisor whose latest report is `done` while its worktree remains. Target: `worktree`, `branch`, `base_branch` (may be empty), `pr` (the reported PR URL, may be empty), `expected_sha` (push workers only).
+Used by SKILL.md 6.3 step 5 for every git worker, including push workers, and by 6.4 for a worker terminated outside the supervisor whose latest report is `done` while its worktree remains. Target: `worktree`, `branch`, `base_branch` (may be empty), `pr` (the reported PR URL, may be empty), `expected_sha` (push workers only).
 
 ```bash
 git -C "<worktree>" status --porcelain
@@ -136,7 +136,7 @@ ls -ld "<file>"
 
 ### repo-side
 
-Used by SKILL.md 6.4 when the worktree may be gone (a worker archived outside the supervisor, a missing worker that reappeared) and by the Verification checklist. Target: `repo`, `branch`, `base_branch`, `pr` (may be empty).
+Used by SKILL.md 6.4 when the worktree may be gone (a worker terminated outside the supervisor, a missing worker that reappeared) and by the Verification checklist. Target: `repo`, `branch`, `base_branch`, `pr` (may be empty).
 
 ```bash
 git -C "<repo>" rev-parse --verify "refs/heads/<branch>"
@@ -162,7 +162,7 @@ Run `gh pr view` when `pr` is given; otherwise run `gh pr list`, with `<owner/na
 
 Two modes, told apart by the target: the follow-ups mode (`urls`) and the branch mode (`repo` and `branch`).
 
-Follow-ups mode: used by SKILL.md 6.4, only at the start of a turn that begins with the user's message, while a follow-up with `done: pr_closed` exists. Target: `urls`, the PR URLs of every such follow-up as a one-line JSON array, e.g. `urls: ["https://github.com/org/repo-a/pull/42", "https://github.com/org/repo-b/pull/7"]`. Result file: `<dir>/.supervisor/observations/pr-state-follow-ups.json`.
+Follow-ups mode: used by SKILL.md 6.4, only at the start of a turn that begins with the user's message, while a follow-up with `close_on: pr_closed` exists. Target: `urls`, the PR URLs of every such follow-up as a one-line JSON array, e.g. `urls: ["https://github.com/org/repo-a/pull/42", "https://github.com/org/repo-b/pull/7"]`. Result file: `<dir>/.supervisor/observations/pr-state-follow-ups.json`.
 
 Run this once first, then one `gh pr view` per url:
 

@@ -1,25 +1,23 @@
 {
-  "schema_version": 1,
+  "schema_version": 3,
   "rev": 12,
   "updated_at": "2026-10-17T10:42:00+09:00",
   "supervisor": {
     "dir": "/Users/handlename/supervisor",
     "session_ids": ["sess_sup_01", "sess_sup_02"],
-    "archive_consent": { "text": "成果を確認できた worker は確認なしでアーカイブしてよい", "at": "2026-10-16T08:50:00+09:00" },
-    "dashboard": { "url": "https://claude.ai/code/artifact/xxxxxxxx", "path": "/Users/handlename/supervisor/dashboard.html" }
+    "termination_consent": { "text": "成果を確認できた worker は確認なしで終了してよい", "at": "2026-10-16T08:50:00+09:00" }
   },
   "tasks": [
     {
       "id": "T-0003",
       "title": "Add retry to uploader",
       "request": "repo-a と repo-b の uploader にリトライを追加して。push して PR を作ってよい",
-      "followups": [{ "text": "repo-a のリトライ回数は 3 回にして", "at": "2026-10-17T09:30:00+09:00" }],
       "push_consent": { "text": "push して PR を作ってよい", "at": "2026-10-17T09:00:00+09:00" },
       "status": "running",
       "next_action": "w-0004 / w-0005 の完了待ち",
       "user_actions": [
         { "id": "UA-0002", "description": "repo-b の PR をレビュー", "since": "2026-10-17T10:30:00+09:00" },
-        { "id": "UA-0003", "description": "Review repo-a#42", "since": "2026-10-17T10:45:00+09:00", "follow_up": { "rule": "review-pr", "url": "https://github.com/org/repo-a/pull/42", "done": "pr_closed" } }
+        { "id": "UA-0003", "description": "Review repo-a#42", "since": "2026-10-17T10:45:00+09:00", "follow_up": { "rule": "review-pr", "url": "https://github.com/org/repo-a/pull/42", "close_on": "pr_closed" } }
       ],
       "artifacts": [
         { "kind": "branch", "label": "repo-a hn/uploader-retry-x1", "ref": "/Users/handlename/src/github.com/org/repo-a#hn/uploader-retry-x1" },
@@ -36,7 +34,7 @@
       "request": "~/notes の重複ファイルを整理して",
       "push_consent": null,
       "status": "waiting",
-      "next_action": "~/notes の先行 worker w-0006 のアーカイブ後に起動",
+      "next_action": "~/notes の先行 worker w-0006 の終了後に起動",
       "user_actions": [],
       "artifacts": [],
       "worker_ids": ["w-0007"],
@@ -93,13 +91,13 @@
       "delivery": "files",
       "branch": null,
       "worktree_path": null,
-      "intended_state": "pending",
+      "intended_state": "queued",
       "observed_state": "none",
       "observed_at": null,
       "last_report": null
     }
   ],
-  "archived": [
+  "history": [
     { "id": "T-0002", "title": "Rename config key", "artifacts": [], "archived_at": "2026-10-17T08:30:00+09:00", "cancelled": true, "reason": "ユーザーが不要と判断" },
     { "id": "T-0001", "title": "Fix typo", "artifacts": [{ "kind": "pr", "label": "repo-a#40", "url": "https://github.com/org/repo-a/pull/40" }], "archived_at": "2026-10-17T08:00:00+09:00" }
   ]

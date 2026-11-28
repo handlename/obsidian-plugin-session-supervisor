@@ -9,7 +9,7 @@ parse_herdr, default_herdr, add_missing_herdr, launch_argv, observe_hc, watch_me
 parse_frontmatter, set_props, new_note_text, parse_sections, parse_user_actions, ua_open, render_ua_block, render_ua_done,
 apply_note_ops, parse_artifacts, render_artifact_line, artifacts_view, art_sha,
 join_view, split_view, note_props, user_transition, artifact_needs, note_values, journal_reflected, number_note_ops,
-proposal_titles, migrate_v2, export_v1.
+proposal_titles.
 Imperative shell: the argparse subcommands at the bottom of this file.
 """
 
@@ -29,16 +29,15 @@ import unicodedata
 from datetime import datetime, timedelta
 from pathlib import Path
 
-SCHEMA_VERSION = 2
-VIEW_SCHEMA_VERSION = 1
-ARCHIVED_KEEP = 20
+SCHEMA_VERSION = 3
+HISTORY_KEEP = 20
 DIGEST_LIMIT = 10000
 HERE = Path(__file__).resolve().parent
 
 KINDS = ("git", "non-git")
 DELIVERIES = ("push_pr", "commit", "files")
-INTENDED_STATES = ("pending", "running", "archived")
-OBSERVED_STATES = ("none", "running", "idle", "needs_input", "archived", "missing")
+INTENDED_STATES = ("queued", "running", "terminated")
+OBSERVED_STATES = ("none", "running", "idle", "needs_input", "terminated", "missing")
 MODELS = ("opus", "sonnet", "haiku")
 SUPERVISOR_MODEL = "opus"
 ACTIVE_OBSERVED = ("running", "idle", "needs_input", "missing")
@@ -66,9 +65,9 @@ FINDING_KEYS = ("worker_id", "session_id", "title", "summary", "message_ref", "a
 
 FOLLOW_UP_HEADING = "## Follow-ups"
 FOLLOW_UP_RULE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
-FOLLOW_UP_KEYS = ("on", "text", "done")
+FOLLOW_UP_KEYS = ("on", "text", "close_on")
 FOLLOW_UP_ON = ("pr",)
-FOLLOW_UP_DONE = ("pr_closed", "manual")
+FOLLOW_UP_CLOSE_ON = ("pr_closed", "manual")
 FOLLOW_UP_PLACEHOLDERS = ("{label}", "{url}")
 FOLLOW_UP_TEXT_MAX = 200
 PR_URL_RE = re.compile(r"^https?://[^/]+/([^/]+)/([^/]+)/pull/(\d+)/?$", re.I)
@@ -103,9 +102,9 @@ DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク")
 # A project note must stay unchanged this long before its edit is reported, so the manager never reads a half-written note.
 PROJECT_EDIT_SETTLE = 60
 NOTE_MOVED_KEYS = {
-    "tasks": ("title", "request", "status", "user_actions", "agent_actions", "followups", "artifacts", "subtasks"),
+    "tasks": ("title", "request", "status", "user_actions", "agent_actions", "artifacts", "subtasks"),
     "projects": ("name", "context_doc_url", "user_actions"),
-    "archived": ("title", "request", "followups", "artifacts"),
+    "history": ("title", "request", "artifacts"),
 }
 HELD_UA_PREFIX = "held-"
 CONSENT_QUOTE_ERROR = "{prefix}: push_pr requires push_consent.text quoted from push_consent.message when present, else from the task request"
@@ -119,13 +118,11 @@ UA_REQ_RE = re.compile(r"^### @agent (.+?)[ \t]*$")
 UA_META_RE = re.compile(r"^<!-- sv (.*?) -->[ \t]*$")
 UA_DONE_RE = re.compile(r"^> - \[((?:UA|AA)-\d+)\] @(?:user|agent) (.*?) <!-- sv (.*?) -->[ \t]*$")
 UA_CALLOUT_RE = re.compile(r"^> \[!done\]- 完了 \((\d+)\)[ \t]*$")
-# The thread of an action is under `#### やりとり` (`#### 回答` in notes written before 0.65.0): the supervisor's messages are
-# `> [!sv-agent] <time>` callouts, the user's are the plain text between them. Notes written by 0.65.x also have a
-# `> [!sv-input]` mark where the user writes; it is read as no text and removed when the item is next written.
-UA_ANSWER_RE = re.compile(r"^#### (?:やりとり|回答)[ \t]*$")
+# The thread of an action is under `#### やりとり`: the supervisor's messages are
+# `> [!sv-agent] <time>` callouts, the user's are the plain text between them.
+UA_ANSWER_RE = re.compile(r"^#### やりとり[ \t]*$")
 UA_THREAD_HEAD = "#### やりとり"
 UA_AGENT_RE = re.compile(r"^> \[!sv-agent\][ \t]*(.*?)[ \t]*$")
-UA_INPUT_RE = re.compile(r"^> \[!sv-input\]")
 UA_OPTION_OPEN_RE = re.compile(r"^[ \t]*[-*+] \[ \] ")
 # The option the supervisor puts under every item that waits for the user; checking it is the user's explicit "done".
 UA_DONE_OPTION = "完了にする"
@@ -145,7 +142,7 @@ LOCATION_KEYS = ("clone_root", "work_root", "worktree_root")
 # dashboard note, the template folder, the folder of the images embedded in notes, and the root folder of the notes.
 VAULT_REL_KEYS = ("dashboard", "templates", "attachments", "root")
 # Optional keys for running several supervisors side by side: the prefix of every Herdr terminal name of this supervisor
-# (2-24 characters, ending in - or _; not in m-, which old manager names m-p-NNNN would blur) and the Herdr space for sv.sh.
+# (2-24 characters, ending in - or _) and the Herdr space for sv.sh.
 HERDR_NAME_KEYS = ("name_prefix", "herdr_space")
 NAME_PREFIX_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,22}[-_]$")
 LOCATIONS_NOTE = ("`python3 .supervisor/state_tool.py prepare-dir` and `prepare-worktree` are the only commands that write outside "
@@ -180,8 +177,8 @@ HC_DENY = frozenset({"keys", "exec", "attach", "server", "update", "machine", "f
 # Catches the denied hc subcommands also where tokens cannot see them, e.g. a Python list ['hc', 'keys', ...].
 HC_DENY_RE = re.compile(r"(?<![\w./-])hc(?![\w.-])['\"]?\s*,?\s*['\"]?(" + "|".join(sorted(HC_DENY)) + r")(?![\w-])")
 # Terminal names (after the name_prefix) that the supervisor may kill / rm, and that it may send to.
-HC_KILL_NAMES = r"w-\d+|(?:m-)?p-\d+|sv-watch"
-HC_SEND_NAMES = r"sv|sv-watch|sv-chat|w-\d+|(?:m-)?p-\d+"
+HC_KILL_NAMES = r"w-\d+|p-\d+|sv-watch"
+HC_SEND_NAMES = r"sv|sv-watch|sv-chat|w-\d+|p-\d+"
 MANAGED_NAME_RE = re.compile(f"^(?:{HC_SEND_NAMES})$")
 # The chat session (role chat) only reads hc and state; its requests reach sv through state_tool chat-send.
 CHAT_HC_ALLOW = frozenset({"ls", "get", "read", "events", "wait"})
@@ -267,15 +264,15 @@ def empty_state(supervisor_dir):
         "supervisor": {
             "dir": supervisor_dir,
             "session_ids": [],
-            "archive_consent": None,
+            "termination_consent": None,
             "last_project_number": 0,
-            "last_ua_number": 0,
+            "last_action_number": 0,
             "note_warnings": {},
             "note_journal": None,
         },
         "tasks": [],
         "workers": [],
-        "archived": [],
+        "history": [],
         "projects": [],
     }
 
@@ -294,15 +291,15 @@ def _under(path, root):
 
 
 def _finished(worker):
-    # A vanished session cannot be archived, so a missing worker the supervisor gave up on counts as finished.
-    return worker.get("intended_state") == "archived" and worker.get("observed_state") in ("archived", "missing")
+    # A vanished session cannot be terminated, so a missing worker the supervisor gave up on counts as finished.
+    return worker.get("intended_state") == "terminated" and worker.get("observed_state") in ("terminated", "missing")
 
 
 def _occupies(worker):
     # A worker holds its session (and a non-git worker its cwd) from start until its
-    # archive is observed, so an archive request that was refused still counts.
+    # termination is observed, so a termination request that was refused still counts.
     intended = worker.get("intended_state")
-    return intended == "running" or (intended == "archived" and not _finished(worker))
+    return intended == "running" or (intended == "terminated" and not _finished(worker))
 
 
 def _occupies_cwd(worker):
@@ -339,7 +336,7 @@ def _ua_ids(state):
 def _next_ua_number(state):
     """Numbers are never reused: the counter covers user actions already acked in the notes."""
     used = [int(m.group(1)) for i in _ua_ids(state) if isinstance(i, str) and (m := UA_ID_RE.match(i))]
-    return max(used + [(state.get("supervisor") or {}).get("last_ua_number", 0)]) + 1
+    return max(used + [(state.get("supervisor") or {}).get("last_action_number", 0)]) + 1
 
 
 def _id_number(regex, value):
@@ -461,11 +458,11 @@ def _hc_violation(sub, args, role=None, prefix=None):
     target = pos[0] if pos else ""
     p = prefix or ""
     if sub in ("kill", "rm") and not re.fullmatch(f"{re.escape(p)}(?:{HC_KILL_NAMES})", target):
-        return f"{sub} {target} (only terminals named {p}w-NNNN, {p}p-NNNN, {p}m-p-NNNN or {p}sv-watch)".replace("  ", " ")
+        return f"{sub} {target} (only terminals named {p}w-NNNN, {p}p-NNNN or {p}sv-watch)".replace("  ", " ")
     if sub == "send" and prefix is not None and not (re.fullmatch(f"{re.escape(p)}(?:{HC_SEND_NAMES})", target)
                                                      or re.fullmatch(r"t\d+", target)):
         return (f"send {target} (only this supervisor's terminals {p}sv, {p}sv-watch, {p}sv-chat, {p}w-NNNN, {p}p-NNNN, "
-                f"{p}m-p-NNNN, or an address tN)").replace("send  (", "send (")
+                f"or an address tN)").replace("send  (", "send (")
     if sub == "send" and _has_flag(args, ("--force",)):
         return "send --force (never answer a blocked dialog for the user)"
     return None
@@ -609,7 +606,7 @@ def guard_decision(payload, supervisor_dir, env, role=None):
 
 
 def _archived_externally(worker):
-    return worker.get("observed_state") == "archived" and worker.get("intended_state") != "archived"
+    return worker.get("observed_state") == "terminated" and worker.get("intended_state") != "terminated"
 
 
 def _waits_on_pr(ua):
@@ -624,11 +621,11 @@ def derive_status(task, workers_by_id):
     # While a worker is at work (hc `working`), a follow-up or PR-close wait is the user's to do later, not a stop.
     working = any(w.get("observed_state") == "running" and w["id"] not in kept for w in workers)
     blocking = [ua for ua in task.get("user_actions", []) if not (working and _waits_on_pr(ua))]
-    # An archive the supervisor did not request must be verified before the task can finish.
+    # A termination the supervisor did not request must be verified before the task can finish.
     if blocking or any(_archived_externally(w) for w in workers):
         return "needs_user"
     # A kept worker's verified result is recorded; its session only waits for follow-ups, so it counts as finished.
-    observed = ["archived" if _finished(w) or w["id"] in kept else w.get("observed_state") for w in workers]
+    observed = ["terminated" if _finished(w) or w["id"] in kept else w.get("observed_state") for w in workers]
     if any(o in ACTIVE_OBSERVED for o in observed):
         return "running"
     if any(o == "none" for o in observed):
@@ -637,33 +634,33 @@ def derive_status(task, workers_by_id):
     # turn: the user checks it, or hands the note back to the agent with it unchecked to have it done.
     if any(not st.get("done") for st in task.get("subtasks", [])):
         return "needs_user"
-    # A review task of a batch (SKILL.md 6.16) has no work of its own: it only waits for the user's confirmation.
-    if not workers and task.get("reviews"):
+    # A batch confirmation task (SKILL.md 6.16) has no work of its own: it only waits for the user's confirmation.
+    if not workers and task.get("confirms"):
         return "done"
     # Workers given up as missing deliver nothing, and a replaced worker was never verified;
-    # without one verified archive the task needs a replacement or a cancel. An investigation
+    # without one verified termination the task needs a replacement or a cancel. An investigation
     # worker that went missing while held has its verified findings, so it counts as finished.
     finding_ids = {f.get("worker_id") for f in task.get("findings", [])}
-    if not any((w.get("observed_state") == "archived" or w["id"] in kept
-                or (w.get("observed_state") == "missing" and w.get("intended_state") == "archived" and w["id"] in finding_ids))
+    if not any((w.get("observed_state") == "terminated" or w["id"] in kept
+                or (w.get("observed_state") == "missing" and w.get("intended_state") == "terminated" and w["id"] in finding_ids))
                and not w.get("replaced_by") for w in workers):
         return "needs_user"
     return "done"
 
 
 def _work_finished(task, workers_by_id):
-    """Every worker of a live task has a verified result: kept, held, or intended archived after it was recorded."""
-    done = set(task.get("kept", [])) | set(task.get("held", [])) | _held_ids(task)
+    """Every worker of a live task has a verified result: kept, awaiting_read, or intended terminated after it was recorded."""
+    done = set(task.get("kept", [])) | set(task.get("awaiting_read", [])) | _held_ids(task)
     workers = [workers_by_id.get(wid, {}) for wid in task.get("worker_ids", [])]
-    return bool(workers) and all(w.get("id") in done or w.get("intended_state") == "archived" for w in workers)
+    return bool(workers) and all(w.get("id") in done or w.get("intended_state") == "terminated" for w in workers)
 
 
 def serial_status(state, task_id, cwd=None):
     """{task, ready, waiting_for, base} of a task of a serial queue (`after`, SKILL.md 6.15). It is ready once its
-    nearest predecessor that is not cancelled has finished its work (or is archived or gone); `base` is the branch of
+    nearest predecessor that is not cancelled has finished its work (or is in history or gone); `base` is the branch of
     the nearest finished predecessor with a `branch` artifact in the repository cwd, from which its git worker starts."""
     tasks = {t.get("id"): t for t in state.get("tasks", [])}
-    stubs = {s.get("id"): s for s in state.get("archived", [])}
+    stubs = {s.get("id"): s for s in state.get("history", [])}
     workers_by_id = {w.get("id"): w for w in state.get("workers", [])}
     if task_id not in tasks:
         raise StateError(f"no live task {task_id}")
@@ -701,39 +698,39 @@ def _batch_errors(state):
     for t in state["tasks"]:
         if t.get("batch") is not None and not (isinstance(t["batch"], str) and TASK_ID_RE.match(t["batch"])):
             errors.append(f"task {t['id']}: batch must be the T-id of the first task of the batch")
-        reviews = t.get("reviews")
-        if reviews is not None and not (isinstance(reviews, list) and reviews and len(set(reviews)) == len(reviews)
-                                        and all(isinstance(r, str) and TASK_ID_RE.match(r) and r != t["id"] for r in reviews)):
-            errors.append(f"task {t['id']}: reviews must be a non-empty list of distinct T-ids of other tasks")
-        elif reviews and t.get("batch"):
-            errors.append(f"task {t['id']}: a review task has no batch")
-        elif reviews and any(tasks.get(r, {}).get("reviews") for r in reviews):
-            errors.append(f"task {t['id']}: reviews must not name a review task")
+        confirms = t.get("confirms")
+        if confirms is not None and not (isinstance(confirms, list) and confirms and len(set(confirms)) == len(confirms)
+                                         and all(isinstance(r, str) and TASK_ID_RE.match(r) and r != t["id"] for r in confirms)):
+            errors.append(f"task {t['id']}: confirms must be a non-empty list of distinct T-ids of other tasks")
+        elif confirms and t.get("batch"):
+            errors.append(f"task {t['id']}: a batch confirmation task has no batch")
+        elif confirms and any(tasks.get(r, {}).get("confirms") for r in confirms):
+            errors.append(f"task {t['id']}: confirms must not name a batch confirmation task")
     return errors
 
 
 def _batch_review_errors(current, state):
-    """Once every live member of a batch waits for confirmation, a review task must cover them (step 3 of 6.16), and
-    the user's confirmation of a review task confirms the members it covers that still wait (step 5)."""
+    """Once every live member of a batch waits for confirmation, a batch confirmation task must cover them (step 3 of 6.16),
+    and the user's confirmation of a batch confirmation task confirms the members it covers that still wait (step 5)."""
     errors = []
     was_confirmed = {t["id"] for t in current["tasks"] if t.get("confirmed")}
     tasks = {t["id"]: t for t in state["tasks"]}
     for t in state["tasks"]:
-        if t.get("reviews") and t.get("confirmed") and t["id"] not in was_confirmed:
-            left = [r for r in t["reviews"] if r in tasks and not tasks[r].get("confirmed")
+        if t.get("confirms") and t.get("confirmed") and t["id"] not in was_confirmed:
+            left = [r for r in t["confirms"] if r in tasks and not tasks[r].get("confirmed")
                     and not tasks[r].get("cancel") and _awaiting_review(tasks[r])]
             if left:
-                errors.append(f"the user confirmed review task {t['id']}: record confirmed on {', '.join(left)} too")
-    reviewed = {r for t in state["tasks"] if t.get("reviews") and not t.get("confirmed") and not t.get("cancel")
-                for r in t["reviews"]}
+                errors.append(f"the user confirmed batch confirmation task {t['id']}: record confirmed on {', '.join(left)} too")
+    confirmed_by_batch = {r for t in state["tasks"] if t.get("confirms") and not t.get("confirmed") and not t.get("cancel")
+                          for r in t["confirms"]}
     batches = {}
     for t in state["tasks"]:
         if t.get("batch") and not t.get("confirmed") and not t.get("cancel"):
             batches.setdefault(t["batch"], []).append(t)
     for key, members in batches.items():
-        missing = [t["id"] for t in members if t["id"] not in reviewed]
+        missing = [t["id"] for t in members if t["id"] not in confirmed_by_batch]
         if all(_awaiting_review(t) for t in members) and missing:
-            errors.append(f"batch {key} is finished: create its review task (a task of a new note with reviews "
+            errors.append(f"batch {key} is finished: create its batch confirmation task (a task of a new note with confirms "
                           f"{missing}, no workers, and report_set with their results)")
     return errors
 
@@ -877,10 +874,10 @@ def _shape_errors(state):
     """Type checks that let the remaining validation index fields safely."""
     errors = []
     sup = state["supervisor"]
-    for key in ("archive_consent",):
+    for key in ("termination_consent",):
         if sup.get(key) is not None and not isinstance(sup.get(key), dict):
             errors.append(f"supervisor.{key} must be an object or null")
-    for key in ("tasks", "workers", "archived"):
+    for key in ("tasks", "workers", "history"):
         for i, item in enumerate(state[key]):
             if not isinstance(item, dict):
                 errors.append(f"{key}[{i}] must be an object")
@@ -889,16 +886,14 @@ def _shape_errors(state):
     if errors:
         return errors
     nested = [(f"task {t['id']}", t, ("user_actions", "artifacts")) for t in state["tasks"]]
-    nested += [(f"archived {s['id']}", s, ("artifacts",)) for s in state["archived"]]
+    nested += [(f"history {s['id']}", s, ("artifacts",)) for s in state["history"]]
     for prefix, owner, keys in nested:
         for key in keys:
             items = owner.get(key, [])
             if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
                 errors.append(f"{prefix}: {key} must be a list of objects")
-        followups = owner.get("followups", [])
-        if not isinstance(followups, list) or not all(
-                isinstance(f, dict) and all(isinstance(f.get(k), str) and f.get(k) for k in ("text", "at")) for f in followups):
-            errors.append(f"{prefix}: followups must be a list of {{text, at}} with non-empty strings")
+        if "followups" in owner:
+            errors.append(f"{prefix}: followups was removed in schema_version {SCHEMA_VERSION}; use agent_actions (AA-NNNN)")
         no_result = owner.get("no_result", [])
         if not isinstance(no_result, list) or not all(
                 isinstance(n, dict) and all(isinstance(n.get(k), str) and n.get(k) for k in ("worker_id", "summary", "at")) for n in no_result):
@@ -909,9 +904,9 @@ def _shape_errors(state):
             errors.append(f"{prefix}: findings must be a list of {{{', '.join(FINDING_KEYS)}}} with non-empty strings")
         if "investigation" in owner and owner["investigation"] is not True:
             errors.append(f"{prefix}: investigation must be true when present")
-    for s in state["archived"]:
+    for s in state["history"]:
         if s.get("request") is not None and not isinstance(s["request"], str):
-            errors.append(f"archived {s['id']}: request must be a string")
+            errors.append(f"history {s['id']}: request must be a string")
     for t in state["tasks"]:
         if not isinstance(t.get("worker_ids", []), list) or not all(isinstance(i, str) for i in t.get("worker_ids", [])):
             errors.append(f"task {t['id']}: worker_ids must be a list of strings")
@@ -1000,10 +995,8 @@ def _review_shape_errors(prefix, review):
 
 
 def manager_handle(project):
-    """The hc terminal name of the project's manager: p-0006 for P-0006 (lowercase). A herdr manager started before
-    0.66.0 keeps the name it was started with, m-p-0006, until its next replacement (SKILL.md 6.12)."""
-    new = str(project.get("id")).lower()
-    return f"m-{new}" if (project.get("manager") or {}).get("handle") == f"m-{new}" else new
+    """The hc terminal name of the project's manager: p-0006 for P-0006 (lowercase)."""
+    return str(project.get("id")).lower()
 
 
 def _runtime_errors(prefix, obj, handle):
@@ -1095,7 +1088,7 @@ def _project_shape_errors(state):
             errors.append(f"{prefix}: manager must be an object")
         else:
             errors += _manager_shape_errors(prefix, p["manager"], p.get("id"))
-    owners = [(f"task {t['id']}", t) for t in state["tasks"]] + [(f"archived {s['id']}", s) for s in state["archived"]]
+    owners = [(f"task {t['id']}", t) for t in state["tasks"]] + [(f"history {s['id']}", s) for s in state["history"]]
     for prefix, owner in owners:
         if owner.get("project_id") is not None and not isinstance(owner["project_id"], str):
             errors.append(f"{prefix}: project_id must be a string")
@@ -1103,9 +1096,9 @@ def _project_shape_errors(state):
             errors.append(f"{prefix}: proposal must be {{title, text, from, message_ref}} with non-empty strings")
         if "redos" in owner and not _redos_ok(owner["redos"]):
             errors.append(f"{prefix}: redos must be a list of {{text, at, from, review_id?}} with non-empty strings")
-    for s in state["archived"]:
+    for s in state["history"]:
         if "project" in s and not _fields_ok(s["project"], ("id", "name")):
-            errors.append(f"archived {s['id']}: project must be {{id, name}}")
+            errors.append(f"history {s['id']}: project must be {{id, name}}")
     for w in state["workers"]:
         if "review" in w:
             errors += _review_shape_errors(f"worker {w['id']}", w["review"])
@@ -1122,11 +1115,11 @@ def _follow_up_errors(prefix, task, relieved=()):
         if fu is None:
             continue
         where = f"{prefix}: user_action {ua.get('id')} follow_up"
-        rule, url, done = fu.get("rule"), fu.get("url"), fu.get("done")
+        rule, url, close_on = fu.get("rule"), fu.get("url"), fu.get("close_on")
         if not isinstance(rule, str) or not FOLLOW_UP_RULE_RE.match(rule):
             errors.append(f"{where}.rule must be a rule id (lowercase letters, digits and '-', up to 32 characters)")
-        if done not in FOLLOW_UP_DONE:
-            errors.append(f"{where}.done must be one of {list(FOLLOW_UP_DONE)}")
+        if close_on not in FOLLOW_UP_CLOSE_ON:
+            errors.append(f"{where}.close_on must be one of {list(FOLLOW_UP_CLOSE_ON)}")
         if not _is_http_url(url):
             errors.append(f"{where}.url must be http(s)")
         elif url not in pr_urls and ua.get("id") not in relieved:
@@ -1141,17 +1134,17 @@ def _follow_up_errors(prefix, task, relieved=()):
 
 
 def validate(state, relief=None):
-    """Check the single-state invariants of a v1 view. Returns a list of error strings.
+    """Check the single-state invariants of a joined domain view. Returns a list of error strings.
     relief ({workers, user_actions}) skips the delivery and follow-up url checks of a quarantined task (3.9)."""
     if not isinstance(state, dict):
         return ["state must be an object"]
     relief = relief or {"workers": set(), "user_actions": set()}
     errors = []
-    if state.get("schema_version") != VIEW_SCHEMA_VERSION:
-        errors.append(f"schema_version must be {VIEW_SCHEMA_VERSION}")
+    if state.get("schema_version") != SCHEMA_VERSION:
+        errors.append(f"schema_version must be {SCHEMA_VERSION}")
     if not isinstance(state.get("rev"), int) or state.get("rev") < 0:
         errors.append("rev must be a non-negative integer")
-    for key in ("tasks", "workers", "archived"):
+    for key in ("tasks", "workers", "history"):
         if not isinstance(state.get(key), list):
             errors.append(f"{key} must be a list")
     sup = state.get("supervisor")
@@ -1173,7 +1166,7 @@ def validate(state, relief=None):
             errors.append(f"duplicate {label} ids: {dupes}")
     tasks_by_id = {t.get("id"): t for t in tasks}
     workers_by_id = {w.get("id"): w for w in workers}
-    stubs_by_id = {s["id"]: s for s in state["archived"]}
+    stubs_by_id = {s["id"]: s for s in state["history"]}
 
     for task in tasks:
         tid = task.get("id")
@@ -1181,8 +1174,8 @@ def validate(state, relief=None):
         if task.get("status") is not None and task.get("status") not in TASK_STATUSES:
             errors.append(f"{prefix}: invalid status {task.get('status')!r}")
         # A task waiting for the user's answer to where it should run has no worker yet.
-        # A cancelled one may have none left: commit archives it. A review task of a batch (6.16) has no work of its own.
-        if (not task.get("worker_ids") and not task.get("cancel") and not task.get("reviews")
+        # A cancelled one may have none left: commit records it in history. A batch confirmation task (6.16) has no work of its own.
+        if (not task.get("worker_ids") and not task.get("cancel") and not task.get("confirms")
                 and not any(ua.get("needs_answer") for ua in task.get("user_actions", []))):
             errors.append(f"{prefix}: worker_ids must not be empty")
         for wid in task.get("worker_ids", []):
@@ -1205,8 +1198,8 @@ def validate(state, relief=None):
             wid = entry["worker_id"]
             w = workers_by_id.get(wid)
             if (wid in seen or w is None or w.get("task_id") != tid
-                    or (w.get("intended_state") != "archived" and wid not in held and wid not in kept) or w.get("replaced_by")):
-                errors.append(f"{prefix}: no_result {wid} must name an archived, non-replaced worker of the task once")
+                    or (w.get("intended_state") != "terminated" and wid not in held and wid not in kept) or w.get("replaced_by")):
+                errors.append(f"{prefix}: no_result {wid} must name a terminated, non-replaced worker of the task once")
             seen.add(wid)
         seen = set()
         for entry in task.get("findings", []):
@@ -1224,7 +1217,7 @@ def validate(state, relief=None):
             w = workers_by_id.get(wid) or {}
             review_ok = not task.get("project_id") or (w.get("review") or {}).get("state") in ("approved", "waived")
             if (wid in seen or not task.get("investigation") or w.get("task_id") != tid
-                    or w.get("intended_state") != "running" or w.get("observed_state") in ("archived", "missing")
+                    or w.get("intended_state") != "running" or w.get("observed_state") in ("terminated", "missing")
                     or wid not in finding_ids or not review_ok):
                 errors.append(f"{prefix}: read action for {wid} needs a live, approved or waived (project) worker "
                               "of an investigation task with findings, once")
@@ -1234,7 +1227,7 @@ def validate(state, relief=None):
             errors += _validate_artifact(f"{prefix} artifact[{i}]", artifact, cwds)
         stub = stubs_by_id.get(tid)
         if stub is not None and (stub.get("cancelled") or stub.get("uid") != task.get("uid")):
-            errors.append(f"{prefix}: id is an archived stub; revive only a non-cancelled stub with the same uid")
+            errors.append(f"{prefix}: id is a history stub; revive only a non-cancelled stub with the same uid")
 
     occupants = []
     for w in workers:
@@ -1270,9 +1263,9 @@ def validate(state, relief=None):
         # A vanished session produces no deliverables, so giving it up requires none; nor does handing a worker to its replacement.
         exempt = (task is None or task.get("cancel") or w.get("observed_state") == "missing" or w.get("replaced_by")
                   or wid in _no_result_ids(task))
-        if w.get("intended_state") == "archived" and not exempt and wid not in relief["workers"]:
+        if w.get("intended_state") == "terminated" and not exempt and wid not in relief["workers"]:
             if not _delivery_artifacts_ok(delivery, task.get("artifacts", [])):
-                errors.append(f"{prefix}: archive requested but task lacks {delivery} artifacts")
+                errors.append(f"{prefix}: termination requested but task lacks {delivery} artifacts")
         errors += _validate_last_report(prefix, w.get("last_report"))
         if _occupies_cwd(w):
             occupants.append((_real(w["cwd"]), wid))
@@ -1289,8 +1282,8 @@ def validate(state, relief=None):
         successor = workers_by_id.get(target)
         if successor is None or target == w.get("id") or successor.get("task_id") != w.get("task_id"):
             errors.append(f"{prefix}: replaced_by {target} must name another worker of the same task")
-        if w.get("intended_state") != "archived":
-            errors.append(f"{prefix}: replaced_by requires intended_state archived")
+        if w.get("intended_state") != "terminated":
+            errors.append(f"{prefix}: replaced_by requires intended_state terminated")
         seen, cur = {w.get("id")}, successor
         while cur is not None and cur.get("replaced_by") is not None:
             if cur.get("id") in seen:
@@ -1299,9 +1292,9 @@ def validate(state, relief=None):
             seen.add(cur.get("id"))
             cur = workers_by_id.get(cur["replaced_by"])
 
-    for stub in state["archived"]:
+    for stub in state["history"]:
         for i, artifact in enumerate(stub.get("artifacts", [])):
-            errors += _validate_artifact(f"archived {stub.get('id')} artifact[{i}]", artifact, None)
+            errors += _validate_artifact(f"history {stub.get('id')} artifact[{i}]", artifact, None)
     errors += _project_errors(state, tasks_by_id)
     return errors
 
@@ -1318,8 +1311,8 @@ def _project_errors(state, tasks_by_id):
     for p in projects:
         if _id_number(PROJECT_ID_RE, p["id"]) > last:
             errors.append(f"project {p['id']}: number exceeds supervisor.last_project_number {last}")
-        if p.get("close") and p["manager"].get("intended_state") != "archived":
-            errors.append(f"project {p['id']}: a closed project's manager must be intended archived")
+        if p.get("close") and p["manager"].get("intended_state") != "terminated":
+            errors.append(f"project {p['id']}: a closed project's manager must be intended terminated")
     for t in state["tasks"]:
         pid = t.get("project_id")
         if pid is not None and (pid not in projects_by_id or projects_by_id[pid].get("close")):
@@ -1349,13 +1342,13 @@ def _project_errors(state, tasks_by_id):
         # The approval gate is a state invariant, so a candidate that records a newer report while
         # keeping an approved worker intended archived is refused until the archive is rolled back.
         report = w.get("last_report") if isinstance(w.get("last_report"), dict) else None
-        if (pid is not None and w.get("intended_state") == "archived" and not w.get("replaced_by")
+        if (pid is not None and w.get("intended_state") == "terminated" and not w.get("replaced_by")
                 and not task.get("cancel")):
             state_ = (review or {}).get("state")
             ok = state_ == "waived" or (state_ == "approved" and (
                 report is None or report.get("message_ref") == review.get("message_ref")))
             if not ok:
-                errors.append(f"{prefix}: archived project worker needs an approved review of its latest report "
+                errors.append(f"{prefix}: terminated project worker needs an approved review of its latest report "
                               "(or waived / cancel / replaced_by)")
         awaiting = (report or {}).get("status") == "awaiting_manager"
         if awaiting and pid is None:
@@ -1413,7 +1406,7 @@ def _deletion_errors(current, candidate):
 def _needs_push_decision(task, w, workers=()):
     # A push worker of the same task and branch carries the push the decision would decide (consent from an action).
     pushing = any(x["id"] != w["id"] and x.get("task_id") == task.get("id") and x.get("delivery") == "push_pr"
-                  and x.get("branch") == w.get("branch") and x.get("intended_state") != "archived" for x in workers)
+                  and x.get("branch") == w.get("branch") and x.get("intended_state") != "terminated" for x in workers)
     return (w["delivery"] == "commit" and not task.get("cancel") and w["observed_state"] != "missing"
             and not w.get("replaced_by") and w["id"] not in _no_result_ids(task) and not _pushed_at_head(task, w)
             and not pushing and not any(_is_push_decision(ua, w) for ua in task.get("user_actions", [])))
@@ -1430,21 +1423,21 @@ def _transition_errors(current, candidate):
             if wid not in cur_kept and w is not None and _needs_push_decision(t, w, candidate["workers"]):
                 errors.append(f"worker {wid}: keeping a commit delivery worker requires a push-decision user_action")
     for w in candidate["workers"]:
-        if w["intended_state"] != "archived":
+        if w["intended_state"] != "terminated":
             continue
         cur = cur_workers.get(w["id"], {})
-        if cur.get("intended_state") == "archived":
+        if cur.get("intended_state") == "terminated":
             # Already finished with its result recorded (or cancelled): never replaced afterwards.
             if not cur.get("replaced_by") and w.get("replaced_by"):
-                errors.append(f"worker {w['id']}: replaced_by cannot be added to a worker already intended archived")
+                errors.append(f"worker {w['id']}: replaced_by cannot be added to a worker already intended terminated")
             continue
-        # Consent covers archives the supervisor performs; an archived or vanished session needs none.
-        if w["observed_state"] not in ("archived", "missing") and not candidate["supervisor"].get("archive_consent"):
-            errors.append(f"worker {w['id']}: archive requested without supervisor.archive_consent")
+        # Consent covers terminations the supervisor performs; a terminated or vanished session needs none.
+        if w["observed_state"] not in ("terminated", "missing") and not candidate["supervisor"].get("termination_consent"):
+            errors.append(f"worker {w['id']}: termination requested without supervisor.termination_consent")
         task = tasks.get(w["task_id"], {})
         # A kept worker got its push decision when it was kept; the user may have resolved it since.
         if w["id"] not in cur_kept and _needs_push_decision(task, w, candidate["workers"]):
-            errors.append(f"worker {w['id']}: commit delivery archive requires a push-decision user_action")
+            errors.append(f"worker {w['id']}: commit delivery termination requires a push-decision user_action")
     return errors + _project_transition_errors(current, candidate)
 
 
@@ -1458,9 +1451,9 @@ def _project_transition_errors(current, candidate):
         if cur is None and _id_number(PROJECT_ID_RE, p["id"]) <= cur_last:
             errors.append(f"project {p['id']}: a new project id must be above last_project_number {cur_last}")
         manager, cur_manager = p["manager"], (cur or {}).get("manager", {})
-        if (manager.get("intended_state") == "archived" and cur_manager.get("intended_state") != "archived"
-                and not p.get("close") and manager.get("observed_state") not in ("archived", "missing")):
-            errors.append(f"project {p['id']}: the manager is archived only when the project is closed or the session is gone")
+        if (manager.get("intended_state") == "terminated" and cur_manager.get("intended_state") != "terminated"
+                and not p.get("close") and manager.get("observed_state") not in ("terminated", "missing")):
+            errors.append(f"project {p['id']}: the manager is terminated only when the project is closed or the session is gone")
     tasks = {t["id"]: t for t in candidate["tasks"]}
     for t in current["tasks"]:
         if t["id"] in tasks and tasks[t["id"]].get("project_id") != t.get("project_id"):
@@ -1520,9 +1513,9 @@ WAITING_START = {"en": "Waiting task {task_id} can start now: send any message t
 
 COMPLETION_ASK = {"en": "The work is done: check the grounds in 完了報告 and the results, then set this note to done / user",
                   "ja": "作業が完了しました。完了報告の根拠と結果を確認して done / user にしてください"}
-# The completion ask of a review task (SKILL.md 6.16); {ids} are the batch members it covers.
-REVIEW_ASK = {"en": "Check the results of {ids} in 完了報告, then set this note to done / user: those tasks become done / user with it",
-              "ja": "{ids} の成果を完了報告で確認して done / user にしてください。これらのタスクもまとめて done / user になります"}
+# The completion ask of a batch confirmation task (SKILL.md 6.16); {ids} are the batch members it covers.
+BATCH_CONFIRM_ASK = {"en": "Check the results of {ids} in 完了報告, then set this note to done / user: those tasks become done / user with it",
+                     "ja": "{ids} の成果を完了報告で確認して done / user にしてください。これらのタスクもまとめて done / user になります"}
 
 
 def note_lang(text):
@@ -1547,7 +1540,7 @@ def _startable_workers(state, task, workers_by_id):
     replacements = {w.get("replaced_by") for w in state["workers"]}
     return [
         w for w in (workers_by_id.get(wid) for wid in task["worker_ids"])
-        if w and w["kind"] == "non-git" and w["intended_state"] == "pending" and w["observed_state"] == "none"
+        if w and w["kind"] == "non-git" and w["intended_state"] == "queued" and w["observed_state"] == "none"
         and w["id"] not in replacements and not cwd_busy(state, w["cwd"])
     ]
 
@@ -1573,14 +1566,12 @@ def _sync_waiting_start_actions(current, state, now):
 
 
 def _sync_completion_actions(state, now):
-    # Completion is the user's to confirm: a task of a note whose work is finished keeps an automatic completion ask
+    # Completion is the user's to confirm: a task whose work is finished keeps an automatic completion ask
     # (auto=task_done), which makes it needs_user (the note in progress / user) until the user confirms it (confirmed)
-    # or more work starts. A v1 state (tasks without uid) has no notes and archives a finished task at once.
+    # or more work starts.
     next_num = _next_ua_number(state)
     workers_by_id = {w["id"]: w for w in state["workers"]}
     for task in state["tasks"]:
-        if not task.get("uid"):
-            continue
         actions = task.setdefault("user_actions", [])
         rest = [ua for ua in actions if ua.get("detector") != "task_done"]
         finished = (not task.get("cancel") and not task.get("confirmed")
@@ -1589,7 +1580,7 @@ def _sync_completion_actions(state, now):
             task["user_actions"] = rest
         elif len(rest) == len(actions):
             lang = note_lang(task.get("request"))
-            desc = REVIEW_ASK[lang].format(ids=", ".join(task["reviews"])) if task.get("reviews") else COMPLETION_ASK[lang]
+            desc = BATCH_CONFIRM_ASK[lang].format(ids=", ".join(task["confirms"])) if task.get("confirms") else COMPLETION_ASK[lang]
             actions.append({"id": f"UA-{next_num:04d}", "description": desc,
                             "since": now, "detector": "task_done"})
             next_num += 1
@@ -1623,15 +1614,13 @@ def next_state(current, candidate, now):
 
     done = [t for t in state["tasks"] if t["status"] == "done"]
     done_ids = {t["id"] for t in done}
-    old_stubs = {s["id"]: s for s in state["archived"]}
+    old_stubs = {s["id"]: s for s in state["history"]}
     projects_by_id = {p["id"]: p for p in _projects(state)}
     stubs = []
     for t in done:
         # A revived task replaces its old stub; keeping the order makes the last group the newest generation.
         artifacts = old_stubs.get(t["id"], {}).get("artifacts", []) + t.get("artifacts", [])
         stub = {"id": t["id"], "title": t.get("title"), "request": t.get("request"), "artifacts": artifacts, "archived_at": now}
-        if t.get("followups"):
-            stub["followups"] = t["followups"]
         no_result = old_stubs.get(t["id"], {}).get("no_result", []) + t.get("no_result", [])
         if no_result:
             stub["no_result"] = no_result
@@ -1649,7 +1638,7 @@ def next_state(current, candidate, now):
             if t.get(key):
                 stub[key] = t[key]
         stubs.append(stub)
-    state["archived"] = (list(reversed(stubs)) + [s for s in state["archived"] if s["id"] not in done_ids])[:ARCHIVED_KEEP]
+    state["history"] = (list(reversed(stubs)) + [s for s in state["history"] if s["id"] not in done_ids])[:HISTORY_KEEP]
     state["tasks"] = [t for t in state["tasks"] if t["id"] not in done_ids]
     state["workers"] = [w for w in state["workers"] if w["task_id"] not in done_ids]
     if "projects" in state:
@@ -1669,10 +1658,10 @@ def next_state(current, candidate, now):
 
 
 def _quarantine_relief(current, candidate):
-    """What validate skips for quarantined tasks: the delivery check of workers already intended archived in current,
-    and the url check of follow-up user actions current already has. New archives are checked in full."""
+    """What validate skips for quarantined tasks: the delivery check of workers already intended terminated in current,
+    and the url check of follow-up user actions current already has. New terminations are checked in full."""
     ids = {t["id"] for t in candidate.get("tasks", []) if t.get("artifacts_quarantine")}
-    workers = {w["id"] for w in current.get("workers", []) if w.get("task_id") in ids and w.get("intended_state") == "archived"}
+    workers = {w["id"] for w in current.get("workers", []) if w.get("task_id") in ids and w.get("intended_state") == "terminated"}
     actions = {ua.get("id") for t in current.get("tasks", []) if t.get("id") in ids
                for ua in t.get("user_actions", []) if ua.get("follow_up") is not None}
     return {"workers": workers, "user_actions": actions}
@@ -1683,7 +1672,7 @@ def _auto_close_projects(state, referenced, now):
     for p in state["projects"]:
         if p.get("confirmed") and not p.get("close") and p["id"] not in referenced:
             p["close"] = {"at": now, "reason": AUTO_CLOSE_REASON}
-            p["manager"]["intended_state"] = "archived"
+            p["manager"]["intended_state"] = "terminated"
             p["user_actions"] = [ua for ua in p.get("user_actions", []) if ua.get("detector") != "children_closed"]
 
 
@@ -1693,7 +1682,7 @@ def _digest_follow_up(ua):
         return ""
     url = fu.get("url")
     tail = f" {url}" if url and url not in (ua.get("description") or "") else ""
-    return f" [follow-up {fu.get('rule')} {fu.get('done')}]{tail}"
+    return f" [follow-up {fu.get('rule')} {fu.get('close_on')}]{tail}"
 
 
 def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
@@ -1713,8 +1702,8 @@ def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
                                                    else "(missing: create it when there is something to record)"))
     lines += [
         f"supervisor session_ids: {', '.join(sup.get('session_ids', [])) or '(none)'}",
-        f"archive_consent: {'recorded' if sup.get('archive_consent') else 'missing (ask the user once)'}",
-        f"archived tasks: {len(state.get('archived', []))}",
+        f"termination_consent: {'recorded' if sup.get('termination_consent') else 'missing (ask the user once)'}",
+        f"history tasks: {len(state.get('history', []))}",
         "user actions:",
     ]
     projects = [p for p in _projects(state) if isinstance(p, dict)]
@@ -1750,7 +1739,7 @@ def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
         project = f"[{t['project_id']}] " if t.get("project_id") else ""
         after = f" | after {t['after']}" if t.get("after") else ""
         after += f" | batch {t['batch']}" if t.get("batch") else ""
-        after += f" | reviews {', '.join(t['reviews'])}" if t.get("reviews") else ""
+        after += f" | confirms {', '.join(t['confirms'])}" if t.get("confirms") else ""
         task_lines.append(f"- {project}{t.get('id')} [{t.get('status')}] {t.get('title')} | next: {t.get('next_action')}{after} | workers: {ws}")
     lines += task_lines or ["- (none)"]
     text = "\n".join(lines)
@@ -1856,8 +1845,8 @@ def _strip_ignored(lines):
 def _follow_up_value_problem(key, value):
     if key == "on" and value not in FOLLOW_UP_ON:
         return f"on must be one of {list(FOLLOW_UP_ON)}, got {value!r}"
-    if key == "done" and value not in FOLLOW_UP_DONE:
-        return f"done must be one of {list(FOLLOW_UP_DONE)}, got {value!r}"
+    if key == "close_on" and value not in FOLLOW_UP_CLOSE_ON:
+        return f"close_on must be one of {list(FOLLOW_UP_CLOSE_ON)}, got {value!r}"
     if key == "text":
         if not value:
             return "text must not be empty"
@@ -1913,7 +1902,7 @@ def parse_follow_ups(text):
             continue
         if current.get("_skip"):
             continue
-        m = re.match(r"^- ([a-z]+):(.*)$", line)
+        m = re.match(r"^- ([a-z_]+):(.*)$", line)
         if not m:
             err(n, f"expected '- <key>: <value>', got {line.strip()!r}")
             continue
@@ -1963,11 +1952,11 @@ def parse_locations(text):
         elif key in values:
             errors.append(f"CLAUDE.md:{i + 1}: duplicate key {key!r}")
         elif key == "name_prefix":
-            if NAME_PREFIX_RE.match(value) and not value.endswith("m-"):
+            if NAME_PREFIX_RE.match(value):
                 values[key] = value
             else:
                 errors.append(f"CLAUDE.md:{i + 1}: name_prefix must be 2-24 characters of a-z 0-9 - _, start with a letter "
-                              f"or digit, end in - or _, and not end in m-, got {value!r}")
+                              f"or digit, and end in - or _, got {value!r}")
         elif key == "herdr_space":
             if value:
                 values[key] = value
@@ -2345,7 +2334,7 @@ def _text_of(lines):
 
 
 def _answer_at(content):
-    """Index of the `#### 回答` line in an item's content lines (fenced lines do not count), or None."""
+    """Index of the `#### やりとり` line in an item's content lines (fenced lines do not count), or None."""
     return next((k for k, line in enumerate(_strip_ignored(content)) if UA_ANSWER_RE.match(line)), None)
 
 
@@ -2361,29 +2350,26 @@ def _mark_end(content, k):
     return j
 
 
-def _thread(content, req):
-    """Messages [{from, text, at}] of the lines under `#### やりとり`. Plain text is the user's, except under an agent
-    action before its first `[!sv-agent]` callout, where it is a reply written before 0.65.0. The `[!sv-input]` mark and
-    unchecked option lines (`- [ ] ...`) are not text."""
-    msgs, plain, seen, k = [], [], False, 0
+def _thread(content):
+    """Messages [{from, text, at}] of the lines under `#### やりとり`. Plain text is the user's;
+    `> [!sv-agent]` callouts are the supervisor's. Unchecked option lines (`- [ ] ...`) are not text."""
+    msgs, plain, k = [], [], 0
 
     def flush():
         text = _text_of([line for line in plain if not UA_OPTION_OPEN_RE.match(line)])
         if text:
-            msgs.append({"from": "agent" if req and not seen else "user", "text": text, "at": None})
+            msgs.append({"from": "user", "text": text, "at": None})
         plain.clear()
 
     while k < len(content):
         m = UA_AGENT_RE.match(content[k])
-        if not m and not UA_INPUT_RE.match(content[k]):
+        if not m:
             plain.append(content[k])
             k += 1
             continue
         j = _mark_end(content, k)
         flush()
-        if m:
-            seen = True
-            msgs.append({"from": "agent", "text": "\n".join(_unquote(content[k + 1:j])).strip("\n"), "at": m.group(1) or None})
+        msgs.append({"from": "agent", "text": "\n".join(_unquote(content[k + 1:j])).strip("\n"), "at": m.group(1) or None})
         k = j
     flush()
     return msgs
@@ -2415,7 +2401,7 @@ def _body_of(lines):
 
 def _ua_full(ua, ua_id, description, content):
     k = _answer_at(content)
-    thread = [] if k is None else _thread(content[k + 1:], ua["kind"] == "req")
+    thread = [] if k is None else _thread(content[k + 1:])
     answer = _pending(thread, ua["kind"] == "req")
     return {"id": ua_id, "assignee": "agent" if ua["kind"] == "req" else "user", "description": description, **ua,
             "body": _body_of(content if k is None else content[:k]), "answer": answer,
@@ -2436,9 +2422,8 @@ def _ua_layout(lines, start, end):
         heads = [k for k in range(lo, hi) if re.match(r"^#{1,3} ", stripped[k])]
         for n, k in enumerate(heads):
             stop = heads[n + 1] if n + 1 < len(heads) else hi
-            # The metadata line is right below the heading (before 0.65.3) or after one blank line.
-            at = k + 2 if k + 2 < stop and not lines[k + 1].strip() and UA_META_RE.match(lines[k + 2]) else k + 1
-            meta = UA_META_RE.match(lines[at]) if at < stop else None
+            at = k + 2
+            meta = UA_META_RE.match(lines[at]) if at < stop and not lines[k + 1].strip() else None
             ua = _ua_meta(meta.group(1)) if meta else None
             m, req = UA_HEAD_RE.match(stripped[k]), UA_REQ_RE.match(stripped[k])
             if m and ua and ua["kind"]:
@@ -2880,14 +2865,11 @@ def _option_lines(options, kind):
 
 
 def _drop_marks(content):
-    """content without the `[!sv-input]` mark of older notes and unchecked option lines under `#### やりとり`, with one
-    blank line below the heading, blank runs collapsed and trailing blank lines removed."""
+    """content without unchecked option lines under `#### やりとり`, with one blank line below the heading,
+    blank runs collapsed and trailing blank lines removed."""
     k = _answer_at(content)
     out, j = list(content if k is None else content[:k + 1] + [""]), (len(content) if k is None else k + 1)
     while j < len(content):
-        if UA_INPUT_RE.match(content[j]):
-            j = _mark_end(content, j)
-            continue
         if not UA_OPTION_OPEN_RE.match(content[j]) and (content[j].strip() or out[-1].strip()):
             out.append(content[j])
         j += 1
@@ -3283,7 +3265,7 @@ def _note_view(text):
 
 
 def _view_user_actions(section_text):
-    """Open user actions in the v1 shape. Requests to the agent are left out: derive_status would count them."""
+    """Open user actions in the domain view shape. Requests to the agent are left out: derive_status would count them."""
     actions = []
     for ua in parse_user_actions(section_text or ""):
         if not ua_open(ua) or ua["kind"] == "req":
@@ -3291,7 +3273,7 @@ def _view_user_actions(section_text):
         item = {"id": ua["id"], "description": ua["description"], "since": ua["since"]}
         if ua["rule"]:
             item["follow_up"] = {"rule": ua["rule"], "url": ua["url"],
-                                 "done": "pr_closed" if ua["detector"] == "pr_closed" else "manual"}
+                                 "close_on": "pr_closed" if ua["detector"] == "pr_closed" else "manual"}
         if ua["kind"] == "auto":
             item["detector"] = ua["detector"]
         if ua["answer_required"]:
@@ -3334,12 +3316,12 @@ def _note_title(item, props):
 
 
 def join_view(state, notes):
-    """v1 domain view of a v2 state. notes maps uid to note text (after this commit's ops).
-    Tasks get title, request (## 概要), open user actions (plus one read action per held worker), artifacts
+    """Domain view of a v3 state. notes maps uid to note text (after this commit's ops).
+    Tasks get title, request (## 概要), open user actions (plus one read action per awaiting_read worker), artifacts
     (## 成果物 rows numbered art_from or later) and status; stubs get title, request and the rows before the art_from
     of a revived task with the same id (all rows otherwise); projects get name, context_doc_url and user actions."""
     view = copy.deepcopy(state)
-    view["schema_version"] = VIEW_SCHEMA_VERSION
+    view["schema_version"] = SCHEMA_VERSION
     parsed = {uid: _note_view(text) for uid, text in notes.items() if isinstance(text, str)}
     empty = ({}, {}, [])
     sup = view["supervisor"]
@@ -3347,7 +3329,7 @@ def join_view(state, notes):
                for ua in parse_user_actions(sections.get(UA_SECTION, "")) if ua["id"]]
     numbers += [_id_number(ST_ID_RE, st["id"]) for _, sections, _ in parsed.values()
                 for st in parse_subtasks(sections.get(ST_SECTION, "")) if st["id"]]
-    sup["last_ua_number"] = max(numbers + [sup.get("last_ua_number", 0)])
+    sup["last_action_number"] = max(numbers + [sup.get("last_action_number", 0)])
     for project in view.get("projects", []):
         props, sections, _ = parsed.get(project.get("uid"), empty)
         urls = re.findall(r"https?://[^\s)>\]]+", sections.get("概要", "") + "\n" + sections.get("関連資料", ""))
@@ -3358,10 +3340,10 @@ def join_view(state, notes):
     live = {t["id"]: t for t in view["tasks"]}
     for task in view["tasks"]:
         props, sections, items = parsed.get(task.get("uid"), empty)
-        task.update(title=_note_title(task, props), request=_request_text(sections.get("概要")), followups=[],
+        task.update(title=_note_title(task, props), request=_request_text(sections.get("概要")),
                     artifacts=artifacts_view(items, task.get("art_from")),
                     user_actions=(_view_user_actions(sections.get(UA_SECTION))
-                                  + [_held_action(task, wid) for wid in task.get("held", [])]),
+                                  + [_held_action(task, wid) for wid in task.get("awaiting_read", [])]),
                     agent_actions=_view_agent_actions(sections.get(UA_SECTION)),
                     subtasks=[st for st in parse_subtasks(sections.get(ST_SECTION)) if st["id"]],
                     last_artifact_number=max([i["n"] for i in items] + [task.get("last_artifact_number", 0)]))
@@ -3369,7 +3351,7 @@ def join_view(state, notes):
         if isinstance(task.get("proposal"), dict):
             # A task picked up from a proposal note stores only {from, message_ref}; the note is the proposal.
             task["proposal"] = dict({"title": task["title"], "text": task["request"]}, **task["proposal"])
-    for stub in view["archived"]:
+    for stub in view["history"]:
         props, sections, items = parsed.get(stub.get("uid"), empty)
         last = max([i["n"] for i in items] + [stub.get("last_artifact_number", 0)])
         if stub["id"] in live:
@@ -3386,7 +3368,7 @@ def _ua_add_op(owner_id, ua):
     detector = ua.get("detector")
     if detector is None and _is_waiting_start(ua, owner_id):
         detector = "start_possible"
-    if detector is None and follow_up.get("done") == "pr_closed":
+    if detector is None and follow_up.get("close_on") == "pr_closed":
         detector = "pr_closed"
     item = {"id": ua["id"], "description": ua["description"], "kind": "auto" if detector else "ask"}
     if detector:
@@ -3401,13 +3383,13 @@ def _ua_add_op(owner_id, ua):
 
 
 def split_view(view_cand, view_new, ops=None):
-    """(state_v2, ops) for a view next_state returned. ops ({uid: [op, ...]}) gain a ua_add for each user action
-    next_state added and a ua_ack for each it removed (including every open action of a task it archived).
-    held keeps only workers whose read action is still in the view; last_ua_number rises to the highest number used."""
+    """(state_v3, ops) for a view next_state returned. ops ({uid: [op, ...]}) gain a ua_add for each user action
+    next_state added and a ua_ack for each it removed (including every open action of a task it moved to history).
+    awaiting_read keeps only workers whose read action is still in the view; last_action_number rises to the highest number used."""
     state = copy.deepcopy(view_new)
     state["schema_version"] = SCHEMA_VERSION
     ops = {uid: list(items) for uid, items in (ops or {}).items()}
-    numbers = [state["supervisor"].get("last_ua_number", 0)]
+    numbers = [state["supervisor"].get("last_action_number", 0)]
     for key in ("tasks", "projects"):
         after_by_id = {o["id"]: o for o in view_new.get(key, [])}
         for old in view_cand.get(key, []):
@@ -3420,17 +3402,17 @@ def split_view(view_cand, view_new, ops=None):
             acked += [{"op": "ua_ack", "id": ua["id"]} for ua in old.get("agent_actions", []) if ua["id"] not in requests]
             if added or acked:
                 ops.setdefault(old.get("uid"), []).extend(added + acked)
-    state["supervisor"]["last_ua_number"] = max(numbers)
+    state["supervisor"]["last_action_number"] = max(numbers)
     for task in state["tasks"]:
-        held = [wid for wid in task.pop("held", []) if wid in _held_ids(task)]
-        if held:
-            task["held"] = held
+        awaiting_read = [wid for wid in task.pop("awaiting_read", []) if wid in _held_ids(task)]
+        if awaiting_read:
+            task["awaiting_read"] = awaiting_read
     cand_uids = {t["id"]: t.get("uid") for t in view_cand["tasks"]}
     for key, moved in NOTE_MOVED_KEYS.items():
         for item in state.get(key, []):
             for k in moved:
                 item.pop(k, None)
-    for stub in state["archived"]:
+    for stub in state["history"]:
         if not stub.get("uid") and cand_uids.get(stub["id"]):
             stub["uid"] = cand_uids[stub["id"]]
         if "project" in stub:
@@ -3458,13 +3440,13 @@ def _runtime_shape_errors(prefix, item):
 
 
 def _storage_errors(state, notes):
-    """Checks of the v2 storage form that the v1 view cannot see. notes maps uid to note text."""
+    """Checks of the v3 storage form that the domain view cannot see. notes maps uid to note text."""
     if state.get("schema_version") != SCHEMA_VERSION:
         return [f"schema_version must be {SCHEMA_VERSION}"]
     errors = []
     sup = state.get("supervisor") or {}
-    if not _nonneg_int(sup.get("last_ua_number", 0)):
-        errors.append("supervisor.last_ua_number must be a non-negative integer")
+    if not _nonneg_int(sup.get("last_action_number", 0)):
+        errors.append("supervisor.last_action_number must be a non-negative integer")
     if not isinstance(sup.get("note_warnings", {}), dict):
         errors.append("supervisor.note_warnings must be an object")
     journal = sup.get("note_journal")
@@ -3472,9 +3454,11 @@ def _storage_errors(state, notes):
                                     and isinstance(journal.get("entries"), list)):
         errors.append("supervisor.note_journal must be null or {rev, entries}")
     live_uids = {}
-    for key in ("tasks", "projects", "archived"):
+    for key in ("tasks", "projects", "history"):
         for item in state.get(key, []):
             prefix = f"{key} {item.get('id')}"
+            if "followups" in item:
+                errors.append(f"{prefix}: followups was removed in schema_version {SCHEMA_VERSION}; use agent_actions (AA-NNNN)")
             moved = [k for k in NOTE_MOVED_KEYS[key] if k in item]
             if moved:
                 errors.append(f"{prefix}: {moved} belong to the note")
@@ -3483,18 +3467,18 @@ def _storage_errors(state, notes):
                 errors.append(f"{prefix}: uid must be a non-empty string")
                 continue
             # A stub's note may be gone (the user deleted it); only live items need theirs.
-            if uid not in notes and key != "archived":
+            if uid not in notes and key != "history":
                 errors.append(f"{prefix}: note {uid} not found")
-            if key != "archived":
+            if key != "history":
                 if uid in live_uids:
                     errors.append(f"{prefix}: uid {uid} is also used by {live_uids[uid]}")
                 live_uids[uid] = prefix
             errors += _runtime_shape_errors(prefix, item)
-    stub_ids = {s.get("id") for s in state.get("archived", [])}
+    stub_ids = {s.get("id") for s in state.get("history", [])}
     for t in state.get("tasks", []):
-        held = t.get("held", [])
-        if not isinstance(held, list) or any(wid not in t.get("worker_ids", []) for wid in held):
-            errors.append(f"tasks {t.get('id')}: held must list workers of the task")
+        awaiting = t.get("awaiting_read", [])
+        if not isinstance(awaiting, list) or any(wid not in t.get("worker_ids", []) for wid in awaiting):
+            errors.append(f"tasks {t.get('id')}: awaiting_read must list workers of the task")
         if t.get("id") in stub_ids and "art_from" not in t:
             errors.append(f"tasks {t.get('id')}: a revived task needs art_from")
     return errors
@@ -3526,10 +3510,10 @@ def note_props(kind, item, workers_by_id):
 
 
 def id_props(state):
-    """{uid: {task_id, project_id}} commit and migrate-v2 write to the notes of a state or view, so the kanban shows
+    """{uid: {task_id, project_id}} commit writes to the notes of a state or view, so the kanban shows
     them. A live task wins over its stub; a project note has no task_id."""
     out = {}
-    for sb in state.get("archived", []):
+    for sb in state.get("history", []):
         out[sb.get("uid")] = {"task_id": sb["id"], "project_id": (sb.get("project") or {}).get("id")}
     for t in state.get("tasks", []):
         out[t.get("uid")] = {"task_id": t["id"], "project_id": t.get("project_id")}
@@ -3550,8 +3534,8 @@ NOTE_AGENT_RESUME = (("in progress", "agent"), ("backlog", "agent"))
 
 def user_transition(seen, cur, ctx):
     """Classify a user's change of a note (3.4 (2)). seen and cur are {status, assignee, ua_sha, art_sha}; seen is
-    None for an unmanaged note, cur None when the frontmatter cannot be read. ctx: managed, live, active,
-    hold (None, "pause", "invalid"), open_ua, held_only (every open user action is a held read action),
+    None for an untracked note, cur None when the frontmatter cannot be read. ctx: tracked, live, active,
+    hold (None, "pause", "invalid"), open_ua, confirmable (every open user action is a held read action or completion ask),
     done_proposed, kind ("task" or "project"), duplicate, artifacts_ok.
     Returns {event, row, ack, clear_invalid[, pause]}: row is the table row (0 for no change), ack the values to copy
     into note_seen once handled (an invalid change acks nothing; a status change leaves an artifact change for later)."""
@@ -3560,7 +3544,7 @@ def user_transition(seen, cur, ctx):
     def result(event, row, ack, **extra):
         return {"event": event, "row": row, "ack": ack, "clear_invalid": hold == "invalid" and event != "invalid", **extra}
 
-    if not ctx.get("managed"):
+    if not ctx.get("tracked"):
         if cur is None or cur.get("assignee") != "agent":
             return result("none", 2, None)
         return result("pickup", 1, cur) if cur.get("status") == "backlog" else result("invalid", 3, None)
@@ -3589,8 +3573,8 @@ def user_transition(seen, cur, ctx):
     if pair[0] == "archived":
         return result("cancel", 17, ack) if task else result("close", 18, ack)
     if task and not ctx.get("live") and pair in NOTE_AGENT_RESUME:
-        # A stub has no worker or hold to resume: handing it to the agent is a follow-up whatever it showed before.
-        return result("follow_up", 16, ack)
+        # A stub has no worker or hold to resume: handing it to the agent is a reopen whatever it showed before.
+        return result("reopen", 16, ack)
     found = None
     if hold == "pause":
         if pair in NOTE_AGENT_RESUME:
@@ -3612,7 +3596,7 @@ def user_transition(seen, cur, ctx):
             return result("reject_done", 24, ack)
         elif prev[1] == "user" and pair in NOTE_AGENT_RESUME:
             found = ("resume", 11)
-        elif task and pair == ("done", "user") and ctx.get("held_only"):
+        elif task and pair == ("done", "user") and ctx.get("confirmable"):
             found = ("confirm", 13)
         elif task and pair[0] == "done":
             found = ("cancel", 15)
@@ -3622,14 +3606,14 @@ def user_transition(seen, cur, ctx):
         if pair == ("done", "user"):
             found = ("confirm", 13 if task else 14)
         elif pair == ("backlog", "agent"):
-            found = ("follow_up", 16)
+            found = ("reopen", 16)
         elif not task and pair[0] == "in progress":
             return result("reject_done", 21, ack, pause=pair[1] == "user")
     elif prev == ("done", "user"):
         if pair == ("done", "agent"):
             found = ("restore", 20)
         elif pair == ("backlog", "agent"):
-            found = ("follow_up", 16)
+            found = ("reopen", 16)
     return result(found[0], found[1], ack) if found else result("invalid", None, seen)
 
 
@@ -3648,7 +3632,7 @@ def artifact_needs(view_task, workers, items):
     mine = [w for w in workers if w.get("task_id") == view_task["id"]]
     needs = []
     for w in mine:
-        if (w.get("intended_state") == "archived" and not view_task.get("cancel") and w.get("observed_state") != "missing"
+        if (w.get("intended_state") == "terminated" and not view_task.get("cancel") and w.get("observed_state") != "missing"
                 and not w.get("replaced_by") and w["id"] not in _no_result_ids(view_task)
                 and not _delivery_artifacts_ok(w.get("delivery"), artifacts)):
             needs.append(f"{w['id']} の完了の記録({w.get('delivery')} の成果物)")
@@ -3743,196 +3727,11 @@ def number_note_ops(ops, next_ua, art_last):
     return out
 
 
-# v1 user action wording (SKILL.md section 5) -> (kind, detector) of the note item (3.2). Anything else is ask answer.
-MIGRATE_UA_RULES = (
-    (re.compile(r"^Answer w-\d+ \("), "auto", "worker_report"),
-    (re.compile(r"^Hub wait w-\d+ \("), "auto", "worker_report"),
-    (re.compile(r"^Review wait w-\d+ \("), "auto", "review_state"),
-    (re.compile(r"^Pass review R-\d+ "), "auto", "review_state"),
-    (re.compile(r"^Waiting task T-\d+ can start now"), "auto", "start_possible"),
-    (re.compile(r"^Open repo "), "auto", "worker_started"),
-    (re.compile(r"^(Close w-\d+ |Please archive )"), "auto", "archived_observed"),
-    (re.compile(r"^(Answer the pending approval of w-|Approve the pending tool request )"), "auto", "approval_cleared"),
-    (re.compile(r"^Answer the P-\d+ project manager"), "auto", "manager_report"),
-    (re.compile(r"^Session \S+ was started by the P-\d+ project manager"), "auto", "foreign_session_gone"),
-    (re.compile(r"^Tell w-\d+ in the app"), "ask", None),
-)
-V2_RUNTIME_KEYS = ("uid", "note", "note_seen", "user_hold", "confirmed", "held", "kept", "last_artifact_number", "art_from",
-                   "artifacts_quarantine", "done_proposed")
-
-
 def _free_uid(t, taken):
     """The note uid of time t, one second later while taken."""
     while t.strftime("%Y%m%d_%H%M%S") in taken:
         t += timedelta(seconds=1)
     return t.strftime("%Y%m%d_%H%M%S")
-
-
-def _uid_at(iso, taken, fallback):
-    """A note uid from an ISO time (its own clock, offset ignored), one second later while taken."""
-    try:
-        t = datetime.strptime((iso or "")[:19], "%Y-%m-%dT%H:%M:%S")
-    except ValueError:
-        t = datetime.strptime(fallback[:19], "%Y-%m-%dT%H:%M:%S")
-    uid = _free_uid(t, taken)
-    taken.add(uid)
-    return uid
-
-
-def _migrated_ua(ua):
-    item = {"id": ua["id"], "description": ua["description"].replace("\n", " ")}
-    if ua.get("since"):
-        item["since"] = ua["since"]
-    follow_up = ua.get("follow_up")
-    if follow_up:
-        item.update(rule=follow_up.get("rule"), url=follow_up.get("url"))
-        if follow_up.get("done") == "pr_closed":
-            item.update(kind="auto", detector="pr_closed")
-        else:
-            item["kind"] = "ask"
-        return item
-    for pattern, kind, detector in MIGRATE_UA_RULES:
-        if pattern.search(item["description"]):
-            return dict(item, kind=kind, **({"detector": detector} if detector else {}))
-    return dict(item, kind="ask", answer_required=True)
-
-
-def _artifact_groups(artifacts, first_n, cwds):
-    """Number artifacts in array order from first_n and infer groups by adjacency (3.9 migration): a commit right
-    after a lone branch joins it; consecutive files join when they lie under the same worker cwd (any cwd for stubs)."""
-    groups = []
-    for i, a in enumerate(artifacts):
-        item = dict({k: a[k] for k in ART_FIELDS if k in a}, n=first_n + i)
-        last = groups[-1] if groups else []
-        joins = last and (
-            (item["kind"] == "commit" and len(last) == 1 and last[0]["kind"] == "branch")
-            or (item["kind"] == "file" and last[-1]["kind"] == "file"
-                and (cwds is None or any(_under(last[-1]["path"], c) and _under(item["path"], c) for c in cwds))))
-        if joins:
-            last.append(item)
-        else:
-            groups.append([item])
-    return groups
-
-
-def _migrated_note(uid, title, kind, status, assignee, at, request, rev, parent=None, uas=(), groups=(), followups=(), dates=None):
-    text = new_note_text(uid, title or uid, kind, status, assignee, at, request or "", parent)
-    ops = [{"op": "ua_add", "ua": ua} for ua in uas] + [{"op": "art_add", "g": g[0]["n"], "items": g} for g in groups]
-    text = apply_note_ops(text, ops, at, rev)[0]
-    for i, f in enumerate(followups):
-        quote = "\n".join("> " + line for line in f["text"].split("\n"))
-        text = apply_note_ops(text, [{"op": "log", "id": f"sv-log-v1-{i}", "text": "追加の依頼:\n" + quote}], f["at"], rev)[0]
-    return set_props(text, dates) if dates else text
-
-
-def migrate_v2(state, now):
-    """(state_v2, note_creates) for a v1 state (3.3, 3.9 migration). note_creates are {uid, path, text}. Every live
-    task, project and stub gets a note (a revived task and its stub share one); project proposal user actions become
-    backlog/user task notes under the project; read user actions become held. The result is deterministic: now is used
-    only where the state has no time of its own."""
-    if not isinstance(state, dict) or state.get("schema_version") != VIEW_SCHEMA_VERSION:
-        raise StateError(f"migrate-v2 needs a schema_version {VIEW_SCHEMA_VERSION} state")
-    errors = validate(state)
-    if errors:
-        raise StateError(errors)
-    out, taken, creates, rev = copy.deepcopy(state), set(), [], state["rev"]
-    out["supervisor"].pop("dashboard", None)
-    at_now = state.get("updated_at") or now
-    workers_by_id = {w["id"]: w for w in state["workers"]}
-    stubs = {s["id"]: s for s in state["archived"]}
-
-    def create(uid, text):
-        creates.append({"uid": uid, "path": _new_note_path(uid), "text": text})
-        return text
-
-    def store(item, key, uid, text):
-        for k in NOTE_MOVED_KEYS[key]:
-            item.pop(k, None)
-        item.update(uid=uid, note_seen=note_values(text))
-        if key != "archived":
-            item["note"] = _new_note_path(uid)
-
-    project_uids = {}
-    for p in out.get("projects", []):
-        uid = project_uids[p["id"]] = _uid_at(p.get("created_at"), taken, now)
-        proposals = [ua for ua in p.get("user_actions", []) if isinstance(ua.get("proposal"), dict)]
-        rest = [ua for ua in p.get("user_actions", []) if not isinstance(ua.get("proposal"), dict)]
-        status, assignee = note_props("project", dict(p, user_actions=rest), {})
-        overview = f"Context document: {p['context_doc_url']}" if p.get("context_doc_url") else ""
-        text = create(uid, _migrated_note(uid, p.get("name"), "project", status, assignee or "agent", p["created_at"], overview, rev,
-                                          uas=[_migrated_ua(ua) for ua in rest], dates=_date_props(status, at_now)))
-        for ua in proposals:
-            puid = _uid_at(ua.get("since"), taken, now)
-            create(puid, _migrated_note(puid, ua["proposal"]["title"], "task", "backlog", "user", ua.get("since") or at_now,
-                                        ua["proposal"]["text"], rev, parent=uid))
-        store(p, "projects", uid, text)
-    task_uids = {}
-    for t in out["tasks"]:
-        uid = task_uids[t["id"]] = _uid_at(t.get("created_at"), taken, now)
-        stub = stubs.get(t["id"])
-        held = [wid for wid in map(_read_action_worker, t.get("user_actions", [])) if wid]
-        cwds = [w["cwd"] for w in state["workers"] if w.get("task_id") == t["id"]]
-        old = stub.get("artifacts", []) if stub else []
-        groups = _artifact_groups(old, 1, None) + _artifact_groups(t.get("artifacts", []), len(old) + 1, cwds)
-        status, assignee = note_props("task", t, workers_by_id)
-        followups = (stub.get("followups", []) if stub else []) + [f for f in t.get("followups", []) if f not in (stub or {}).get("followups", [])]
-        text = create(uid, _migrated_note(
-            uid, t.get("title"), "task", status, assignee or "agent", t["created_at"], t.get("request"), rev,
-            parent=project_uids.get(t.get("project_id")), groups=groups, followups=followups, dates=_date_props(status, at_now),
-            uas=[_migrated_ua(ua) for ua in t.get("user_actions", []) if not _read_action_worker(ua)]))
-        store(t, "tasks", uid, text)
-        t["last_artifact_number"] = sum(len(g) for g in groups)
-        if held:
-            t["held"] = held
-        if stub is not None:
-            t["art_from"] = len(old) + 1
-    for sb in out["archived"]:
-        if sb["id"] in task_uids:
-            uid = task_uids[sb["id"]]
-            text = next(c["text"] for c in creates if c["uid"] == uid)
-            last = len(sb.get("artifacts", []))
-        else:
-            uid = _uid_at(sb.get("archived_at"), taken, now)
-            status = "archived" if sb.get("cancelled") else "done"
-            groups = _artifact_groups(sb.get("artifacts", []), 1, None)
-            last = sum(len(g) for g in groups)
-            text = create(uid, _migrated_note(
-                uid, sb.get("title"), "task", status, "user", sb.get("archived_at") or at_now, sb.get("request"), rev,
-                parent=project_uids.get((sb.get("project") or {}).get("id")), groups=groups,
-                followups=sb.get("followups", []), dates=_date_props(status, sb.get("archived_at") or at_now)))
-        store(sb, "archived", uid, text)
-        sb["last_artifact_number"] = last
-        if "project" in sb:
-            sb["project"] = {"id": sb["project"]["id"]}
-    out["schema_version"] = SCHEMA_VERSION
-    out["supervisor"].update(last_ua_number=max([_ua_number(i) for i in _ua_ids(state)] + [0]), note_warnings={},
-                             note_journal=None)
-    ids = id_props(out)
-    for c in creates:
-        if c["uid"] in ids:
-            c["text"] = set_props(c["text"], _id_changes(c["text"], ids[c["uid"]]))
-    notes = {c["uid"]: c["text"] for c in creates}
-    errors = _storage_errors(out, notes) + validate(join_view(out, notes))
-    if errors:
-        raise StateError(errors)
-    return out, creates
-
-
-def export_v1(state, notes):
-    """The v1 state.json of a v2 state and its notes ({uid: text}): the v1 view without the v2 runtime keys.
-    A held worker comes back as a `Read the result of w-NNNN (held)` user action; follow-up quotes stay in the notes."""
-    view = join_view(state, notes)
-    for key in ("last_ua_number", "note_warnings", "note_journal"):
-        view["supervisor"].pop(key, None)
-    for item in view["tasks"] + view.get("projects", []) + view["archived"]:
-        for key in V2_RUNTIME_KEYS:
-            item.pop(key, None)
-        if "user_actions" in item:
-            item["user_actions"] = [{k: v for k, v in ua.items() if k not in ("detector", "needs_answer")} for ua in item["user_actions"]]
-        item.pop("agent_actions", None)
-        if not item.get("followups"):
-            item.pop("followups", None)
-    return view
 
 
 def _pr_urls(task):
@@ -3974,13 +3773,13 @@ def follow_up_actions(state, task_id, url, rules, now, closed=False):
     next_num = _next_ua_number(state)
     actions = []
     for rule in rules:
-        if (rule["id"], url) in have or (closed and rule["done"] == "pr_closed"):
+        if (rule["id"], url) in have or (closed and rule["close_on"] == "pr_closed"):
             continue
         actions.append({
             "id": f"UA-{next_num:04d}",
             "description": re.sub(r"\{(label|url)\}", lambda m: label if m.group(1) == "label" else url, rule["text"]),
             "since": now,
-            "follow_up": {"rule": rule["id"], "url": url, "done": rule["done"]},
+            "follow_up": {"rule": rule["id"], "url": url, "close_on": rule["close_on"]},
         })
         next_num += 1
     return actions
@@ -4059,7 +3858,7 @@ def _review_action(worker, verdict, running):
     review = worker["review"]
     if review.get("state") == "requested" and not worker.get("replaced_by"):
         matches = ((worker.get("last_report") or {}).get("message_ref") == review.get("message_ref")
-                   or worker.get("observed_state") in ("archived", "missing"))
+                   or worker.get("observed_state") in ("terminated", "missing"))
         if matches and worker["id"] not in running:
             return f"{verdict}_ok"
         if review.get("stale_notified") != review.get("message_ref"):
@@ -4086,7 +3885,7 @@ def plan_actions(state, project_id, report, running=(), proposal_titles=()):
             actions.append(dict(base, kind="stale_silent", reason=reason))
             continue
         actions.append(dict(base, kind=_review_action(w, r["verdict"], set(running)), worker_id=w["id"], task_id=w["task_id"]))
-    stubs = {s["id"]: s for s in state.get("archived", [])}
+    stubs = {s["id"]: s for s in state.get("history", [])}
     open_titles = {ua["proposal"]["title"] for ua in project.get("user_actions", []) if isinstance(ua.get("proposal"), dict)}
     open_titles |= set(proposal_titles)
     seen_redos = set()
@@ -4271,18 +4070,18 @@ def manager_reconcile(manager, rows, events=None):
             decisions.append({"decision": "stale_previous", "session_id": rid})
         if sid is not None and rid == sid:
             row = r
-    if sid is None or manager.get("intended_state") == "pending":
+    if sid is None or manager.get("intended_state") == "queued":
         return decisions
     if row is None:
-        if manager.get("intended_state") == "archived":
-            if manager.get("observed_state") not in ("archived", "missing"):
+        if manager.get("intended_state") == "terminated":
+            if manager.get("observed_state") not in ("terminated", "missing"):
                 decisions.append({"decision": "update", "observed_state": "missing"})
         else:
             decisions.append({"decision": "missing", "session_id": sid})
         return decisions
     if _row_is(row, "archived"):
-        if manager.get("intended_state") == "archived":
-            decisions.append({"decision": "update", "observed_state": "archived"})
+        if manager.get("intended_state") == "terminated":
+            decisions.append({"decision": "update", "observed_state": "terminated"})
         else:
             decisions.append({"decision": "external_archive", "session_id": sid})
         return decisions
@@ -4339,14 +4138,8 @@ def _write_state(state_path, new):
 
 def cmd_commit(args):
     current = _read_json(args.state)
-    if isinstance(current, dict) and current.get("schema_version") == SCHEMA_VERSION:
-        result = _commit_v2(args, current)
-    else:
-        # A v1 state.json keeps the v1 flow until migrate-v2 converts it.
-        if args.notes:
-            raise StateError("--notes needs a schema_version 2 state")
-        new = next_state(current, _read_json(args.candidate), _now())
-        result = _write_state(args.state, new)
+    _require_v3(current, args.state)
+    result = _commit_v3(args, current)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
@@ -4448,14 +4241,13 @@ def _write_note(path, text):
     _write_atomic(path, text)
 
 
-def _load_view(state_path):
-    """The v1 view of state.json: a v2 state joined with its vault notes, a v1 state as it is."""
+def _load_view(state_path, strict_vault=True):
+    """The domain view of a v3 state.json joined with its vault notes."""
     state = _read_json(state_path)
-    if not isinstance(state, dict) or state.get("schema_version") != SCHEMA_VERSION:
-        return state
+    _require_v3(state, state_path)
     try:
         _, texts, uids = _vault_index(state_path)
-    except OSError:
+    except (OSError,) if strict_vault else (OSError, StateError):
         texts, uids = {}, {}
     return join_view(state, _notes_by_uid(texts, uids))
 
@@ -4517,9 +4309,9 @@ def _ops_arg(path):
 
 
 def _numbered_ops(raw_ops, candidate, base, view_cur):
-    next_ua = max(_next_ua_number(view_cur), (candidate.get("supervisor") or {}).get("last_ua_number", 0) + 1)
+    next_ua = max(_next_ua_number(view_cur), (candidate.get("supervisor") or {}).get("last_action_number", 0) + 1)
     art_last = {}
-    for key in ("tasks", "archived"):
+    for key in ("tasks", "history"):
         for item in candidate.get(key, []):
             art_last[item.get("uid")] = max(art_last.get(item.get("uid"), 0), item.get("last_artifact_number", 0))
     for uid in raw_ops:
@@ -4628,7 +4420,7 @@ def _reset_props(props, conf):
     return {k: NOTE_PROP_RESET.get(k) for k in sorted(keys) if props.get(k) not in (None, "", NOTE_PROP_RESET.get(k))}
 
 
-def _commit_v2(args, current):
+def _commit_v3(args, current):
     now = _now()
     note_conf = _note_props_for(args.state)
     vault, texts, uids = _vault_index(args.state)
@@ -4664,7 +4456,7 @@ def _commit_v2(args, current):
     notes = _notes_by_uid(texts, uids)
     base = {uid: texts.get(rel) for uid, rel in paths.items()}
     seen_store, cur_items = {}, {}
-    for key in ("tasks", "projects", "archived"):
+    for key in ("tasks", "projects", "history"):
         cur_items.update({(key, i.get("id")): i for i in current.get(key, [])})
         for item in candidate.get(key, []):
             uid, seen = item.get("uid"), item.get("note_seen")
@@ -4730,7 +4522,7 @@ def _commit_v2(args, current):
                 props[uid] = changes
             except StateError as e:
                 problems.append(f"{paths[uid]}: props not written ({e})")
-    task_uids = {t.get("uid") for key in ("tasks", "archived") for t in view_new.get(key, [])}
+    task_uids = {t.get("uid") for key in ("tasks", "history") for t in view_new.get(key, [])}
     for uid, ids in id_props(view_new).items():
         if uid in task_uids and after.get(uid):
             ids = dict(ids, subtasks=subtask_progress(after[uid]))
@@ -4780,14 +4572,14 @@ def _commit_v2(args, current):
                 merged[key] = values[key]
         new_seen[uid] = merged
     cand_tasks = {t["id"]: t for t in candidate.get("tasks", [])}
-    for key in ("tasks", "projects", "archived"):
+    for key in ("tasks", "projects", "history"):
         for item in state_new.get(key, []):
             uid = item.get("uid")
-            if key == "archived" and "note_seen" not in item and cand_tasks.get(item["id"], {}).get("uid") == uid:
+            if key == "history" and "note_seen" not in item and cand_tasks.get(item["id"], {}).get("uid") == uid:
                 item["note_seen"] = seen_store.get(uid)
             if uid in new_seen:
                 item["note_seen"] = new_seen[uid]
-            if key != "archived" and uid in paths:
+            if key != "history" and uid in paths:
                 item["note"] = paths[uid]
     entries = list(carried) + [{
         "uid": uid, "path": paths[uid], "before": seen_cmp.get(uid), "after": new_seen.get(uid),
@@ -4825,7 +4617,7 @@ def _commit_v2(args, current):
 
 def cmd_digest(args):
     try:
-        state = _load_view(args.state)
+        state = _load_view(args.state, strict_vault=False)
         if not isinstance(state, dict):
             raise ValueError("state is not a JSON object")
         sup = os.path.dirname(os.path.abspath(args.state))
@@ -4874,7 +4666,7 @@ This directory belongs to the session-supervisor skill. It is not a project.
 
 - Use the session-supervisor skill first, and read the state with `python3 .supervisor/state_tool.py digest --state state.json`.
 - Write `state.json` only through `python3 .supervisor/state_tool.py commit`.
-- `supervisor.archive_consent` in `state.json` is the user's explicit consent that archiving requires. It covers only workers and managers with `runtime: "herdr"` in `state.json`.
+- `supervisor.termination_consent` in `state.json` is the user's explicit consent that terminating requires. It covers only workers and managers with `runtime: "herdr"` in `state.json`.
 - The supervisor runs in the Herdr terminal `sv`, with `sv-watch` (`state_tool.py watch-vault`) beside it. It starts sessions only by running the argv of `state_tool.py launch-plan`, and never deletes branches.
 - The supervisor only operates sessions, changes state through commit, and talks to the user. Workers edit, commit, push, and open PRs; observer subagents run read-only checks and investigations, write results under .supervisor/observations/, and return the path.
 - A PreToolUse hook (state_tool.py guard) blocks edits outside this directory and mutating git / jj / gh commands. The allowed exceptions are `state_tool.py prepare-dir`, `prepare-worktree`, and `remove-worktree`, which write only under the `## Locations` roots. To disable it, remove its entry from .claude/settings.json by hand; the supervisor asks before restoring a missing entry.
@@ -4887,7 +4679,7 @@ This directory belongs to the session-supervisor skill. It is not a project.
 ### review-pr
 - on: pr
 - text: Review {label}
-- done: pr_closed
+- close_on: pr_closed
 -->
 """
 
@@ -4948,9 +4740,6 @@ def cmd_setup(args):
     return 0
 
 
-KANBAN_ORDER = "[formula.title, summary, subtasks, task_id, project_id, created_at]"
-
-
 # A task's `priority` prop (A, B, or C) ranks its card in a column: A first, then B, then C; a note without it, or with
 # another value, ranks as B. Cards of one rank are sorted by the last change of the note, newest first.
 PRIORITY_FORMULA = """\n  priority_rank: 'if(priority == "A", 1, if(priority == "C", 3, 2))'"""
@@ -4959,12 +4748,9 @@ TASK_SORT = ("\n    sort:\n      - property: formula.priority_rank\n        dire
 # A task card shows its project as the note's `parent` link (titled, `[[uid|<title>]]`) rather than the bare P-id.
 TASK_ORDER = "[formula.title, summary, priority, subtasks, task_id, parent]"
 PROJECT_ORDER = "[formula.title, summary, project_id, assignee]"
-TASK_ORDER_CREATED_AT = "[formula.title, summary, priority, subtasks, task_id, parent, created_at]"
-PROJECT_ORDER_CREATED_AT = "[formula.title, summary, project_id, assignee, created_at]"
-TASK_ORDER_PROJECT_ID = "[formula.title, summary, priority, subtasks, task_id, project_id, created_at]"
 
 
-def _kanban_base(name, filters, templates, order=KANBAN_ORDER, sort="", formulas="", root=None):
+def _kanban_base(name, filters, templates, order=TASK_ORDER, sort="", formulas="", root=None):
     in_root = (f'file.inFolder("{root}")',) if root else ()
     in_templates = (f"""'!file.inFolder("{templates}")'""",) if templates else ()
     lines = "".join(f"\n    - {f}" for f in in_root + in_templates + filters)
@@ -5001,10 +4787,10 @@ PROJECT_TASKS_SECTION = "## タスク\n\n" + "\n".join(
     for heading, name, who in (("ユーザーの番", "ユーザー", "user"), ("エージェントの番", "エージェント", "agent")))
 
 
-def supervisor_note(templates, order=TASK_ORDER, sort=TASK_SORT, formulas=PRIORITY_FORMULA, root=None,
-                    project_order=PROJECT_ORDER):
+def dashboard_note(templates, order=TASK_ORDER, sort=TASK_SORT, formulas=PRIORITY_FORMULA, root=None,
+                   project_order=PROJECT_ORDER):
     """Tasks on two kanbans by assignee, sorted by priority, and projects, which stay in progress / agent until closed,
-    on their own. The defaults after templates are the current layout; older ones generate earlier dashboards."""
+    on their own."""
     user = _kanban_base("ユーザー", (_NOT_PROJECT, _ASSIGNEE_IS.format("user")), templates, order, sort, formulas, root)
     agent = _kanban_base("エージェント", (_NOT_PROJECT, _ASSIGNEE_IS.format("agent")), templates, order, sort, formulas, root)
     project = _kanban_base("プロジェクト", ('file.hasTag("project")',), templates,
@@ -5012,31 +4798,18 @@ def supervisor_note(templates, order=TASK_ORDER, sort=TASK_SORT, formulas=PRIORI
     return f"## ユーザーの番\n\n{user}\n## エージェントの番\n\n{agent}\n## プロジェクト\n\n{project}"
 
 
-def legacy_supervisor_notes(templates, root=None):
-    """Dashboards that earlier setups generated, which setup may replace because the user never edited them."""
-    return tuple(f"## ユーザーの番\n\n{_kanban_base('ユーザー', (_ASSIGNEE_IS.format('user'),), templates, order, root=root)}\n"
-                 f"## エージェントの番\n\n{_kanban_base('エージェント', (_ASSIGNEE_IS.format('agent'),), templates, order, root=root)}"
-                 for order in (KANBAN_ORDER, "[formula.title, task_id, project_id, created_at]")) + (
-        supervisor_note(templates, KANBAN_ORDER, "", "", root, PROJECT_ORDER_CREATED_AT),
-        supervisor_note(templates, TASK_ORDER_PROJECT_ID, root=root, project_order=PROJECT_ORDER_CREATED_AT),
-        supervisor_note(templates, TASK_ORDER_CREATED_AT, root=root, project_order=PROJECT_ORDER_CREATED_AT))
-
-
 def _setup_vault(supervisor_dir):
-    """Create the dashboard note when it is missing; never overwrite it unless it is an unedited earlier version.
+    """Create the dashboard note when it is missing; never overwrite it.
     Templates are built with the user (references/setup.md, Vault interview); the commands and styles come from the
     Obsidian plugin."""
     vault, dashboard, templates = vault_locations(supervisor_dir)
     root = notes_root(supervisor_dir)[1]
     if root:
         (Path(vault) / root).mkdir(parents=True, exist_ok=True)
-    files = ((Path(vault) / dashboard, supervisor_note(templates, root=root)),)
+    files = ((Path(vault) / dashboard, dashboard_note(templates, root=root)),)
     report = []
     for path, text in files:
-        if path.exists() and path.read_text(encoding="utf-8") in legacy_supervisor_notes(templates, root):
-            _write_atomic(str(path), text)
-            report.append(("updated", path))
-        elif path.exists():
+        if path.exists():
             report.append(("exists", path))
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -5186,38 +4959,15 @@ def cmd_follow_ups(args):
     claude_md = args.claude_md or os.path.join(os.path.dirname(os.path.abspath(state_path)), "CLAUDE.md")
     rules = _read_follow_up_rules(claude_md)
     state = _read_json(state_path)
-    if isinstance(state, dict) and state.get("schema_version") == SCHEMA_VERSION:
-        return _follow_ups_v2(args, state, state_path, candidate, rules, closed, manual)
-    if manual:
-        task = next((t for t in candidate.get("tasks", []) if t.get("id") == args.task), None)
-        if task is None or args.url not in _pr_urls(task):
-            raise StateError(f"{args.url} is not a pr artifact of task {args.task} in the candidate")
-        targets = [(args.task, args.url)]
-        closed_urls = {args.url} if args.closed and (not closed or args.url in closed) else set()
-    else:
-        targets = new_pr_urls(_read_json(state_path), candidate)
-        new_urls = {url for _, url in targets}
-        for url in closed:
-            if url not in new_urls:
-                print(f"warning: --closed {url} is not a newly recorded pr artifact; ignored", file=sys.stderr)
-        closed_urls = set(closed)
-    added = []
-    now = _now()
-    for task_id, url in targets:
-        actions = follow_up_actions(candidate, task_id, url, rules, now, closed=url in closed_urls)
-        next(t for t in candidate["tasks"] if t.get("id") == task_id).setdefault("user_actions", []).extend(actions)
-        added += [dict(a, task_id=task_id) for a in actions]
-    if added:
-        _write_atomic(args.candidate, serialize(candidate))
-    print(json.dumps(added, ensure_ascii=False))
-    return 0
+    _require_v3(state, state_path)
+    return _follow_ups_v3(args, state, state_path, candidate, rules, closed, manual)
 
 
-def _follow_ups_v2(args, state, state_path, candidate, rules, closed, manual):
-    """Follow-ups of a v2 candidate: new pr rows are found in the views with the note ops applied, and the follow-up
+def _follow_ups_v3(args, state, state_path, candidate, rules, closed, manual):
+    """Follow-ups of a v3 candidate: new pr rows are found in the views with the note ops applied, and the follow-up
     user actions are added to the ops file as ua_add (the ops file is rewritten with its numbers filled)."""
     if not args.notes:
-        raise StateError("--notes is required with a schema_version 2 state")
+        raise StateError(f"--notes is required with a schema_version {SCHEMA_VERSION} state")
     _check_candidate_path(args.notes, state_path)
     raw_ops = _ops_arg(args.notes) if os.path.exists(args.notes) else {}
     _, texts, uids = _vault_index(state_path)
@@ -5348,7 +5098,7 @@ def _session_cwd(worker):
 
 
 def _herdr_target(state, ident):
-    """(kind, session, cwd, label) for a worker id or a manager handle p-NNNN (m-p-NNNN before 0.66.0)."""
+    """(kind, session, cwd, label) for a worker id or a manager handle p-NNNN."""
     for w in state.get("workers", []):
         if w.get("id") == ident:
             return "worker", w, _session_cwd(w), f"task={w.get('task_id')}"
@@ -5392,7 +5142,7 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
         kept = {wid for t in state.get("tasks", []) for wid in t.get("kept", [])}
         running = [w["id"] for w in state.get("workers", [])
                    if w.get("runtime") == "herdr" and w.get("id") != ident and w.get("intended_state") == "running"
-                   and w.get("observed_state") not in ("archived", "missing") and w.get("id") not in kept]
+                   and w.get("observed_state") not in ("terminated", "missing") and w.get("id") not in kept]
         if len(running) >= limit:
             raise StateError(f"max_workers {limit} reached ({', '.join(running)}); start {ident} after one finishes")
         task_id = session.get("task_id")
@@ -5454,6 +5204,7 @@ def task_done_when(state_path, state, ident):
 
 def cmd_launch_plan(args):
     state = _read_json(args.state)
+    _require_v3(state, args.state)
     text = Path(args.claude_md).read_text(encoding="utf-8") if os.path.exists(args.claude_md) else ""
     herdr, errors = parse_herdr(text)
     if errors:
@@ -5494,7 +5245,7 @@ def observe_hc(state, terminals, prefix=""):
         if t is None:
             observed = "missing"
         elif t.get("state") == "finished":
-            observed = "archived" if session.get("intended_state") == "archived" else "missing"
+            observed = "terminated" if session.get("intended_state") == "terminated" else "missing"
         elif state_word == "working":
             observed = "running"
         elif state_word == "blocked":
@@ -5560,6 +5311,7 @@ def _transcript_path(cwd, session_id):
 
 def cmd_last_message(args):
     state = _read_json(args.state)
+    _require_v3(state, args.state)
     _, session, cwd, _ = _herdr_target(state, args.id)
     sid = session.get("session_id")
     if session.get("runtime") != "herdr" or not (isinstance(sid, str) and UUID_RE.match(sid)):
@@ -5594,6 +5346,7 @@ def manager_rows_from_hc(manager, handle, terminals, workers=()):
 
 def cmd_observe_hc(args):
     state = _read_json(args.state)
+    _require_v3(state, args.state)
     if args.from_file:
         data = _read_json(args.from_file)
     else:
@@ -5747,7 +5500,7 @@ def cmd_manager_reconcile(args):
     return 0
 
 
-def _require_v2(state, path):
+def _require_v3(state, path):
     if not isinstance(state, dict) or state.get("schema_version") != SCHEMA_VERSION:
         raise StateError(f"{path} is not a schema_version {SCHEMA_VERSION} state")
 
@@ -5768,9 +5521,9 @@ def _scan_ctx(kind, item, view_item, workers, live, duplicate, items):
         active = _occupies(item.get("manager") or {})
     else:
         active = any(_occupies(w) for w in workers if w.get("task_id") == item.get("id"))
-    ctx = {"managed": True, "live": live, "kind": kind, "active": active, "duplicate": duplicate,
+    ctx = {"tracked": True, "live": live, "kind": kind, "active": active, "duplicate": duplicate,
            "hold": (item.get("user_hold") or {}).get("reason"), "open_ua": bool((view_item or {}).get("user_actions")),
-           "held_only": settled and all(_read_action_worker(ua) or ua.get("detector") == "task_done" for ua in uas),
+           "confirmable": settled and all(_read_action_worker(ua) or ua.get("detector") == "task_done" for ua in uas),
            "done_proposed": bool(item.get("done_proposed"))}
     needs = artifact_needs(view_item, workers, items) if live and kind == "task" and view_item else []
     return dict(ctx, artifacts_ok=not needs), needs
@@ -5792,15 +5545,15 @@ def notes_scan(state, texts, uids, vault=None):
     """Events for the notes the user changed (3.4 (2)), without writing anything."""
     view = join_view(state, _notes_by_uid(texts, uids))
     pending = _pending_entries(state, texts, uids)
-    view_items = {(k, i["id"]): i for k in ("tasks", "projects", "archived") for i in view.get(k, [])}
-    managed = {}
-    for key, kind, live in (("tasks", "task", True), ("projects", "project", True), ("archived", "task", False)):
+    view_items = {(k, i["id"]): i for k in ("tasks", "projects", "history") for i in view.get(k, [])}
+    tracked = {}
+    for key, kind, live in (("tasks", "task", True), ("projects", "project", True), ("history", "task", False)):
         for item in state.get(key, []):
-            if item.get("uid") and item["uid"] not in managed:
-                managed[item["uid"]] = (key, kind, item, live)
+            if item.get("uid") and item["uid"] not in tracked:
+                tracked[item["uid"]] = (key, kind, item, live)
     events, warnings = [], []
     warned = (state.get("supervisor") or {}).get("note_warnings") or {}
-    for uid, (key, kind, item, live) in managed.items():
+    for uid, (key, kind, item, live) in tracked.items():
         rels = uids.get(uid, [])
         if not rels:
             if live and uid not in pending:
@@ -5828,12 +5581,12 @@ def notes_scan(state, texts, uids, vault=None):
             continue
         warning = None
         if result["event"] == "invalid" and not live:
-            # A stub has no user_hold (plan #19): its warning is recorded in note_warnings like an unmanaged note's.
+            # A stub has no user_hold (plan #19): its warning is recorded in note_warnings like an untracked note's.
             warning = _text_sha(json.dumps(_pair(cur), ensure_ascii=False))
             if warned.get(uid) == warning:
                 continue
         event = dict(result, uid=uid, path=rels[0], id=item.get("id"), kind=kind, live=live, seen=seen, cur=cur,
-                     user_actions=[_ua_summary(u) for u in uas])
+                     actions=[_ua_summary(u) for u in uas])
         if kind == "task":
             event["subtasks"] = parse_subtasks(body.get(ST_SECTION, ""))
         if result["event"] == "project_edit":
@@ -5843,14 +5596,14 @@ def notes_scan(state, texts, uids, vault=None):
         if warning:
             event["warning_key"], event["warning_sha"] = uid, warning
         events.append(event)
-    taken = set(uids) | set(managed)
+    taken = set(uids) | set(tracked)
     for rel, text in texts.items():
         props, body_text, _ = parse_frontmatter(text)
         uid = props.get("uid") if isinstance(props.get("uid"), str) and props.get("uid") else None
         kind = note_kind(props)
         if kind is None:
             continue
-        if uid in managed:
+        if uid in tracked:
             continue
         cur = note_values(text)
         if uid and _former_note(props, body_text):
@@ -5858,7 +5611,7 @@ def notes_scan(state, texts, uids, vault=None):
             if event:
                 events.append(event)
             continue
-        result = user_transition(None, cur, {"managed": False})
+        result = user_transition(None, cur, {"tracked": False})
         if result["event"] == "none":
             continue
         event = dict(result, uid=uid, path=rel, kind=kind, cur=cur)
@@ -5872,7 +5625,7 @@ def notes_scan(state, texts, uids, vault=None):
                      lang=note_lang(sections.get("概要", "")),
                      parent=props.get("parent"), project_id=parent_project_id(state, props.get("parent")),
                      proposed_by=props.get("proposed_by"), follows=props.get("follows"),
-                     user_actions=[_ua_summary(u) for u in parse_user_actions(sections.get(UA_SECTION, ""))])
+                     actions=[_ua_summary(u) for u in parse_user_actions(sections.get(UA_SECTION, ""))])
         if kind == "task":
             event["subtasks"] = parse_subtasks(sections.get(ST_SECTION, ""))
         if uid is None and vault:
@@ -5886,12 +5639,12 @@ FORMER_MARK_RE = re.compile(r"\^(?:sv-log-[\w-]+|sv-art-\d+)[ \t]*$|<!--[ \t]*sv
 
 
 def _former_note(props, body):
-    """A note state_tool wrote for a task that no longer is in state (its stub left the archived window)."""
+    """A note state_tool wrote for a task that no longer is in state (its stub left the history window)."""
     return bool(props.get("completed_at")) or bool(FORMER_MARK_RE.search(body))
 
 
 def _former_follow_up(uid, rel, kind, props, body, cur):
-    """done/archived or anything but backlog/agent: no event. backlog/agent: a follow-up (#16) without a stub, carrying
+    """done/archived or anything but backlog/agent: no event. backlog/agent: a reopen (#16) without a stub, carrying
     the actions (unnumbered `### @agent` requests have id None) and the highest artifact number, so the new T-id keeps
     the uid and starts its own rows."""
     if _pair(cur) != ("backlog", "agent"):
@@ -5899,15 +5652,15 @@ def _former_follow_up(uid, rel, kind, props, body, cur):
     sections = parse_sections(body)
     uas = parse_user_actions(sections.get(UA_SECTION, ""))
     rows = parse_artifacts(sections.get(ART_SECTION, ""))[0]
-    return {"event": "follow_up", "row": 16, "ack": cur, "clear_invalid": False, "uid": uid, "path": rel, "kind": kind,
+    return {"event": "reopen", "row": 16, "ack": cur, "clear_invalid": False, "uid": uid, "path": rel, "kind": kind,
             "live": False, "former": True, "cur": cur, "title": props.get("title"),
             "request": _request_text(sections.get("概要")), "last_artifact_number": max([r["n"] for r in rows] + [0]),
-            "user_actions": [_ua_summary(u) for u in uas], "subtasks": parse_subtasks(sections.get(ST_SECTION, ""))}
+            "actions": [_ua_summary(u) for u in uas], "subtasks": parse_subtasks(sections.get(ST_SECTION, ""))}
 
 
 def cmd_notes_scan(args):
     state = _read_json(args.state)
-    _require_v2(state, args.state)
+    _require_v3(state, args.state)
     vault, texts, uids = _vault_index(args.state)
     print(json.dumps(notes_scan(state, texts, uids, vault), ensure_ascii=False))
     return 0
@@ -5932,7 +5685,7 @@ def watch_messages(scan, terminals, notify_address, memo):
     forwarded = memo.setdefault("sessions", {})
     for t in terminals:
         name = t.get("name") or ""
-        if not re.match(r"^(w-\d+|(?:m-)?p-\d+)$", name):
+        if not re.match(r"^(w-\d+|p-\d+)$", name):
             continue
         status = t.get("status")
         word = status.get("state") if isinstance(status, dict) else status
@@ -5986,7 +5739,7 @@ def watch_tick(state_path, notify, runner, memo):
     """One tick of watch-vault: scan notes, read hc, send the messages, name the Herdr tabs of kept sessions. Writes
     nothing of the supervisor. Returns the messages sent."""
     state = _read_json(state_path)
-    _require_v2(state, state_path)
+    _require_v3(state, state_path)
     prefix = dir_name_prefix(os.path.dirname(os.path.abspath(state_path)))
     notify = notify or prefix + "sv"
     vault, texts, uids = _vault_index(state_path)
@@ -6127,9 +5880,9 @@ def cmd_note_show(args):
 
 def cmd_new_note(args):
     state = _read_json(args.state)
-    _require_v2(state, args.state)
+    _require_v3(state, args.state)
     _, _, uids = _vault_index(args.state)
-    taken = set(uids) | {i.get("uid") for k in ("tasks", "projects", "archived") for i in state.get(k, [])}
+    taken = set(uids) | {i.get("uid") for k in ("tasks", "projects", "history") for i in state.get(k, [])}
     if args.count < 1:
         raise StateError("--count must be 1 or more")
     t, notes = datetime.now(), []
@@ -6246,72 +5999,6 @@ def cmd_check_template(args):
     return 0
 
 
-def retagged(tags):
-    """The tags of a note in the supervised form, or None when it is not a task / project note or is already in it."""
-    tags = tags if isinstance(tags, list) else ([tags] if tags else [])
-    if "project" in tags:
-        kind = "project"
-    elif "task" in tags or SUPERVISED_TAG in tags:
-        kind = "task"
-    else:
-        return None
-    want = list(NOTE_TAGS[kind])
-    new = want + [t for t in tags if t not in want and not (kind == "task" and t == "task")]
-    return None if new == tags else new
-
-
-def cmd_retag_notes(args):
-    sup = os.path.dirname(os.path.abspath(args.state))
-    vault, texts, _ = _vault_index(args.state)
-    if os.path.realpath(vault) != os.path.realpath(os.path.join(sup, VAULT_DIR)):
-        raise StateError(f"retag-notes rewrites every task and project note, so it runs only on {os.path.join(sup, VAULT_DIR)}, "
-                         f"not on {vault}")
-    changed = []
-    for rel, text in texts.items():
-        new = retagged(parse_frontmatter(text)[0].get("tags"))
-        if new is None:
-            continue
-        if not args.dry_run:
-            _write_note(os.path.join(vault, rel), set_props(text, {"tags": new}))
-        changed.append({"path": rel, "tags": new})
-    print(json.dumps({"dry_run": bool(args.dry_run), "notes": changed}, ensure_ascii=False))
-    return 0
-
-
-def cmd_migrate_v2(args):
-    state = _read_json(args.state)
-    vault = Path(_vault_path(args.state))
-    new, creates = migrate_v2(state, _now())
-    exists = [c for c in creates if (vault / c["path"]).exists()]
-    conflicts = [c["path"] for c in exists if (vault / c["path"]).read_text(encoding="utf-8") != c["text"]]
-    if conflicts:
-        raise StateError(f"notes already exist with other content: {conflicts}")
-    summary = {"dry_run": bool(args.dry_run), "notes": [c["path"] for c in creates], "tasks": len(new["tasks"]),
-               "projects": len(new.get("projects", [])), "archived": len(new["archived"])}
-    if not args.dry_run:
-        # Notes first: an interrupted run leaves state.json at v1, and a rerun writes the same notes again.
-        for c in creates:
-            if c not in exists:
-                _write_note(str(vault / c["path"]), c["text"])
-        _write_atomic(args.state, serialize(new))
-    print(json.dumps(summary, ensure_ascii=False))
-    return 0
-
-
-def cmd_export_v1(args):
-    if _real(args.out) == _real(args.state):
-        raise StateError("--out must not be the state file")
-    state = _read_json(args.state)
-    _require_v2(state, args.state)
-    _, texts, uids = _vault_index(args.state)
-    out = export_v1(state, _notes_by_uid(texts, uids))
-    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(args.out, serialize(out))
-    # Schema 1 requires every task to have a worker, so the previous version's commit rejects these tasks.
-    print(json.dumps({"out": args.out, "tasks_without_workers": [t["id"] for t in out["tasks"] if not t.get("worker_ids")]}))
-    return 0
-
-
 def build_parser():
     parser = argparse.ArgumentParser(prog="state_tool.py", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -6326,7 +6013,7 @@ def build_parser():
     p = sub.add_parser("commit", help="validate a candidate and atomically write state.json (and the notes)")
     p.add_argument("--state", required=True)
     p.add_argument("--candidate", required=True)
-    p.add_argument("--notes", help="JSON file {uid: [note op, ...]} applied to the vault notes (schema_version 2)")
+    p.add_argument("--notes", help="JSON file {uid: [note op, ...]} applied to the vault notes (schema_version 3)")
     p.set_defaults(func=cmd_commit)
 
     p = sub.add_parser("notes-scan", help="list the changes the user made to vault notes as events (JSON, writes nothing)")
@@ -6337,16 +6024,6 @@ def build_parser():
     p.add_argument("--state", required=True)
     p.add_argument("--uid", required=True)
     p.set_defaults(func=cmd_note_show)
-
-    p = sub.add_parser("migrate-v2", help="convert a schema_version 1 state.json into notes and a v2 state (idempotent until state is written)")
-    p.add_argument("--state", required=True)
-    p.add_argument("--dry-run", action="store_true", help="print what would be written and write nothing")
-    p.set_defaults(func=cmd_migrate_v2)
-
-    p = sub.add_parser("export-v1", help="write the v1 state.json of a v2 state and its notes to --out (rollback)")
-    p.add_argument("--state", required=True)
-    p.add_argument("--out", required=True)
-    p.set_defaults(func=cmd_export_v1)
 
     p = sub.add_parser("new-note", help="reserve a uid and path for a new task or project note (writes nothing)")
     p.add_argument("--state", required=True)
@@ -6365,11 +6042,6 @@ def build_parser():
     p.add_argument("--worker", required=True, help="the worker that reported the images; each --file must be in its figures folder")
     p.add_argument("--file", required=True, action="append", help="an image file to copy (repeatable)")
     p.set_defaults(func=cmd_attach)
-
-    p = sub.add_parser("retag-notes", help="give the task and project notes of <dir>/vault the supervised tags (tags only)")
-    p.add_argument("--state", required=True)
-    p.add_argument("--dry-run", action="store_true", help="print the notes it would change and write nothing")
-    p.set_defaults(func=cmd_retag_notes)
 
     p = sub.add_parser("digest", help="print the SessionStart summary (always exits 0)")
     p.add_argument("--state", required=True)
@@ -6399,7 +6071,7 @@ def build_parser():
     p.add_argument("--project", required=True)
     p.set_defaults(func=cmd_roster)
 
-    p = sub.add_parser("waits", help="list project workers whose hub or review wait crossed its threshold (JSON)")
+    p = sub.add_parser("stale-waits", help="list project workers whose hub or review wait crossed its threshold (JSON)")
     p.add_argument("--state", required=True)
     p.add_argument("--now", help="ISO time (default: now)")
     p.add_argument("--hub-minutes", type=int, default=HUB_WAIT_MINUTES)
@@ -6435,7 +6107,7 @@ def build_parser():
     p.add_argument("--claude-md", help="default: CLAUDE.md next to the state")
     p.add_argument("--task", help="manual mode: add follow-ups for --url of this task without comparing (re-adds removed ones)")
     p.add_argument("--url")
-    p.add_argument("--notes", help="note ops file (schema_version 2): follow-ups are added to it as ua_add ops")
+    p.add_argument("--notes", help="note ops file (schema_version 3): follow-ups are added to it as ua_add ops")
     p.set_defaults(func=cmd_follow_ups)
 
     p = sub.add_parser("prepare-dir", help="show the ## Locations roots, or clone a repository / create a work directory under them")

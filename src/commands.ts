@@ -6,15 +6,15 @@ import {
 	parseYaml,
 	type TFile,
 } from "obsidian";
-import { availableMoves, noteBody, withArchiveReason } from "./moves";
+import { availableMoves, noteBody, withCancelReason } from "./moves";
 import {
 	datedFolder,
 	defaultTitle,
 	folderRoot,
-	managedRoots,
 	parentLink,
 	projectTags,
 	retag,
+	trackedRoots,
 	uidPath,
 } from "./project";
 import { askReason, closeRenamePrompts, noteDialog, pick } from "./ui";
@@ -40,7 +40,7 @@ async function currentText(app: App, file: TFile): Promise<string> {
 
 /**
  * Changes status/assignee of the active supervised note to a value notes-scan classifies (state_tool.py user_transition).
- * A move to archived first asks a reason and writes it into `## アーカイブ理由`; dismissing that dialog changes nothing.
+ * A move to archived first asks a reason and writes it into `## 取り消し理由`; dismissing that dialog changes nothing.
  */
 export async function changeStatus(app: App): Promise<void> {
 	const file = app.workspace.getActiveFile();
@@ -58,7 +58,7 @@ export async function changeStatus(app: App): Promise<void> {
 	const moves = info.exists
 		? availableMoves({
 				kind: tagsOf(fm).includes("project") ? "project" : "task",
-				managed: Boolean(fm.task_id || fm.project_id),
+				tracked: Boolean(fm.task_id || fm.project_id),
 				status: str("status"),
 				assignee: str("assignee"),
 				body: noteBody(text),
@@ -72,10 +72,10 @@ export async function changeStatus(app: App): Promise<void> {
 	if (!move) return;
 	const [status, assignee] = move.to.split("/");
 	if (status === "archived") {
-		const reason = await askReason(app, "アーカイブ理由");
+		const reason = await askReason(app, "取り消し理由");
 		if (reason === null) return;
 		if (reason.trim())
-			await app.vault.process(file, (t) => withArchiveReason(t, reason));
+			await app.vault.process(file, (t) => withCancelReason(t, reason));
 	}
 	await app.fileManager.processFrontMatter(file, (front: Frontmatter) => {
 		front.status = status;
@@ -109,10 +109,10 @@ export async function setTitleAndProject(app: App): Promise<void> {
 		.getMarkdownFiles()
 		.filter((f) => f.path !== file.path)
 		.map((f) => ({ f, fm: fmOf(app, f) }));
-	const roots = managedRoots(
+	const roots = trackedRoots(
 		notes.map(({ f, fm }) => ({
 			folder: f.parent?.path ?? "",
-			managed:
+			tracked:
 				tagsOf(fm).includes("supervised") &&
 				Boolean(fm.task_id || fm.project_id),
 		})),

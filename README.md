@@ -39,4 +39,4 @@ npm test
 python3 -m pytest skill/tests -q
 ```
 
-The skill itself is documented in [skill/README.md](skill/README.md). Decisions are recorded in [doc/adr](doc/adr).
+The skill itself is documented in [skill/README.md](skill/README.md). Domain terminology is defined in [doc/GLOSSARY.md](doc/GLOSSARY.md), and architectural decisions are recorded in [doc/adr](doc/adr).

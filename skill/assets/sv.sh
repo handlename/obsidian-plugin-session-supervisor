@@ -56,11 +56,11 @@ wait_pane() {
   echo "warning: $1 has no pane in Herdr yet" >&2
 }
 
-# Project managers run under sv, so their panes go with it; give each live one (p-NNNN, or m-p-NNNN from before 0.66.0) a pane again.
+# Project managers run under sv, so their panes go with it; give each live one (p-NNNN) a pane again.
 keep_managers() {
   for t in $(hc ls --json | python3 -c 'import json, re, sys
 for t in json.load(sys.stdin)["terminals"]:
-    if re.fullmatch(re.escape(sys.argv[1]) + r"(m-)?p-[0-9]{4}", t.get("name", "")): print(t["name"])' "$p"); do
+    if re.fullmatch(re.escape(sys.argv[1]) + r"p-[0-9]{4}", t.get("name", "")): print(t["name"])' "$p"); do
     keep "$t"
   done
 }
