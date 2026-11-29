@@ -9,7 +9,8 @@ The plugin:
 - styles the kanban dashboard (`styles.css`),
 - keeps the properties block of supervised notes at the top and shows only title, status, assignee, parent, and priority until hovered (`styles.css`),
 - creates the dashboard from its settings tab (**Setup**),
-- sets the vault folder of the figures workers report, per root, in its settings tab (**Roots → Figures**; empty uses `attachments` of the supervisor's `CLAUDE.md`).
+- sets the vault folder of the figures workers report, per root, in its settings tab (**Roots → Figures**; empty uses `attachments` of the supervisor's `CLAUDE.md`),
+- opens the explainer pages (`.html`) workers write inside Obsidian, in a sandboxed view without scripts or external resources, with their vault folder set per root like the figures (**Roots → Explainers**).
 
 ## Install
 

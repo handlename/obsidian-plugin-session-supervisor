@@ -14,7 +14,7 @@ import {
 	rootEntries,
 } from "./dashboard";
 import { trackedRoots } from "./project";
-import { type SupervisorSettings, setAttachments } from "./settings";
+import { type FolderKey, type SupervisorSettings, setFolder } from "./settings";
 
 /**
  * Creates the root folder and, when it is missing, the dashboard note of one root. Nothing is saved: the values
@@ -200,26 +200,53 @@ export class SetupSettingTab extends PluginSettingTab {
 				.setName(`Root: ${e.root || "(vault)"}`)
 				.setDesc(desc)
 				.addButton((b) => b.setButtonText("Re-run").onClick(() => run([e])));
-			new Setting(el)
-				.setName("Figures")
-				.setDesc(
-					"Vault folder of the figures workers report. Empty to use attachments of CLAUDE.md (default _attachments/supervisor).",
-				)
-				.addText((t) =>
-					t
-						.setPlaceholder("_attachments/supervisor")
-						.setValue(this.host.settings.attachments[e.root] ?? "")
-						.onChange(async (v) => {
-							const next = setAttachments(this.host.settings, e.root, v);
-							t.inputEl.setCustomValidity(
-								next ? "" : "Use a folder relative to the vault, without '..'.",
-							);
-							t.inputEl.reportValidity();
-							if (!next) return;
-							this.host.settings = next;
-							await this.host.saveData(next);
-						}),
-				);
+			this.folderSetting(
+				el,
+				e.root,
+				"attachments",
+				"Figures",
+				"Vault folder of the figures workers report.",
+			);
+			this.folderSetting(
+				el,
+				e.root,
+				"explainers",
+				"Explainers",
+				"Vault folder of the explainer pages (.html) workers write.",
+			);
 		}
+	}
+
+	private folderSetting(
+		el: HTMLElement,
+		root: string,
+		key: FolderKey,
+		name: string,
+		desc: string,
+	): void {
+		new Setting(el)
+			.setName(name)
+			.setDesc(
+				`${desc} Empty to use attachments of CLAUDE.md (default _attachments/supervisor).`,
+			)
+			.addText((t) =>
+				t
+					.setPlaceholder("_attachments/supervisor")
+					.setValue(this.host.settings[key][root] ?? "")
+					.onChange(async (v) => {
+						const next = setFolder(this.host.settings, key, root, v);
+						t.inputEl.setCustomValidity(
+							next ? "" : "Use a folder relative to the vault, without '..'.",
+						);
+						t.inputEl.reportValidity();
+						if (!next) return;
+						this.host.settings = next;
+						// Keep the keys of data.json this version does not know.
+						await this.host.saveData({
+							...((await this.host.loadData()) ?? {}),
+							...next,
+						});
+					}),
+			);
 	}
 }

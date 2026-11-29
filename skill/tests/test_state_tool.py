@@ -5546,6 +5546,24 @@ class AttachCliTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("must be a path relative to the vault", err)
 
+    def test_html_is_linked_into_the_plugins_explainers_folder(self):
+        (self.src / "report.html").write_text("<p>x</p>", encoding="utf-8")
+        (self.src / "a.png").write_bytes(b"p")
+        result = json.loads(self.attach("report.html", "a.png")[1])
+        self.assertEqual([r.get("link") or r["embed"] for r in result],
+                         ["[[_attachments/supervisor/20261110_090000/report.html]]", "![[_attachments/supervisor/20261110_090000/a.png]]"])
+        data = self.env.vault / st.PLUGIN_DATA
+        data.parent.mkdir(parents=True)
+        data.write_text(json.dumps({"explainers": {"": "explain/sv", "other": "x"}}), encoding="utf-8")
+        result = json.loads(self.attach("report.html", "a.png")[1])
+        self.assertEqual([r["path"] for r in result],
+                         ["explain/sv/20261110_090000/report.html", "_attachments/supervisor/20261110_090000/a.png"])
+        self.assertEqual((self.env.vault / "explain/sv/20261110_090000/report.html").read_text(encoding="utf-8"), "<p>x</p>")
+        data.write_text(json.dumps({"explainers": {"": "../out"}}), encoding="utf-8")
+        code, _, err = self.attach("report.html")
+        self.assertEqual(code, 1)
+        self.assertIn("explainers of root ''", err)
+
     def test_rejects_without_writing(self):
         (self.src / "notes.md").write_text("x", encoding="utf-8")
         (self.src / "a#b.png").write_bytes(b"p")
@@ -5584,6 +5602,8 @@ class AttachCliTest(unittest.TestCase):
         self.assertTrue(st.parse_report(block({**base, "figures": ["/tmp/a.svg"]}))["ok"])
         for bad in ("/tmp/a.svg", ["a.svg"], [1]):
             self.assertEqual(st.parse_report(block({**base, "figures": bad}))["error"], "figures must be a list of absolute paths")
+        self.assertTrue(st.parse_report(block({**base, "explainers": ["/tmp/a.html"]}))["ok"])
+        self.assertEqual(st.parse_report(block({**base, "explainers": ["a.html"]}))["error"], "explainers must be a list of absolute paths")
 
 
 class ProjectEditTest(unittest.TestCase):

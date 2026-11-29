@@ -3,7 +3,7 @@
 ## Conventions
 
 - **Language:** Canonical terms and identifiers are English. Plain English words and UI labels currently in English (`Setup`, `Root`, `Templates`, `Dashboard`, settings tab) remain English; Japanese labels are recorded only for UI and vault note elements currently expressed in Japanese (with `note_lang` noted where bilingual).
-- **Scope:** This glossary covers core domain concepts, lifecycle states, and disambiguated terms (45 entries). Low-level JSON field shapes remain in [skill/references/state-schema.md](../skill/references/state-schema.md).
+- **Scope:** This glossary covers core domain concepts, lifecycle states, and disambiguated terms (46 entries). Low-level JSON field shapes remain in [skill/references/state-schema.md](../skill/references/state-schema.md).
 - **ADRs:** Accepted ADRs (`doc/adr/0001`–`0008`) are immutable; new and superseding ADRs follow this glossary.
 
 ---
@@ -81,6 +81,7 @@
 | **Filesystem Roots** | Skill / Host | `clone_root`, `work_root`, `worktree_root`, `repo_root` | Non-overlapping host filesystem roots configured in `<dir>/CLAUDE.md` `## Locations` where `prepare-dir` and `prepare-worktree` may write (plus observer's `repo_root`). Always qualified to distinguish from **Notes Root**. | — | — |
 | **Dashboard** | Plugin, Skill & Vault | `## Locations`: `dashboard` (default `Supervisor.md`), `dashboard_note` / `dashboardNote` | Obsidian Bases kanban **Dashboard Note** displaying supervised tasks (split by `assignee`) and projects (grouped by `status`, sorted by `priority_rank` then `file.mtime`). | `Dashboard` (English in settings); headings `## ユーザーの番`, `## エージェントの番`, `## プロジェクト` | `supervisor_note`, `supervisorNote` *(Phase 2 rename -> `dashboard_note` / `dashboardNote`)*, `defaultDashboard`, `dashboardLocations` |
 | **Vault Auxiliary Locations and Herdr Isolation** | Plugin & Skill | `templates`, `attachments`, `reference`, `name_prefix`, `herdr_space` | Vault-wide shared folders (`templates`, `attachments`; a root's **Figures** setting of the plugin, saved as `attachments` in its `data.json`, overrides `attachments` for that root), per-root editable `reference` file (outside `<dir>` and `<vault>/<root>`), and multi-supervisor Herdr isolation keys (`name_prefix`, `herdr_space`). | `Setup`, `Templates`, `Figures` (English in settings) | — |
+| **Explainer Page** | Plugin, Skill & Vault | report `explainers`, plugin setting **Explainers** (`explainers` in `data.json`: {root: folder}), view `session-supervisor-html` | Self-contained HTML page (inline CSS/SVG, no JavaScript or external resources) a worker writes for an investigation result or proposal of more than a dozen lines; `attach` copies it into the root's `explainers` folder (else `attachments`) and the supervisor links it (`[[...html]]`) in the note, where the plugin shows it in a sandboxed view. Distinct from a **Figure** (embedded image) and from an **Artifact**. | `Explainers` (English in settings) | — |
 
 ---
 
