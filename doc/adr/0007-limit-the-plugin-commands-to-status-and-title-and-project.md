@@ -4,7 +4,9 @@ Date: 2026-11-21
 
 ## Status
 
-Accepted
+Superseded
+
+Superseded by [9. Add a command to open a note by its ID](0009-add-a-command-to-open-a-note-by-its-id.md)
 
 ## Context
 

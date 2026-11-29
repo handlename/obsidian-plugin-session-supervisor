@@ -1809,6 +1809,9 @@ def parse_report(text, expect_task=None, expect_worker=None, allow_awaiting_mana
     figures = report.get("figures", [])
     if not isinstance(figures, list) or not all(isinstance(f, str) and os.path.isabs(f) for f in figures):
         return {"ok": False, "error": "figures must be a list of absolute paths"}
+    explainers = report.get("explainers", [])
+    if not isinstance(explainers, list) or not all(isinstance(f, str) and os.path.isabs(f) for f in explainers):
+        return {"ok": False, "error": "explainers must be a list of absolute paths"}
     done_sts = report.get("subtasks_done", [])
     if not isinstance(done_sts, list) or not all(isinstance(i, str) and ST_ID_RE.match(i) for i in done_sts):
         return {"ok": False, "error": "subtasks_done must be a list of ST-NNNN ids"}
@@ -1953,6 +1956,11 @@ def _section_end(lines, head):
     return next((i for i in range(head + 1, len(lines)) if re.match(r"^#{1,2} ", lines[i].rstrip())), len(lines))
 
 
+def _vault_relative(value):
+    """Whether value is a path relative to the vault without '..' (nor '.', an empty part, or a leading / or ~)."""
+    return bool(value) and not value.startswith(("/", "~")) and all(p not in ("", ".", "..") for p in value.split("/"))
+
+
 def parse_locations(text):
     """Parse the `## Locations` section of CLAUDE.md. Returns (values, errors); a missing key is absent from values."""
     lines = _strip_ignored(text.splitlines())
@@ -1984,9 +1992,7 @@ def parse_locations(text):
             else:
                 errors.append(f"CLAUDE.md:{i + 1}: herdr_space must not be empty")
         elif key in VAULT_REL_KEYS:
-            parts = value.split("/")
-            if not value or value.startswith(("/", "~")) or any(p in ("", ".", "..") for p in parts) or \
-                    (key == "dashboard") != value.endswith(".md"):
+            if not _vault_relative(value) or (key == "dashboard") != value.endswith(".md"):
                 errors.append(f"CLAUDE.md:{i + 1}: {key} must be a path relative to the vault without '..'"
                               f"{' ending in .md' if key == 'dashboard' else ''}, got {value!r}")
             else:
@@ -4169,6 +4175,10 @@ VAULT_DIR = "vault"
 DASHBOARD_NOTE = "Supervisor.md"
 TEMPLATES_DIR = "_templates"
 ATTACHMENTS_DIR = "_attachments/supervisor"
+# The plugin's settings, where the user sets the folders of the figures and explainer pages of each root
+# (`attachments` / `explainers`: {root: folder}).
+PLUGIN_DATA = ".obsidian/plugins/session-supervisor/data.json"
+# ponytail: assumes the default config folder .obsidian; read it from the vault if someone changes it.
 # The image formats Obsidian embeds with `![[...]]`.
 IMAGE_EXTS = (".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp")
 
@@ -6068,8 +6078,8 @@ def outdated_templates(folder):
 
 def attach_name_error(name):
     """Why a file name cannot be embedded as `![[...]]`, or None."""
-    if os.path.splitext(name)[1].lower() not in IMAGE_EXTS:
-        return f"not an image Obsidian embeds (use {', '.join(IMAGE_EXTS)})"
+    if os.path.splitext(name)[1].lower() not in IMAGE_EXTS + (".html",):
+        return f"not an image Obsidian embeds ({', '.join(IMAGE_EXTS)}) nor an explainer page (.html)"
     if name.startswith(".") or re.search(r"[\[\]|#^<>%\\:\x00-\x1f]", name):
         return "the name must not start with '.' or contain [ ] | # ^ < > % \\ : or control characters"
     return None
@@ -6091,6 +6101,24 @@ def attach_image(src, folder):
     raise StateError(f"too many files named {stem}{ext} in {folder}")
 
 
+def plugin_folder(vault, root, key):
+    """The folder the plugin's settings give for root (`attachments` or `explainers` of its data.json), or None when unset."""
+    path = os.path.join(vault, PLUGIN_DATA)
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise StateError(f"{path}: {e}")
+    folders = data.get(key) if isinstance(data, dict) else None
+    value = folders.get(root) if isinstance(folders, dict) else None
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not _vault_relative(value):
+        raise StateError(f"{path}: {key} of root {root!r} must be a path relative to the vault without '..', got {value!r}")
+    return value
+
+
 def cmd_attach(args):
     sup = os.path.dirname(os.path.abspath(args.state))
     _, _, uids = _vault_index(args.state)
@@ -6098,7 +6126,11 @@ def cmd_attach(args):
     if args.uid not in uids or re.search(r"[/\\]", args.uid) or args.uid in (".", ".."):
         raise StateError(f"no note with uid {args.uid!r} in {vault}")
     text = Path(sup, "CLAUDE.md").read_text(encoding="utf-8") if Path(sup, "CLAUDE.md").exists() else ""
-    rel_dir = f"{parse_locations(text)[0].get('attachments', ATTACHMENTS_DIR)}/{args.uid}"
+    root = notes_root(sup)[1]
+    attachments = plugin_folder(vault, root, "attachments") or parse_locations(text)[0].get("attachments", ATTACHMENTS_DIR)
+    explainers = None
+    if any(f.lower().endswith(".html") for f in args.file):
+        explainers = plugin_folder(vault, root, "explainers")
     if not re.fullmatch(r"w-\d+", args.worker):
         raise StateError(f"--worker must be a worker id w-NNNN, got {args.worker!r}")
     allowed = os.path.realpath(figures_dir(sup, args.worker)) + os.sep
@@ -6112,9 +6144,11 @@ def cmd_attach(args):
         raise StateError(errors)
     results = []
     for src in args.file:
+        page = src.lower().endswith(".html")
+        rel_dir = f"{(page and explainers) or attachments}/{args.uid}"
         status, dest = attach_image(src, os.path.join(vault, rel_dir))
         rel = f"{rel_dir}/{os.path.basename(dest)}"
-        results.append({"file": src, "status": status, "path": rel, "embed": f"![[{rel}]]"})
+        results.append({"file": src, "status": status, "path": rel, **({"link": f"[[{rel}]]"} if page else {"embed": f"![[{rel}]]"})})
     print(json.dumps(results, ensure_ascii=False))
     return 0
 
@@ -6164,11 +6198,11 @@ def build_parser():
     p.add_argument("--file", required=True)
     p.set_defaults(func=cmd_check_template)
 
-    p = sub.add_parser("attach", help="copy images into <vault>/<attachments>/<uid>/ and print their ![[...]] embeds (JSON)")
+    p = sub.add_parser("attach", help="copy images into <vault>/<attachments>/<uid>/ (the plugin's setting of the root first; .html explainer pages into its explainers folder when set) and print their ![[...]] embeds / [[...]] links (JSON)")
     p.add_argument("--state", required=True)
     p.add_argument("--uid", required=True, help="the uid of the note the images are embedded in")
     p.add_argument("--worker", required=True, help="the worker that reported the images; each --file must be in its figures folder")
-    p.add_argument("--file", required=True, action="append", help="an image file to copy (repeatable)")
+    p.add_argument("--file", required=True, action="append", help="an image or .html file to copy (repeatable)")
     p.set_defaults(func=cmd_attach)
 
     p = sub.add_parser("digest", help="print the SessionStart summary (always exits 0)")

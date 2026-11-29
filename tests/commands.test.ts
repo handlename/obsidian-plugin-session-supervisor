@@ -25,7 +25,9 @@ vi.mock("../src/ui", () => ({
 	pick: (...args: unknown[]) => pick(...args),
 }));
 
-const { changeStatus, setTitleAndProject } = await import("../src/commands");
+const { changeStatus, openById, setTitleAndProject } = await import(
+	"../src/commands"
+);
 
 type Fm = Record<string, unknown>;
 const fakeFile = (path: string, fm: Fm) => {
@@ -58,8 +60,14 @@ function fakeApp(active: ReturnType<typeof fakeFile>) {
 	];
 	const renamed: string[] = [];
 	const created: string[] = [];
+	const opened: string[] = [];
 	const app = {
-		workspace: { getActiveFile: () => active },
+		workspace: {
+			getActiveFile: () => active,
+			getLeaf: () => ({
+				openFile: async (f: { path: string }) => opened.push(f.path),
+			}),
+		},
 		metadataCache: {
 			getFileCache: (f: { fm: Fm }) => ({
 				frontmatter: f.fm,
@@ -84,7 +92,7 @@ function fakeApp(active: ReturnType<typeof fakeFile>) {
 			renameFile: async (_f: unknown, dest: string) => renamed.push(dest),
 		},
 	};
-	return { app, renamed, created, others };
+	return { app, renamed, created, opened, others };
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: the form the command passes
@@ -306,5 +314,43 @@ describe("changeStatus", () => {
 		expect(content).toContain("## 取り消し理由\n\n不要になった\n");
 		expect(fm.status).toBe("archived");
 		expect(fm.assignee).toBe("user");
+	});
+});
+
+describe("openById", () => {
+	beforeEach(() => pick.mockReset());
+
+	it("asks the root with the active note's first, then opens the picked note of that root", async () => {
+		const note = fakeFile("sv/work/2026/11/n.md", {
+			tags: ["supervised"],
+			task_id: "T-0002",
+			title: "Second",
+			status: "in progress",
+			assignee: "agent",
+		});
+		const { app, opened } = fakeApp(note);
+		pick.mockImplementationOnce(async (_app, roots: string[]) => roots[0]);
+		// biome-ignore lint/suspicious/noExplicitAny: the candidates the command passes
+		pick.mockImplementationOnce(async (_app, items: any[]) => items[1]);
+		// biome-ignore lint/suspicious/noExplicitAny: fake app
+		await openById(app as any);
+		expect(pick.mock.calls[0][1]).toEqual(["sv/work", "sv/personal"]);
+		const [, items, label, detail] = pick.mock.calls[1];
+		// biome-ignore lint/suspicious/noExplicitAny: the candidates the command passes
+		expect(items.map((i: any) => label(i))).toEqual([
+			"T-0002 Second",
+			"T-0001 b",
+		]);
+		expect(detail(items[0])).toBe("in progress / agent");
+		expect(opened).toEqual(["sv/work/2026/10/b.md"]);
+	});
+
+	it("opens nothing when the root picker is dismissed", async () => {
+		const { app, opened } = fakeApp(fakeFile("x.md", {}));
+		pick.mockResolvedValueOnce(null);
+		// biome-ignore lint/suspicious/noExplicitAny: fake app
+		await openById(app as any);
+		expect(pick).toHaveBeenCalledTimes(1);
+		expect(opened).toEqual([]);
 	});
 });
