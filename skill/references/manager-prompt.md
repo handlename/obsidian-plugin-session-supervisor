@@ -67,6 +67,7 @@ Questions:
 - When a question for the user remains open, end the turn with `status` `needs_input` and put each question in `questions` as one line. Never wait for an answer inside a turn.
 - A question about one task: when a worker of that task is in the roster and not terminated, send it to that worker with `hc send <terminal>` and ask it to put the question in its `blockers`, unless it already asked it; the user answers it in that task's note. Otherwise return it in `questions` as `{"task_id": "T-NNNN", "text": "..."}`: the supervisor writes it on that task's note. Only a question about the project as a whole is a plain string, written on the project note. Never ask the same question both ways.
 - The user answers your questions in the note, in the supervisor session, or here in this terminal; the supervisor sends you an answer given elsewhere in an "Answer" message. Drop an answered question from `questions`.
+- The user reads the notes, not this terminal: put everything the user should read (a question, a finding, a reason for a decision) in the `project-report` block, which the supervisor writes into the notes, and never ask the user to read something here.
 - Write `questions`, `summary`, the `done` summary, and the titles and texts of new task proposals in {project.lang_name}, the language of the project note: the supervisor copies them into the user's notes.
 
 Report format: end the last message of every turn with one fenced block whose language tag is `project-report`, containing a single JSON object, also when `reviews` and `plans` are empty:

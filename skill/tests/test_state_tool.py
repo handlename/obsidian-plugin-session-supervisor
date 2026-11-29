@@ -5605,6 +5605,13 @@ class AttachCliTest(unittest.TestCase):
         self.assertTrue(st.parse_report(block({**base, "explainers": ["/tmp/a.html"]}))["ok"])
         self.assertEqual(st.parse_report(block({**base, "explainers": ["a.html"]}))["error"], "explainers must be a list of absolute paths")
 
+    def test_parse_report_checks_result(self):
+        base = {"task_id": "T-1", "worker_id": "w-1", "status": "done", "summary": "", "artifacts": {}, "blockers": [],
+                "next_action": ""}
+        block = lambda r: f"```supervisor-report\n{json.dumps(r)}\n```"
+        self.assertTrue(st.parse_report(block({**base, "result": "| a |\n| - |"}))["ok"])
+        self.assertEqual(st.parse_report(block({**base, "result": ["x"]}))["error"], "result must be a string")
+
 
 class ProjectEditTest(unittest.TestCase):
     def setUp(self):

@@ -1788,6 +1788,8 @@ def parse_report(text, expect_task=None, expect_worker=None, allow_awaiting_mana
     figures = report.get("figures", [])
     if not isinstance(figures, list) or not all(isinstance(f, str) and os.path.isabs(f) for f in figures):
         return {"ok": False, "error": "figures must be a list of absolute paths"}
+    if not isinstance(report.get("result", ""), str):
+        return {"ok": False, "error": "result must be a string"}
     explainers = report.get("explainers", [])
     if not isinstance(explainers, list) or not all(isinstance(f, str) and os.path.isabs(f) for f in explainers):
         return {"ok": False, "error": "explainers must be a list of absolute paths"}
