@@ -5,6 +5,7 @@ import {
 	openById,
 	setTitleAndProject,
 } from "./commands";
+import { HTML_VIEW, HtmlView } from "./html-view";
 import { loadSettings, type SupervisorSettings } from "./settings";
 import { SetupSettingTab } from "./setup";
 import { extractSkill } from "./skill";
@@ -30,6 +31,13 @@ export default class SessionSupervisorPlugin extends Plugin {
 			callback: () => openById(this.app),
 		});
 		this.addSettingTab(new SetupSettingTab(this.app, this));
+		this.registerView(HTML_VIEW, (leaf) => new HtmlView(leaf));
+		try {
+			this.registerExtensions(["html"], HTML_VIEW);
+		} catch (e) {
+			// Another plugin already opens .html files; explainer links open with it.
+			console.warn("session-supervisor: .html is taken by another plugin", e);
+		}
 		const mark = () => markSupervisedViews(this.app);
 		this.registerEvent(this.app.workspace.on("layout-change", mark));
 		this.registerEvent(this.app.workspace.on("file-open", mark));
