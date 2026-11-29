@@ -2,6 +2,7 @@ import { Plugin } from "obsidian";
 import {
 	changeStatus,
 	markSupervisedViews,
+	openById,
 	setTitleAndProject,
 } from "./commands";
 import { SetupSettingTab } from "./setup";
@@ -18,6 +19,11 @@ export default class SessionSupervisorPlugin extends Plugin {
 			id: "set-title-and-project",
 			name: "タイトルとプロジェクトを設定",
 			callback: () => setTitleAndProject(this.app),
+		});
+		this.addCommand({
+			id: "open-by-id",
+			name: "ID でノートを開く",
+			callback: () => openById(this.app),
 		});
 		this.addSettingTab(new SetupSettingTab(this.app, this));
 		const mark = () => markSupervisedViews(this.app);

@@ -216,3 +216,50 @@ export function markSupervisedViews(app: App): void {
 		);
 	}
 }
+
+/**
+ * Asks a root (the active note's first; not asked when there is one), then opens the tracked project or task note of
+ * that root the user picks by its ID, narrowed as they type. Each candidate shows its ID, title, status, and assignee.
+ */
+export async function openById(app: App): Promise<void> {
+	const notes = app.vault
+		.getMarkdownFiles()
+		.map((f) => ({ f, fm: fmOf(app, f) }))
+		.filter(
+			({ fm }) =>
+				tagsOf(fm).includes("supervised") && (fm.task_id || fm.project_id),
+		)
+		.map(({ f, fm }) => ({
+			f,
+			fm,
+			root: folderRoot(f.parent?.path ?? ""),
+			id: String(fm.task_id || fm.project_id),
+		}));
+	const roots = trackedRoots(
+		notes.map(({ f }) => ({ folder: f.parent?.path ?? "", tracked: true })),
+	);
+	if (!roots.length) {
+		new Notice("取り込み済みのノートがありません");
+		return;
+	}
+	const active = app.workspace.getActiveFile();
+	const here = active ? folderRoot(active.parent?.path ?? "") : null;
+	const root =
+		roots.length === 1
+			? roots[0]
+			: await pick(
+					app,
+					[...roots].sort((a, b) => Number(b === here) - Number(a === here)),
+					(r) => r || "(vault)",
+				);
+	if (root === null) return;
+	const note = await pick(
+		app,
+		notes
+			.filter((n) => n.root === root)
+			.sort((a, b) => b.id.localeCompare(a.id)),
+		({ id, f, fm }) => `${id} ${fm.title || f.basename}`,
+		({ fm }) => `${fm.status ?? ""} / ${fm.assignee ?? ""}`,
+	);
+	if (note) await app.workspace.getLeaf(false).openFile(note.f);
+}
