@@ -28,6 +28,8 @@ Run at the start of every supervisor session and after every recovery (section 7
 
    `ok: N rules` means the rules are usable (`ok: 0 rules` when there is no `## Follow-ups`). On exit 1, tell the user the `error: CLAUDE.md:<line>: ...` lines once and continue: with an invalid section no follow-up is created, and everything else works as usual.
 
+8. When a task has `pr_comment_watch` (SKILL.md 6.17), check that `gh api user --jq .login` prints the user's login: `sv-watch` needs it to tell the user's comments apart. When it fails, tell the user once that `gh` is not authenticated and that PR comments are not watched until it is.
+
 ## Facts
 
 Facts the procedures rely on (observed with hc 0.1.19 and Claude Code 2.1.322):

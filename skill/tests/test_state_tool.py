@@ -6587,6 +6587,131 @@ class WatchVaultTest(unittest.TestCase):
         self.assertEqual(hc.sent(), [])
 
 
+PRW = "https://github.com/org/repo-a/pull/42"
+
+
+def gh_comment(cid, login, body, kind="User"):
+    return {"id": cid, "user": {"login": login, "type": kind}, "body": body}
+
+
+class FakeGh(FakeHc):
+    """FakeHc that also answers `gh api`: login, PR state, permissions, and the three comment lists."""
+
+    def __init__(self, comments=None, state="open", writers=("rev",), **kw):
+        super().__init__(**kw)
+        self.comments, self.state, self.writers = comments or {}, state, set(writers)
+
+    def __call__(self, argv):
+        if argv[0] != "gh":
+            return super().__call__(argv)
+        self.calls.append(argv)
+        path = argv[2]
+        if path == "user":
+            out = "me\n"
+        elif path.endswith("/permission"):
+            out = ("write" if path.split("/")[-2] in self.writers else "read") + "\n"
+        elif path.endswith("/pull/42") or re.search(r"/pulls/\d+$", path):
+            out = self.state + "\n"
+        else:
+            kind = {"pulls/42/comments": "inline", "issues/42/comments": "issue", "pulls/42/reviews": "review"}[
+                path.split("?")[0].split("repo-a/")[1]]
+            out = json.dumps(self.comments.get(kind, []))
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+
+class PrCommentWatchTest(unittest.TestCase):
+    """PR comment watch (SKILL.md 6.17)."""
+
+    def view(self, seen=None, watch=True):
+        task = {"id": "T-0030", "artifacts": [{"kind": "pr", "url": PRW}]}
+        if watch:
+            task["pr_comment_watch"] = {"action": "AA-0005", "at": NOW}
+        if seen is not None:
+            task["pr_comments_seen"] = {PRW: seen}
+        return {"tasks": [task]}
+
+    def test_own_comments_are_told_apart_from_marked_worker_replies(self):
+        can_write = lambda name: name == "rev"
+        cases = [
+            (gh_comment(1, "me", "rename this"), "own"),
+            (gh_comment(2, "me", st.WORKER_MARK + "\n\nRenamed in abc123."), None),
+            (gh_comment(3, "me", "  " + st.WORKER_MARK + " fixed"), None),
+            (gh_comment(4, "me", "> " + st.WORKER_MARK + "\n> done\n\nnot quite, also X"), "own"),
+            (gh_comment(5, "me", ""), None),
+            (gh_comment(6, "rev", "typo here"), "others"),
+            (gh_comment(7, "visitor", "please add Y"), None),
+            (gh_comment(8, "copilot[bot]", "nit"), None),
+            (gh_comment(9, "ci", "lint failed", kind="Bot"), None),
+        ]
+        for comment, expected in cases:
+            with self.subTest(body=comment["body"], login=comment["user"]["login"]):
+                self.assertEqual(st.classify_pr_comment(comment, "me", can_write), expected)
+
+    def test_message_groups_new_comments_and_raises_seen(self):
+        comments = {"inline": [gh_comment(11, "me", "x"), gh_comment(10, "rev", "y")],
+                    "issue": [gh_comment(3, "me", st.WORKER_MARK + " ok")],
+                    "review": [gh_comment(7, "rev", "")]}
+        msg, seen = st.pr_comment_message("T-0030", PRW, comments, {"inline": 10}, "me", lambda n: n == "rev")
+        self.assertEqual(msg, f"pr-comments: T-0030 {PRW} own=inline:11 others=- seen=inline:11,issue:3,review:7")
+        self.assertEqual(seen, {"inline": 11, "issue": 3, "review": 7})
+        self.assertEqual(st.pr_comment_message("T-0030", PRW, comments, seen, "me", lambda n: True), (None, seen))
+
+    def test_poll_only_watched_tasks(self):
+        gh = FakeGh({"inline": [gh_comment(1, "me", "x")]})
+        self.assertEqual(st.pr_comment_poll(self.view(watch=False), gh, {}), [])
+        self.assertEqual(gh.calls, [])
+
+    def test_seen_in_state_prevents_sending_the_same_comment_twice(self):
+        gh = FakeGh({"inline": [gh_comment(1, "me", "x")], "review": [gh_comment(5, "rev", "why?")]})
+        memo = {}
+        first = st.pr_comment_poll(self.view(), gh, memo)
+        self.assertEqual(first, [f"pr-comments: T-0030 {PRW} own=inline:1 others=review:5 seen=inline:1,review:5"])
+        # Until sv records it, the memo keeps sv-watch from sending it again.
+        self.assertEqual(st.pr_comment_poll(self.view(), gh, memo), [])
+        # After sv recorded pr_comments_seen, a restarted sv-watch (empty memo) does not send it again either.
+        self.assertEqual(st.pr_comment_poll(self.view(seen={"inline": 1, "review": 5}), gh, {}), [])
+        # Only a newer comment is sent.
+        gh.comments["inline"].append(gh_comment(2, "rev", "and this"))
+        self.assertEqual(st.pr_comment_poll(self.view(seen={"inline": 1, "review": 5}), gh, {}),
+                         [f"pr-comments: T-0030 {PRW} own=- others=inline:2 seen=inline:2,review:5"])
+
+    def test_closed_pr_is_told_once(self):
+        gh = FakeGh(state="closed")
+        memo = {}
+        self.assertEqual(st.pr_comment_poll(self.view(), gh, memo), [f"pr-comments: T-0030 {PRW} closed"])
+        self.assertEqual(st.pr_comment_poll(self.view(), gh, memo), [])
+
+    def test_validate_watch_and_seen(self):
+        task = {"id": "T-0030", "pr_comment_watch": {"action": "AA-0005", "at": NOW},
+                "pr_comments_seen": {PRW: {"inline": 3}}, "agent_actions": [{"id": "AA-0005"}]}
+        self.assertEqual(st._pr_comment_watch_errors(task), [])
+        task["agent_actions"] = []
+        self.assertIn("not an open agent action", st._pr_comment_watch_errors(task)[0])
+        for bad in ({"pr_comment_watch": {"action": "UA-0005", "at": NOW}}, {"pr_comments_seen": {PRW: {"push": 1}}},
+                    {"pr_comments_seen": {"https://x/y": {"inline": 1}}}, {"pr_comments_seen": {PRW: {"inline": -1}}}):
+            with self.subTest(bad=bad):
+                self.assertTrue(st._pr_comment_watch_errors(dict({"id": "T-0030"}, **bad)))
+
+    def test_tick_polls_at_most_every_interval(self):
+        env = VaultEnv(self)
+        task = env.add_task("T-0030", "w-0030", "20261111_090000", uas=[ua(5, "PR のレビューコメントに自動対応して", kind="req")],
+                            groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2), {"n": 3, "kind": "pr", "url": PRW}]])
+        task["pr_comment_watch"] = {"action": "AA-0005", "at": NOW}
+        env.save()
+        self.assertEqual(st.validate(st._load_view(str(env.state_path))), [])
+        gh = FakeGh({"issue": [gh_comment(4, "me", "please rename")]})
+        memo, now = {}, [1000.0]
+        clock = lambda: now[0]
+        sent = st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock)
+        self.assertIn(f"pr-comments: T-0030 {PRW} own=issue:4 others=- seen=issue:4", sent)
+        gh.comments["issue"].append(gh_comment(6, "me", "and this"))
+        now[0] += 60
+        self.assertEqual([m for m in st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock) if m.startswith("pr-")], [])
+        now[0] += 120
+        self.assertEqual([m for m in st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock) if m.startswith("pr-")],
+                         [f"pr-comments: T-0030 {PRW} own=issue:6 others=- seen=issue:6"])
+
+
 class ChatSessionTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
