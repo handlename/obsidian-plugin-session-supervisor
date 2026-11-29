@@ -114,3 +114,7 @@
 ) {
   display: none;
 }
+
+.sv-pick-detail {
+	color: var(--text-muted);
+}
