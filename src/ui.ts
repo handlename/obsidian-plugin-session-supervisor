@@ -8,6 +8,7 @@ class PickModal<T> extends SuggestModal<T> {
 		private items: T[],
 		private label: (item: T) => string,
 		private resolve: (item: T | null) => void,
+		private detail?: (item: T) => string,
 	) {
 		super(app);
 	}
@@ -18,7 +19,9 @@ class PickModal<T> extends SuggestModal<T> {
 	}
 
 	renderSuggestion(item: T, el: HTMLElement): void {
-		el.setText(this.label(item));
+		el.createDiv({ text: this.label(item) });
+		if (this.detail)
+			el.createEl("small", { text: this.detail(item), cls: "sv-pick-detail" });
 	}
 
 	onChooseSuggestion(item: T): void {
@@ -34,14 +37,15 @@ class PickModal<T> extends SuggestModal<T> {
 	}
 }
 
-/** Lets the user pick one of items; null when the picker is dismissed. */
+/** Lets the user pick one of items, filtered by their label; null when the picker is dismissed. */
 export function pick<T>(
 	app: App,
 	items: T[],
 	label: (item: T) => string,
+	detail?: (item: T) => string,
 ): Promise<T | null> {
 	return new Promise((resolve) =>
-		new PickModal(app, items, label, resolve).open(),
+		new PickModal(app, items, label, resolve, detail).open(),
 	);
 }
 
