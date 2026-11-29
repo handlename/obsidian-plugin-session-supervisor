@@ -5530,6 +5530,22 @@ class AttachCliTest(unittest.TestCase):
         (self.src / "a.webp").write_bytes(b"w")
         self.assertEqual(json.loads(self.attach("a.webp")[1])[0]["embed"], "![[assets/sv/20261110_090000/a.webp]]")
 
+    def test_plugin_setting_of_the_root_comes_before_claude_md(self):
+        (self.env.dir / "CLAUDE.md").write_text("## Locations\n- attachments: assets/sv\n", encoding="utf-8")
+        data = self.env.vault / st.PLUGIN_DATA
+        data.parent.mkdir(parents=True)
+        (self.src / "a.svg").write_text("<svg/>", encoding="utf-8")
+        for folders, expected in (({"other": "x/y"}, "assets/sv"), ({"": ""}, "assets/sv"), ({"": "figs/sv"}, "figs/sv")):
+            with self.subTest(folders=folders):
+                data.write_text(json.dumps({"attachments": folders}), encoding="utf-8")
+                self.assertEqual(json.loads(self.attach("a.svg")[1])[0]["path"], f"{expected}/20261110_090000/a.svg")
+        for bad in ("../out", "/abs", "a//b"):
+            with self.subTest(bad=bad):
+                data.write_text(json.dumps({"attachments": {"": bad}}), encoding="utf-8")
+                code, _, err = self.attach("a.svg")
+                self.assertEqual(code, 1)
+                self.assertIn("must be a path relative to the vault", err)
+
     def test_rejects_without_writing(self):
         (self.src / "notes.md").write_text("x", encoding="utf-8")
         (self.src / "a#b.png").write_bytes(b"p")

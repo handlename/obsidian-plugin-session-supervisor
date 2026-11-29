@@ -3,6 +3,7 @@ import {
 	Modal,
 	Notice,
 	normalizePath,
+	type Plugin,
 	PluginSettingTab,
 	Setting,
 } from "obsidian";
@@ -13,6 +14,7 @@ import {
 	rootEntries,
 } from "./dashboard";
 import { trackedRoots } from "./project";
+import { type SupervisorSettings, setAttachments } from "./settings";
 
 /**
  * Creates the root folder and, when it is missing, the dashboard note of one root. Nothing is saved: the values
@@ -135,7 +137,16 @@ async function findRoots(app: App): Promise<RootEntry[]> {
 	return rootEntries(dashboards, trackedRoots(notes));
 }
 
+type SettingsHost = Plugin & { settings: SupervisorSettings };
+
 export class SetupSettingTab extends PluginSettingTab {
+	constructor(
+		app: App,
+		private host: SettingsHost,
+	) {
+		super(app, host);
+	}
+
 	display(): void {
 		const { containerEl } = this;
 		containerEl.empty();
@@ -189,6 +200,26 @@ export class SetupSettingTab extends PluginSettingTab {
 				.setName(`Root: ${e.root || "(vault)"}`)
 				.setDesc(desc)
 				.addButton((b) => b.setButtonText("Re-run").onClick(() => run([e])));
+			new Setting(el)
+				.setName("Figures")
+				.setDesc(
+					"Vault folder of the figures workers report. Empty to use attachments of CLAUDE.md (default _attachments/supervisor).",
+				)
+				.addText((t) =>
+					t
+						.setPlaceholder("_attachments/supervisor")
+						.setValue(this.host.settings.attachments[e.root] ?? "")
+						.onChange(async (v) => {
+							const next = setAttachments(this.host.settings, e.root, v);
+							t.inputEl.setCustomValidity(
+								next ? "" : "Use a folder relative to the vault, without '..'.",
+							);
+							t.inputEl.reportValidity();
+							if (!next) return;
+							this.host.settings = next;
+							await this.host.saveData(next);
+						}),
+				);
 		}
 	}
 }
