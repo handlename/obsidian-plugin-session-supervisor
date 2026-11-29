@@ -8,7 +8,8 @@ The plugin:
 - provides commands to change a note's status and to set its title and project,
 - styles the kanban dashboard (`styles.css`),
 - keeps the properties block of supervised notes at the top and shows only title, status, assignee, parent, and priority until hovered (`styles.css`),
-- creates the dashboard from its settings tab (**Setup**).
+- creates the dashboard from its settings tab (**Setup**),
+- sets the vault folder of the figures workers report, per root, in its settings tab (**Roots → Figures**; empty uses `attachments` of the supervisor's `CLAUDE.md`).
 
 ## Install
 

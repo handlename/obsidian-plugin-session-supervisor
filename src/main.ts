@@ -4,11 +4,15 @@ import {
 	markSupervisedViews,
 	setTitleAndProject,
 } from "./commands";
+import { loadSettings, type SupervisorSettings } from "./settings";
 import { SetupSettingTab } from "./setup";
 import { extractSkill } from "./skill";
 
 export default class SessionSupervisorPlugin extends Plugin {
+	settings!: SupervisorSettings;
+
 	async onload() {
+		this.settings = loadSettings(await this.loadData());
 		this.addCommand({
 			id: "change-status",
 			name: "状態を変える",
