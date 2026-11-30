@@ -77,7 +77,7 @@ To run a second supervisor in the same Herdr, set it up in another directory and
 
 [//]: # "Source of core-workflow.svg. Kept as a link reference definition because the --> arrows would end an HTML comment.
 graph TD
-    A[Note set to backlog / agent, or a request in sv-chat] --> B[sv picks up the task]
+    A[Note set to backlog / agent, also one sv-chat made] --> B[sv picks up the task]
     B --> C[sv starts a worker per directory]
     C --> D[Worker reports with a supervisor-report block]
     D -->|needs_input| E[Question copied into the note]
@@ -87,7 +87,7 @@ graph TD
     G -->|You confirm the task complete| H[Workers terminated]
 "
 
-1. **Delegate**: set a task note (tagged `supervised`) to `status: backlog`, `assignee: agent`, or ask `sv-chat`. The note's `## 概要` is the request.
+1. **Delegate**: set a task note (tagged `supervised`) to `status: backlog`, `assignee: agent`. The note's `## 概要` is the request. A new task you ask `sv-chat` for gets such a note in `backlog` / `user`; it starts once you set it to `backlog` / `agent`.
 2. **Dispatch**: `sv` picks the target directory (cloning a repository or creating a work directory when needed) and starts one worker per directory. Write the task's done criteria under `## 完了条件` of the note: `launch-plan` refuses to start a worker whose brief leaves out any of its lines.
 3. **Answer**: a worker's questions appear as user actions under `## アクション` of the note. The agents resolve what they can themselves and ask you only for your decisions and for what no session may do (a trust dialog, a tool approval, a sign-in). Answer there; results and answers are written into the note too. A worker asks you to talk in its terminal only when a conversation is really needed. Write further requests to the agent as `### @agent` headings. Check `- [ ] 完了にする` under an action to tell `sv` it is done; `sv` moves it to 完了 right away, even while you hold the note.
 4. **Verify**: when a worker reports `done`, `sv` checks its commit or result files through an observer subagent and records them under `## 成果物` and `## 完了報告`. A result that fails the check goes back to the worker to fix; it reaches you only when the worker cannot fix it.

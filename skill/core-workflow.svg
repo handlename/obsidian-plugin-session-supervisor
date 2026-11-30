@@ -36,7 +36,7 @@
   </g>
 
   <g font-size="14" fill="#1f2328" text-anchor="middle">
-    <text x="260" y="53">Note set to backlog / agent, or a request in sv-chat</text>
+    <text x="260" y="53">Note set to backlog / agent, also one sv-chat made</text>
     <text x="260" y="141">sv picks up the task</text>
     <text x="260" y="229">sv starts a worker per directory</text>
     <text x="260" y="317">Worker reports with a supervisor-report block</text>

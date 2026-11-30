@@ -4535,6 +4535,13 @@ def _commit_v3(args, current):
             except StateError as e:
                 problems.append(f"{paths[uid]}: props not written ({e})")
     task_uids = {t.get("uid") for key in ("tasks", "history") for t in view_new.get(key, [])}
+    # A task note created without a task waits for the user to delegate it (a chat request or a proposal, SKILL.md 6.1).
+    loose = sorted(uid for uid, items in ops.items() for o in items
+                   if o.get("op") == "create" and o.get("kind") == "task" and uid not in task_uids
+                   and (o.get("status"), o.get("assignee")) != ("backlog", "user"))
+    if loose:
+        raise StateError(f"note {', '.join(loose)}: a task note created without a task must be backlog / user "
+                         "(SKILL.md 6.1, From this chat)")
     for uid, ids in id_props(view_new).items():
         if uid in task_uids and after.get(uid):
             ids = dict(ids, subtasks=subtask_progress(after[uid]))

@@ -5978,6 +5978,24 @@ class VerifyFixesTest(unittest.TestCase):
         self.assertEqual(self.env.commit(None, {U3: [self.create(U3, "提案A")]})[0], 0)
         self.assertIn("提案A", self.env.text(U3))
 
+    def test_a_chat_task_waits_in_backlog_user_until_delegated(self):
+        op = dict(self.create(U3, "typo を直す"), original="README の typo を直して")
+        bad = dict(op, status="in progress", assignee="agent")
+        before = self.env.state_path.read_bytes()
+        code, _, err = self.env.commit(None, {U3: [bad]})
+        self.assertEqual(code, 1)
+        self.assertIn(f"note {U3}: a task note created without a task must be backlog / user", err)
+        self.assertEqual(self.env.state_path.read_bytes(), before)
+        code, _, err = self.env.commit(None, {U3: [op, {"op": "done_when_set", "text": "- typo がない"}]})
+        self.assertEqual(code, 0, err)
+        self.assertEqual([t["uid"] for t in self.env.load()["tasks"]], [U1])
+        props = st.parse_frontmatter(self.env.text(U3))[0]
+        self.assertEqual((props["status"], props["assignee"]), ("backlog", "user"))
+        self.assertIn("- typo がない", self.env.text(U3))
+        self.assertEqual(self.env.scan()["events"], [])
+        self.env.put(U3, self.env.text(U3).replace('assignee: "user"', 'assignee: "agent"'))
+        self.assertEqual([e["event"] for e in self.env.scan()["events"]], ["pickup"])
+
     def finished_note_without_stub(self):
         cand = self.env.load()
         find(cand["workers"], "w-0020").update(intended_state="terminated", observed_state="terminated")
