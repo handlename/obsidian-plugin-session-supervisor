@@ -7806,14 +7806,19 @@ class LauncherPrefixTest(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_a_manager_left_as_a_shell_is_resumed_before_its_pane(self):
+        # From a real `hc ls --json`: a recovered shell is the login shell; a running claude shows claude-code or env.
         self.fakes(terminals='{"terminals": [{"address": "t1", "name": "p-0001", "agent": "fish"}, '
-                             '{"address": "t2", "name": "p-0002", "agent": "claude-code"}]}')
+                             '{"address": "t2", "name": "p-0002", "agent": "claude-code"}, '
+                             '{"address": "t4", "name": "p-0003", "agent": "env"}]}')
         # launch-plan --resume reads state.json; with no project p-0001 it fails, so only a warning and no pane.
         proc, calls = self.run_sh("restart")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("warning: could not resume the project manager p-0001", proc.stderr)
         after_ls = calls[calls.index("hc ls --json") + 1:]
         self.assertEqual(after_ls[:3], ["hc kill p-0001", "hc rm p-0001", "hc get p-0002 --json"])
+        self.assertNotIn("hc kill p-0002", calls)
+        self.assertNotIn("hc kill p-0003", calls)
+        self.assertIn("hc get p-0003 --json", calls)
         state = fixture_state()
         add_project(state)
         state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")

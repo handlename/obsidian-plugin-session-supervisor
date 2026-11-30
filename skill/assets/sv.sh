@@ -58,12 +58,14 @@ wait_pane() {
 
 # Project managers run under sv, so their panes go with it; give each live one (p-NNNN) a pane again.
 # After a Herdr restart a kept manager's terminal holds only a shell (hc keep): end it and resume the manager's
-# conversation under sv (launch-plan --resume) first.
+# conversation under sv (launch-plan --resume) first. Only a login shell counts: a running manager shows claude-code,
+# or env while hc has not recognized it yet, and must not be ended.
 keep_managers() {
-  for t in $(hc ls --json | python3 -c 'import json, re, sys
+  for t in $(hc ls --json | python3 -c 'import json, os, re, sys
+shells = {"sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh", "csh", "elvish", "xonsh", os.path.basename(os.environ.get("SHELL", "sh"))}
 for t in json.load(sys.stdin)["terminals"]:
     if re.fullmatch(re.escape(sys.argv[1]) + r"p-[0-9]{4}", t.get("name", "")):
-        print(t["name"] + ("" if t.get("agent") in (None, "claude-code") else ":shell"))' "$p"); do
+        print(t["name"] + (":shell" if os.path.basename(t.get("agent") or "") in shells else ""))' "$p"); do
     case "$t" in
       *:shell)
         t=${t%:shell}
