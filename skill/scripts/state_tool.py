@@ -5193,6 +5193,27 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
     return argv
 
 
+def resume_argv(state, ident, herdr, prefix=""):
+    """The `hc run` argv that resumes the conversation of the herdr manager `ident` under `sv`, without a prompt: after
+    a Herdr restart its kept terminal holds only a shell (`hc keep`), and sv.sh starts it again with this."""
+    kind, session, cwd, label = _herdr_target(state, ident)
+    sid = session.get("session_id")
+    if kind != "manager" or session.get("runtime") != "herdr" or not (isinstance(sid, str) and UUID_RE.match(sid)):
+        raise StateError(f"{ident} is not a herdr manager with a uuid session_id")
+    if session.get("intended_state") == "terminated":
+        raise StateError(f"{ident} is intended terminated; it is not resumed")
+    if not cwd or not os.path.isabs(cwd):
+        raise StateError(f"{ident} has no absolute cwd")
+    argv = ["hc", "run", "--bg", "--json", "--name", prefix + ident, "--cwd", cwd, "--label", f"sv={kind}", "--label", label,
+            "--outlive-parent", "--parent", prefix + "sv"]
+    if herdr.get("worker_path"):
+        argv += ["env", f"PATH={herdr['worker_path']}"]
+    argv += ["claude", "--resume", sid]
+    if session.get("model"):
+        argv += ["--model", session["model"]]
+    return argv + ["--permission-mode", "auto", "-n", session.get("title") or ident, REPORT_TOOL.format(prefix)]
+
+
 def project_worker_parent(state, ident, runner, prefix=""):
     """Address of the live manager terminal of the project of worker `ident`, or None (not a project worker, or the
     manager is not live: the worker then starts under `sv`)."""
@@ -5229,6 +5250,14 @@ def cmd_launch_plan(args):
     if errors:
         raise StateError(errors)
     prefix = name_prefix(text)
+    if args.resume:
+        argv = resume_argv(state, args.worker, herdr, prefix)
+        if args.run:
+            return subprocess.run(argv).returncode
+        print(json.dumps({"argv": argv}, ensure_ascii=False))
+        return 0
+    if not args.prompt_file:
+        raise StateError("--prompt-file is required without --resume")
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
     figures = figures_dir(os.path.dirname(os.path.abspath(args.state)), args.worker)
     argv = launch_argv(state, args.worker, prompt, herdr, project_worker_parent(state, args.worker, _run_hc, prefix), figures,
@@ -6185,7 +6214,9 @@ def build_parser():
     p.add_argument("--state", required=True)
     p.add_argument("--claude-md", required=True)
     p.add_argument("--worker", required=True, help="a worker id (w-0123) or a manager handle (p-0006)")
-    p.add_argument("--prompt-file", required=True)
+    p.add_argument("--prompt-file")
+    p.add_argument("--resume", action="store_true",
+                   help="a manager only: resume its conversation (claude --resume) under sv, without a prompt")
     p.add_argument("--run", action="store_true", help="run the argv and exit with its status instead of printing it")
     p.set_defaults(func=cmd_launch_plan)
 
