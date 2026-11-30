@@ -5326,6 +5326,26 @@ class NotesScanCliTest(unittest.TestCase):
         self.assertEqual(shown["lang"], "en")
         self.assertEqual([(u["id"], u["description"], u["body"]) for u in shown["requests"]], [(None, "追加", "本文")])
 
+    def test_request_on_a_running_task_is_read_once_settled(self):
+        self.env.put(U1, self.env.text(U1).replace("## 成果物", "### @agent CHANGELOG も直す\n\nUnreleased に 1 行\n\n## 成果物"))
+        self.assertEqual(self.env.scan()["events"], [])
+        os.utime(self.env.path(U1), (time.time() - 120,) * 2)
+        event = self.env.scan()["events"][0]
+        self.assertEqual((event["event"], event["row"]), ("request", 27))
+        self.assertEqual([(u["id"], u["description"]) for u in event["actions"]], [(None, "CHANGELOG も直す")])
+        # Left unhandled (the worker is mid-turn), it is printed again; numbered, it is gone.
+        self.assertEqual([e["event"] for e in self.env.scan()["events"]], ["request"])
+        state = self.env.load()
+        state["tasks"][0]["note_seen"] = event["ack"]
+        code, _, err = self.env.commit(state, {U1: [{"op": "ua_adopt", "ua": {"description": "CHANGELOG も直す"}, "reply": "w-0020 に送りました"}]})
+        self.assertEqual(code, 0, err)
+        os.utime(self.env.path(U1), (time.time() - 120,) * 2)
+        self.assertEqual(self.env.scan()["events"], [])
+        # Paused or handed to the user, the request waits for resume (AC-12).
+        self.env.put(U1, self.env.text(U1).replace("## 成果物", "### @agent docs も見る\n\n## 成果物").replace('assignee: "agent"', 'assignee: "user"'))
+        os.utime(self.env.path(U1), (time.time() - 120,) * 2)
+        self.assertEqual([e["event"] for e in self.env.scan()["events"]], ["pause"])
+
     def test_events_carry_unnumbered_requests(self):
         request = "### @agent CHANGELOG も直す\n\nUnreleased に 1 行\n\n## 成果物"
         # Writing a request without a status change prints nothing (it is read on the next transition).

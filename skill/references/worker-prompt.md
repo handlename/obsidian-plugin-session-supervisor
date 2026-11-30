@@ -129,7 +129,7 @@ A replacement worker (`replaced_by`, SKILL.md 6.8) takes over the role of a work
 
 ## Follow-up message
 
-Sent with `hc send <terminal>` to a running worker of the task (SKILL.md 6.7 (a), 6.13 `resume`) when the user adds a follow-up request: in the supervisor session, or as a `### @agent` request in the task note. `{followup.text}` is the body of that `req` item (several requests are joined, oldest first). The worker keeps its branch and, if a pull request exists, that pull request is updated.
+Sent with `hc send <terminal>` to a running worker of the task (SKILL.md 6.7 (a), 6.13 `resume` and `request`) when the user adds a follow-up request: in the supervisor session, or as a `### @agent` request in the task note. `{followup.text}` is the body of that `req` item (several requests are joined, oldest first). The worker keeps its branch and, if a pull request exists, that pull request is updated.
 
 ````markdown
 The user sent a follow-up request in the {supervisor session | task note (Obsidian)}. Verbatim:

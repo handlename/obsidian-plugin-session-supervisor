@@ -100,7 +100,7 @@ SEEN_KEYS = ("status", "assignee", "ua_sha", "art_sha", "doc_shas")
 # Sections of a project note that only the supervisor writes (or that are a fixed kanban): editing them is no project_edit.
 DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク")
 # A project note must stay unchanged this long before its edit is reported, so the manager never reads a half-written note.
-PROJECT_EDIT_SETTLE = 60
+PROJECT_EDIT_SETTLE = 60  # also holds back a running task's request (row 27)
 NOTE_MOVED_KEYS = {
     "tasks": ("title", "request", "status", "user_actions", "agent_actions", "artifacts", "subtasks"),
     "projects": ("name", "context_doc_url", "user_actions"),
@@ -5582,6 +5582,12 @@ def notes_scan(state, texts, uids, vault=None):
         if result["event"] == "none" and any(ua_open(u) and u["done_marked"] and u["id"] for u in uas):
             # The user checked 完了にする: the item is acked now, whoever the assignee is (row 25).
             result = dict(result, event="ua_done", row=25)
+        elif (result["event"] == "none" and kind == "task" and live and not ctx["hold"] and _pair(cur) == ("in progress", "agent")
+              and any(u["id"] is None and u["kind"] == "req" and ua_open(u) for u in uas)):
+            # A request written while the task runs is read without a pause once the user has left it for a while (row 27).
+            if vault and _recently_changed(os.path.join(vault, rels[0])):
+                continue
+            result = dict(result, event="request", row=27)
         # A change that needs nothing (an answer or checkbox edit, a paused note moved between user values) is not
         # printed; it is acked with the next event of the note. AC-12: nothing happens while the assignee is user.
         if result["event"] == "none" and not result["clear_invalid"]:

@@ -403,7 +403,7 @@ Note ops (all idempotent): `st_adopt {st: {text, id?}}` numbers the first unnumb
 
 ### User changes (`user_transition`)
 
-`notes-scan` compares each note with `note_seen` (or with the `before` values of an unconfirmed journal entry) and classifies the change. `state_tool` writes `done` / `agent` only for a batch member waiting for its batch confirmation task (completion is still the user's to confirm: row 13 on the member or on its batch confirmation task); the other rows seen from done/agent cover notes written by earlier versions. Any combination not listed is `invalid`: the user is told, `user_hold` (`reason: invalid`) stops props and starts, and nothing is acked until the user sets listed values. A change of `## アクション` alone needs no handling, except a checked `完了にする` (row 25), which the supervisor acks at once even while the assignee is user.
+`notes-scan` compares each note with `note_seen` (or with the `before` values of an unconfirmed journal entry) and classifies the change. `state_tool` writes `done` / `agent` only for a batch member waiting for its batch confirmation task (completion is still the user's to confirm: row 13 on the member or on its batch confirmation task); the other rows seen from done/agent cover notes written by earlier versions. Any combination not listed is `invalid`: the user is told, `user_hold` (`reason: invalid`) stops props and starts, and nothing is acked until the user sets listed values. A change of `## アクション` alone needs no handling, except a checked `完了にする` (row 25), which the supervisor acks at once even while the assignee is user, and an unnumbered `### @agent` on a running task (row 27).
 
 | # | Seen | Now | Condition | Event |
 | :--- | :--- | :--- | :--- | :--- |
@@ -433,8 +433,9 @@ Note ops (all idempotent): `st_adopt {st: {text, id?}}` numbers the first unnumb
 | 24 | in progress/user | in progress/agent | project with `done_proposed` | `reject_done` |
 | 25 | any row whose event is `none` | an open numbered item with `- [x] 完了にする` in its `answer` | | `ua_done` |
 | 26 | only the sections of `doc_shas` changed | same values | project | `project_edit` (with `sections`, the changed section names) |
+| 27 | any row whose event is `none`, in progress/agent without `user_hold` | an open unnumbered `### @agent` request | live task | `request` |
 
-An ack of a status event or of #22 keeps the seen `art_sha` / `doc_shas` when that section changed too, so the next scan reports it; `commit` accepts such an ack. `notes-scan` holds a `project_edit` back until the note has not been modified for 60 seconds (`PROJECT_EDIT_SETTLE`), so the manager never reads a note the user is still typing. `commit` acks the supervisor's own writes of those sections (`kn_set`) as it does for `## アクション`.
+An ack of a status event or of #22 keeps the seen `art_sha` / `doc_shas` when that section changed too, so the next scan reports it; `commit` accepts such an ack. `notes-scan` holds a `project_edit` and a `request` back until the note has not been modified for 60 seconds (`PROJECT_EDIT_SETTLE`), so neither the manager nor a worker reads a note the user is still typing. A `request` is printed by every scan until its requests are numbered (`ua_adopt`), so the supervisor can leave it unacked while the worker is mid-turn. `commit` acks the supervisor's own writes of those sections (`kn_set`) as it does for `## アクション`.
 
 The stub case of #16 is checked right after #19 and before the rows that look at a hold or a worker (#8, #11, #12), so a stub set to in progress/agent or backlog/agent is always `reopen` (SKILL.md 6.7 (c)). A change to the same values as before stays `none`.
 
