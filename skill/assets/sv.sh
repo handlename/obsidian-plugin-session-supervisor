@@ -13,9 +13,9 @@ usage() {
   cat >&2 <<'EOF'
 usage: sv.sh start|restart|stop|chat
   start    start sv, sv-watch, and sv-chat (sv must not exist; sv-chat only when it does not exist),
-           and give the live project managers a pane
+           resume the project managers a Herdr restart left as a shell, and give the live ones a pane
   restart  end sv-watch and sv, then start them again (sv-chat is left as it is),
-           and give the live project managers a pane
+           resume the project managers a Herdr restart left as a shell, and give the live ones a pane
   stop     end sv-watch, sv, and sv-chat (workers and managers keep running)
   chat     end sv-chat, then start it again
 EOF
@@ -57,10 +57,22 @@ wait_pane() {
 }
 
 # Project managers run under sv, so their panes go with it; give each live one (p-NNNN) a pane again.
+# After a Herdr restart a kept manager's terminal holds only a shell (hc keep): end it and resume the manager's
+# conversation under sv (launch-plan --resume) first.
 keep_managers() {
   for t in $(hc ls --json | python3 -c 'import json, re, sys
 for t in json.load(sys.stdin)["terminals"]:
-    if re.fullmatch(re.escape(sys.argv[1]) + r"p-[0-9]{4}", t.get("name", "")): print(t["name"])' "$p"); do
+    if re.fullmatch(re.escape(sys.argv[1]) + r"p-[0-9]{4}", t.get("name", "")):
+        print(t["name"] + ("" if t.get("agent") in (None, "claude-code") else ":shell"))' "$p"); do
+    case "$t" in
+      *:shell)
+        t=${t%:shell}
+        end "$t"
+        python3 "$dir/.supervisor/state_tool.py" launch-plan --state "$dir/state.json" --claude-md "$dir/CLAUDE.md" \
+          --worker "${t#"$p"}" --resume --run >/dev/null ||
+          { echo "warning: could not resume the project manager $t" >&2; continue; }
+        ;;
+    esac
     keep "$t"
   done
 }

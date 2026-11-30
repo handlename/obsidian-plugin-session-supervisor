@@ -56,7 +56,9 @@ From any Herdr terminal other than `sv`:
 | Subcommand | What it does |
 | :--- | :--- |
 | `start` | Starts `sv`, `sv-watch`, and `sv-chat`, and gives each live project manager a pane. |
-| `restart` | Restarts `sv` and `sv-watch` (for example after updating the skill and re-running `setup`). |
+| `restart` | Restarts `sv` and `sv-watch` (for example after updating the skill and re-running `setup`, or after a machine restart), and gives each live project manager a pane. |
+
+After Herdr restarts (a machine restart, for example), every terminal with a pane is kept, but its program is replaced by a login shell. `start` and `restart` end such a project manager terminal and resume the manager's conversation in a new one under `sv` (`launch-plan --resume`: `claude --resume <session_id>`, no new prompt). Workers are not resumed: they end, and the supervisor replaces them as usual.
 | `stop` | Stops `sv`, `sv-watch`, and `sv-chat`. Workers and managers keep running; the next `sv` takes them over. |
 | `chat` | Restarts `sv-chat`. |
 

@@ -6343,6 +6343,40 @@ class LaunchPlanTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--cwd") + 1], PROJECT_DIR)
         self.assertNotIn("env", argv)
 
+    def test_resume_manager_argv(self):
+        state = fixture_state()
+        add_project(state)
+        manager = state["projects"][0]["manager"]
+        manager.update(runtime="herdr", session_id=SID, handle="p-0001", title="P-0001 Work MCP")
+        argv = st.resume_argv(state, "p-0001", {"worker_path": "/s"}, "work-")
+        self.assertEqual(argv[:4], ["hc", "run", "--bg", "--json"])
+        self.assertEqual(argv[argv.index("--parent") + 1], "work-sv")
+        self.assertEqual(argv[argv.index("--name") + 1], "work-p-0001")
+        self.assertEqual(argv[argv.index("claude"):argv.index("claude") + 3], ["claude", "--resume", SID])
+        self.assertIn("env", argv)
+        self.assertEqual(argv[-1], "--allowedTools=Bash(hc send work-sv:*)")
+        manager["intended_state"] = "terminated"
+        with self.assertRaises(st.StateError):
+            st.resume_argv(state, "p-0001", {})
+        herdr_worker(state)
+        with self.assertRaises(st.StateError):
+            st.resume_argv(state, "w-0030", {})
+
+    def test_cli_resume_needs_no_prompt(self):
+        env = VaultEnv(self)
+        state = fixture_state()
+        add_project(state)
+        state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
+        env.state_path.write_text(st.serialize(state), encoding="utf-8")
+        (env.dir / "CLAUDE.md").write_text("", encoding="utf-8")
+        args = ("launch-plan", "--state", str(env.state_path), "--claude-md", str(env.dir / "CLAUDE.md"), "--worker", "p-0001")
+        code, out, err = env.run(*args, "--resume")
+        self.assertEqual(code, 0, err)
+        self.assertIn("--resume", json.loads(out)["argv"])
+        code, _, err = env.run(*args)
+        self.assertNotEqual(code, 0)
+        self.assertIn("--prompt-file is required", err)
+
     def test_project_worker_starts_under_its_live_manager_without_notes(self):
         state = fixture_state()
         herdr_worker(state)
@@ -7693,8 +7727,8 @@ class LauncherPrefixTest(unittest.TestCase):
         self.md = self.target / "CLAUDE.md"
         self.base_md = self.md.read_text(encoding="utf-8")
 
-    def fakes(self, before="", after="", select_exit=0):
-        terminals = '{"terminals": [{"address": "t1", "name": "p-0001"}, {"address": "t2", "name": "work-p-0002"}, ' \
+    def fakes(self, before="", after="", select_exit=0, terminals=None):
+        terminals = terminals or '{"terminals": [{"address": "t1", "name": "p-0001"}, {"address": "t2", "name": "work-p-0002"}, ' \
                     '{"address": "t3", "name": "work-w-0003"}]}'
         hc = (f'case "$1" in\n  get) [ "$3" = --json ] && {{ echo \'{{"address": "t9", "labels": {{"herdr.tab": "tb9"}}}}\'; exit 0; }}; exit 1 ;;\n'
               f'  ls) [ "$2" = --json ] && echo \'{terminals}\' ;;\nesac')
@@ -7770,6 +7804,27 @@ class LauncherPrefixTest(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("name_prefix must be", proc.stderr)
         self.assertEqual(calls, [])
+
+    def test_a_manager_left_as_a_shell_is_resumed_before_its_pane(self):
+        self.fakes(terminals='{"terminals": [{"address": "t1", "name": "p-0001", "agent": "fish"}, '
+                             '{"address": "t2", "name": "p-0002", "agent": "claude-code"}]}')
+        # launch-plan --resume reads state.json; with no project p-0001 it fails, so only a warning and no pane.
+        proc, calls = self.run_sh("restart")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("warning: could not resume the project manager p-0001", proc.stderr)
+        after_ls = calls[calls.index("hc ls --json") + 1:]
+        self.assertEqual(after_ls[:3], ["hc kill p-0001", "hc rm p-0001", "hc get p-0002 --json"])
+        state = fixture_state()
+        add_project(state)
+        state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
+        (self.target / "state.json").write_text(st.serialize(state), encoding="utf-8")
+        proc, calls = self.run_sh("restart")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        after_ls = calls[calls.index("hc ls --json") + 1:]
+        self.assertEqual(after_ls[:2], ["hc kill p-0001", "hc rm p-0001"])
+        self.assertTrue(after_ls[2].startswith(f"hc run --bg --json --name p-0001 --cwd {PROJECT_DIR} "), after_ls[2])
+        self.assertIn(f"--parent sv claude --resume {SID} ", after_ls[2])
+        self.assertEqual(after_ls[3:5], ["hc get p-0001 --json", "herdr-app do terminal.keep --terminal t9"])
 
     def test_stop_with_prefix(self):
         self.fakes()
