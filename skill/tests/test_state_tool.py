@@ -5326,6 +5326,26 @@ class NotesScanCliTest(unittest.TestCase):
         self.assertEqual(shown["lang"], "en")
         self.assertEqual([(u["id"], u["description"], u["body"]) for u in shown["requests"]], [(None, "追加", "本文")])
 
+    def test_request_on_a_running_task_is_read_once_settled(self):
+        self.env.put(U1, self.env.text(U1).replace("## 成果物", "### @agent CHANGELOG も直す\n\nUnreleased に 1 行\n\n## 成果物"))
+        self.assertEqual(self.env.scan()["events"], [])
+        os.utime(self.env.path(U1), (time.time() - 120,) * 2)
+        event = self.env.scan()["events"][0]
+        self.assertEqual((event["event"], event["row"]), ("request", 27))
+        self.assertEqual([(u["id"], u["description"]) for u in event["actions"]], [(None, "CHANGELOG も直す")])
+        # Left unhandled (the worker is mid-turn), it is printed again; numbered, it is gone.
+        self.assertEqual([e["event"] for e in self.env.scan()["events"]], ["request"])
+        state = self.env.load()
+        state["tasks"][0]["note_seen"] = event["ack"]
+        code, _, err = self.env.commit(state, {U1: [{"op": "ua_adopt", "ua": {"description": "CHANGELOG も直す"}, "reply": "w-0020 に送りました"}]})
+        self.assertEqual(code, 0, err)
+        os.utime(self.env.path(U1), (time.time() - 120,) * 2)
+        self.assertEqual(self.env.scan()["events"], [])
+        # Paused or handed to the user, the request waits for resume (AC-12).
+        self.env.put(U1, self.env.text(U1).replace("## 成果物", "### @agent docs も見る\n\n## 成果物").replace('assignee: "agent"', 'assignee: "user"'))
+        os.utime(self.env.path(U1), (time.time() - 120,) * 2)
+        self.assertEqual([e["event"] for e in self.env.scan()["events"]], ["pause"])
+
     def test_events_carry_unnumbered_requests(self):
         request = "### @agent CHANGELOG も直す\n\nUnreleased に 1 行\n\n## 成果物"
         # Writing a request without a status change prints nothing (it is read on the next transition).
@@ -5604,6 +5624,13 @@ class AttachCliTest(unittest.TestCase):
             self.assertEqual(st.parse_report(block({**base, "figures": bad}))["error"], "figures must be a list of absolute paths")
         self.assertTrue(st.parse_report(block({**base, "explainers": ["/tmp/a.html"]}))["ok"])
         self.assertEqual(st.parse_report(block({**base, "explainers": ["a.html"]}))["error"], "explainers must be a list of absolute paths")
+
+    def test_parse_report_checks_result(self):
+        base = {"task_id": "T-1", "worker_id": "w-1", "status": "done", "summary": "", "artifacts": {}, "blockers": [],
+                "next_action": ""}
+        block = lambda r: f"```supervisor-report\n{json.dumps(r)}\n```"
+        self.assertTrue(st.parse_report(block({**base, "result": "| a |\n| - |"}))["ok"])
+        self.assertEqual(st.parse_report(block({**base, "result": ["x"]}))["error"], "result must be a string")
 
 
 class ProjectEditTest(unittest.TestCase):
@@ -5971,6 +5998,24 @@ class VerifyFixesTest(unittest.TestCase):
         self.assertEqual(self.env.commit(None, {U3: [self.create(U3, "提案A")]})[0], 0)
         self.assertIn("提案A", self.env.text(U3))
 
+    def test_a_chat_task_waits_in_backlog_user_until_delegated(self):
+        op = dict(self.create(U3, "typo を直す"), original="README の typo を直して")
+        bad = dict(op, status="in progress", assignee="agent")
+        before = self.env.state_path.read_bytes()
+        code, _, err = self.env.commit(None, {U3: [bad]})
+        self.assertEqual(code, 1)
+        self.assertIn(f"note {U3}: a task note created without a task must be backlog / user", err)
+        self.assertEqual(self.env.state_path.read_bytes(), before)
+        code, _, err = self.env.commit(None, {U3: [op, {"op": "done_when_set", "text": "- typo がない"}]})
+        self.assertEqual(code, 0, err)
+        self.assertEqual([t["uid"] for t in self.env.load()["tasks"]], [U1])
+        props = st.parse_frontmatter(self.env.text(U3))[0]
+        self.assertEqual((props["status"], props["assignee"]), ("backlog", "user"))
+        self.assertIn("- typo がない", self.env.text(U3))
+        self.assertEqual(self.env.scan()["events"], [])
+        self.env.put(U3, self.env.text(U3).replace('assignee: "user"', 'assignee: "agent"'))
+        self.assertEqual([e["event"] for e in self.env.scan()["events"]], ["pickup"])
+
     def finished_note_without_stub(self):
         cand = self.env.load()
         find(cand["workers"], "w-0020").update(intended_state="terminated", observed_state="terminated")
@@ -6335,6 +6380,40 @@ class LaunchPlanTest(unittest.TestCase):
         self.assertIn("project=P-0001", argv)
         self.assertEqual(argv[argv.index("--cwd") + 1], PROJECT_DIR)
         self.assertNotIn("env", argv)
+
+    def test_resume_manager_argv(self):
+        state = fixture_state()
+        add_project(state)
+        manager = state["projects"][0]["manager"]
+        manager.update(runtime="herdr", session_id=SID, handle="p-0001", title="P-0001 Work MCP")
+        argv = st.resume_argv(state, "p-0001", {"worker_path": "/s"}, "work-")
+        self.assertEqual(argv[:4], ["hc", "run", "--bg", "--json"])
+        self.assertEqual(argv[argv.index("--parent") + 1], "work-sv")
+        self.assertEqual(argv[argv.index("--name") + 1], "work-p-0001")
+        self.assertEqual(argv[argv.index("claude"):argv.index("claude") + 3], ["claude", "--resume", SID])
+        self.assertIn("env", argv)
+        self.assertEqual(argv[-1], "--allowedTools=Bash(hc send work-sv:*)")
+        manager["intended_state"] = "terminated"
+        with self.assertRaises(st.StateError):
+            st.resume_argv(state, "p-0001", {})
+        herdr_worker(state)
+        with self.assertRaises(st.StateError):
+            st.resume_argv(state, "w-0030", {})
+
+    def test_cli_resume_needs_no_prompt(self):
+        env = VaultEnv(self)
+        state = fixture_state()
+        add_project(state)
+        state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
+        env.state_path.write_text(st.serialize(state), encoding="utf-8")
+        (env.dir / "CLAUDE.md").write_text("", encoding="utf-8")
+        args = ("launch-plan", "--state", str(env.state_path), "--claude-md", str(env.dir / "CLAUDE.md"), "--worker", "p-0001")
+        code, out, err = env.run(*args, "--resume")
+        self.assertEqual(code, 0, err)
+        self.assertIn("--resume", json.loads(out)["argv"])
+        code, _, err = env.run(*args)
+        self.assertNotEqual(code, 0)
+        self.assertIn("--prompt-file is required", err)
 
     def test_project_worker_starts_under_its_live_manager_without_notes(self):
         state = fixture_state()
@@ -7811,8 +7890,8 @@ class LauncherPrefixTest(unittest.TestCase):
         self.md = self.target / "CLAUDE.md"
         self.base_md = self.md.read_text(encoding="utf-8")
 
-    def fakes(self, before="", after="", select_exit=0):
-        terminals = '{"terminals": [{"address": "t1", "name": "p-0001"}, {"address": "t2", "name": "work-p-0002"}, ' \
+    def fakes(self, before="", after="", select_exit=0, terminals=None):
+        terminals = terminals or '{"terminals": [{"address": "t1", "name": "p-0001"}, {"address": "t2", "name": "work-p-0002"}, ' \
                     '{"address": "t3", "name": "work-w-0003"}]}'
         hc = (f'case "$1" in\n  get) [ "$3" = --json ] && {{ echo \'{{"address": "t9", "labels": {{"herdr.tab": "tb9"}}}}\'; exit 0; }}; exit 1 ;;\n'
               f'  ls) [ "$2" = --json ] && echo \'{terminals}\' ;;\nesac')
@@ -7888,6 +7967,32 @@ class LauncherPrefixTest(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("name_prefix must be", proc.stderr)
         self.assertEqual(calls, [])
+
+    def test_a_manager_left_as_a_shell_is_resumed_before_its_pane(self):
+        # From a real `hc ls --json`: a recovered shell is the login shell; a running claude shows claude-code or env.
+        self.fakes(terminals='{"terminals": [{"address": "t1", "name": "p-0001", "agent": "fish"}, '
+                             '{"address": "t2", "name": "p-0002", "agent": "claude-code"}, '
+                             '{"address": "t4", "name": "p-0003", "agent": "env"}]}')
+        # launch-plan --resume reads state.json; with no project p-0001 it fails, so only a warning and no pane.
+        proc, calls = self.run_sh("restart")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("warning: could not resume the project manager p-0001", proc.stderr)
+        after_ls = calls[calls.index("hc ls --json") + 1:]
+        self.assertEqual(after_ls[:3], ["hc kill p-0001", "hc rm p-0001", "hc get p-0002 --json"])
+        self.assertNotIn("hc kill p-0002", calls)
+        self.assertNotIn("hc kill p-0003", calls)
+        self.assertIn("hc get p-0003 --json", calls)
+        state = fixture_state()
+        add_project(state)
+        state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
+        (self.target / "state.json").write_text(st.serialize(state), encoding="utf-8")
+        proc, calls = self.run_sh("restart")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        after_ls = calls[calls.index("hc ls --json") + 1:]
+        self.assertEqual(after_ls[:2], ["hc kill p-0001", "hc rm p-0001"])
+        self.assertTrue(after_ls[2].startswith(f"hc run --bg --json --name p-0001 --cwd {PROJECT_DIR} "), after_ls[2])
+        self.assertIn(f"--parent sv claude --resume {SID} ", after_ls[2])
+        self.assertEqual(after_ls[3:5], ["hc get p-0001 --json", "herdr-app do terminal.keep --terminal t9"])
 
     def test_stop_with_prefix(self):
         self.fakes()

@@ -103,7 +103,7 @@ SEEN_KEYS = ("status", "assignee", "ua_sha", "art_sha", "doc_shas")
 # Sections of a project note that only the supervisor writes (or that are a fixed kanban): editing them is no project_edit.
 DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク")
 # A project note must stay unchanged this long before its edit is reported, so the manager never reads a half-written note.
-PROJECT_EDIT_SETTLE = 60
+PROJECT_EDIT_SETTLE = 60  # also holds back a running task's request (row 27)
 NOTE_MOVED_KEYS = {
     "tasks": ("title", "request", "status", "user_actions", "agent_actions", "artifacts", "subtasks"),
     "projects": ("name", "context_doc_url", "user_actions"),
@@ -1809,6 +1809,8 @@ def parse_report(text, expect_task=None, expect_worker=None, allow_awaiting_mana
     figures = report.get("figures", [])
     if not isinstance(figures, list) or not all(isinstance(f, str) and os.path.isabs(f) for f in figures):
         return {"ok": False, "error": "figures must be a list of absolute paths"}
+    if not isinstance(report.get("result", ""), str):
+        return {"ok": False, "error": "result must be a string"}
     explainers = report.get("explainers", [])
     if not isinstance(explainers, list) or not all(isinstance(f, str) and os.path.isabs(f) for f in explainers):
         return {"ok": False, "error": "explainers must be a list of absolute paths"}
@@ -4554,6 +4556,13 @@ def _commit_v3(args, current):
             except StateError as e:
                 problems.append(f"{paths[uid]}: props not written ({e})")
     task_uids = {t.get("uid") for key in ("tasks", "history") for t in view_new.get(key, [])}
+    # A task note created without a task waits for the user to delegate it (a chat request or a proposal, SKILL.md 6.1).
+    loose = sorted(uid for uid, items in ops.items() for o in items
+                   if o.get("op") == "create" and o.get("kind") == "task" and uid not in task_uids
+                   and (o.get("status"), o.get("assignee")) != ("backlog", "user"))
+    if loose:
+        raise StateError(f"note {', '.join(loose)}: a task note created without a task must be backlog / user "
+                         "(SKILL.md 6.1, From this chat)")
     for uid, ids in id_props(view_new).items():
         if uid in task_uids and after.get(uid):
             ids = dict(ids, subtasks=subtask_progress(after[uid]))
@@ -5205,6 +5214,27 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
     return argv
 
 
+def resume_argv(state, ident, herdr, prefix=""):
+    """The `hc run` argv that resumes the conversation of the herdr manager `ident` under `sv`, without a prompt: after
+    a Herdr restart its kept terminal holds only a shell (`hc keep`), and sv.sh starts it again with this."""
+    kind, session, cwd, label = _herdr_target(state, ident)
+    sid = session.get("session_id")
+    if kind != "manager" or session.get("runtime") != "herdr" or not (isinstance(sid, str) and UUID_RE.match(sid)):
+        raise StateError(f"{ident} is not a herdr manager with a uuid session_id")
+    if session.get("intended_state") == "terminated":
+        raise StateError(f"{ident} is intended terminated; it is not resumed")
+    if not cwd or not os.path.isabs(cwd):
+        raise StateError(f"{ident} has no absolute cwd")
+    argv = ["hc", "run", "--bg", "--json", "--name", prefix + ident, "--cwd", cwd, "--label", f"sv={kind}", "--label", label,
+            "--outlive-parent", "--parent", prefix + "sv"]
+    if herdr.get("worker_path"):
+        argv += ["env", f"PATH={herdr['worker_path']}"]
+    argv += ["claude", "--resume", sid]
+    if session.get("model"):
+        argv += ["--model", session["model"]]
+    return argv + ["--permission-mode", "auto", "-n", session.get("title") or ident, REPORT_TOOL.format(prefix)]
+
+
 def project_worker_parent(state, ident, runner, prefix=""):
     """Address of the live manager terminal of the project of worker `ident`, or None (not a project worker, or the
     manager is not live: the worker then starts under `sv`)."""
@@ -5241,6 +5271,14 @@ def cmd_launch_plan(args):
     if errors:
         raise StateError(errors)
     prefix = name_prefix(text)
+    if args.resume:
+        argv = resume_argv(state, args.worker, herdr, prefix)
+        if args.run:
+            return subprocess.run(argv).returncode
+        print(json.dumps({"argv": argv}, ensure_ascii=False))
+        return 0
+    if not args.prompt_file:
+        raise StateError("--prompt-file is required without --resume")
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
     figures = figures_dir(os.path.dirname(os.path.abspath(args.state)), args.worker)
     argv = launch_argv(state, args.worker, prompt, herdr, project_worker_parent(state, args.worker, _run_hc, prefix), figures,
@@ -5601,6 +5639,12 @@ def notes_scan(state, texts, uids, vault=None):
         if result["event"] == "none" and any(ua_open(u) and u["done_marked"] and u["id"] for u in uas):
             # The user checked 完了にする: the item is acked now, whoever the assignee is (row 25).
             result = dict(result, event="ua_done", row=25)
+        elif (result["event"] == "none" and kind == "task" and live and not ctx["hold"] and _pair(cur) == ("in progress", "agent")
+              and any(u["id"] is None and u["kind"] == "req" and ua_open(u) for u in uas)):
+            # A request written while the task runs is read without a pause once the user has left it for a while (row 27).
+            if vault and _recently_changed(os.path.join(vault, rels[0])):
+                continue
+            result = dict(result, event="request", row=27)
         # A change that needs nothing (an answer or checkbox edit, a paused note moved between user values) is not
         # printed; it is acked with the next event of the note. AC-12: nothing happens while the assignee is user.
         if result["event"] == "none" and not result["clear_invalid"]:
@@ -6298,7 +6342,9 @@ def build_parser():
     p.add_argument("--state", required=True)
     p.add_argument("--claude-md", required=True)
     p.add_argument("--worker", required=True, help="a worker id (w-0123) or a manager handle (p-0006)")
-    p.add_argument("--prompt-file", required=True)
+    p.add_argument("--prompt-file")
+    p.add_argument("--resume", action="store_true",
+                   help="a manager only: resume its conversation (claude --resume) under sv, without a prompt")
     p.add_argument("--run", action="store_true", help="run the argv and exit with its status instead of printing it")
     p.set_defaults(func=cmd_launch_plan)
 
