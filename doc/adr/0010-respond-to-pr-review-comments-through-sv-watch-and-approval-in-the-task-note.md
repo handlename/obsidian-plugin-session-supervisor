@@ -1,4 +1,4 @@
-# 9. Respond to PR review comments through sv-watch and approval in the task note
+# 10. Respond to PR review comments through sv-watch and approval in the task note
 
 Date: 2026-11-29
 
