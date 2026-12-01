@@ -71,6 +71,9 @@ FOLLOW_UP_CLOSE_ON = ("pr_closed", "manual")
 FOLLOW_UP_PLACEHOLDERS = ("{label}", "{url}")
 FOLLOW_UP_TEXT_MAX = 200
 PR_URL_RE = re.compile(r"^https?://[^/]+/([^/]+)/([^/]+)/pull/(\d+)/?$", re.I)
+# PR comment watch (SKILL.md 6.17): the three kinds of GitHub comments, and the mark the worker's own replies start with.
+PR_COMMENT_KINDS = ("inline", "issue", "review")
+WORKER_MARK = "<sub>🤖 by session-supervisor worker</sub>"
 
 NOTE_STATUSES = ("backlog", "in progress", "pending", "done", "archived")
 ASSIGNEES = ("user", "agent")
@@ -925,6 +928,7 @@ def _shape_errors(state):
         derived = t.get("derived_from")
         if derived is not None and not (isinstance(derived, dict) and all(_str(derived.get(k)) for k in ("task_id", "context"))):
             errors.append(f"task {t['id']}: derived_from must be {{task_id, context}} with non-empty strings")
+        errors += _pr_comment_watch_errors(t)
     errors += _after_errors(state) + _batch_errors(state)
     for w in state["workers"]:
         for key in ("task_id", "cwd"):
@@ -947,6 +951,23 @@ def _shape_errors(state):
                     errors.append(f"task {t['id']}: user_action {ua.get('id')} follow_up must be an object or absent")
                 if "proposal" in ua:
                     errors.append(f"task {t['id']}: user_action {ua.get('id')} proposal belongs to a project user action")
+    return errors
+
+
+def _pr_comment_watch_errors(task):
+    errors, prefix = [], f"task {task['id']}"
+    watch = task.get("pr_comment_watch")
+    if watch is not None:
+        if not (_fields_ok(watch, ("action", "at")) and watch["action"].startswith("AA-") and UA_ID_RE.match(watch["action"])):
+            errors.append(f"{prefix}: pr_comment_watch must be null or {{action: AA-NNNN, at}}")
+        elif "agent_actions" in task and watch["action"] not in {aa["id"] for aa in task["agent_actions"]}:
+            errors.append(f"{prefix}: pr_comment_watch.action {watch['action']} is not an open agent action of the task; "
+                          "remove pr_comment_watch in the candidate that completes it")
+    seen = task.get("pr_comments_seen")
+    if seen is not None and not (isinstance(seen, dict) and all(
+            PR_URL_RE.match(url) and isinstance(marks, dict) and set(marks) <= set(PR_COMMENT_KINDS)
+            and all(_nonneg_int(v) for v in marks.values()) for url, marks in seen.items())):
+        errors.append(f"{prefix}: pr_comments_seen must map PR urls to {{{', '.join(PR_COMMENT_KINDS)}}} with non-negative integers")
     return errors
 
 
@@ -5756,6 +5777,106 @@ def watch_messages(scan, terminals, notify_address, memo):
     return messages
 
 
+def pr_comment_targets(view):
+    """(task id, pr url, seen) for each open pr artifact of a task with pr_comment_watch (SKILL.md 6.17)."""
+    out = []
+    for task in view.get("tasks", []):
+        if not task.get("pr_comment_watch"):
+            continue
+        seen = task.get("pr_comments_seen") or {}
+        urls = [a["url"] for a in task.get("artifacts", []) if a.get("kind") == "pr" and PR_URL_RE.match(a.get("url") or "")]
+        for url in dict.fromkeys(urls):
+            out.append((task["id"], url, seen.get(url) or {}))
+    return out
+
+
+def classify_pr_comment(comment, login, can_write):
+    """own, others, or None (left out) for one GitHub comment or review. The worker posts with the user's gh auth, so
+    a body starting with the worker mark is the worker's reply, not the user's comment."""
+    user = comment.get("user") or {}
+    body = (comment.get("body") or "").strip()
+    name = user.get("login") or ""
+    if not body or user.get("type") == "Bot" or name.endswith("[bot]"):
+        return None
+    if name == login:
+        return None if body.startswith(WORKER_MARK) else "own"
+    return "others" if can_write(name) else None
+
+
+def pr_comment_message(task_id, url, comments, seen, login, can_write):
+    """(message or None, new seen) for one watched PR. comments maps each of PR_COMMENT_KINDS to the GitHub objects
+    of that kind; only ids above seen[kind] are new. seen rises over every new comment, the left-out ones included."""
+    groups, new_seen = {"own": [], "others": []}, dict(seen)
+    for kind in PR_COMMENT_KINDS:
+        for c in sorted(comments.get(kind, []), key=lambda c: c["id"]):
+            if c["id"] <= seen.get(kind, 0):
+                continue
+            new_seen[kind] = max(new_seen.get(kind, 0), c["id"])
+            who = classify_pr_comment(c, login, can_write)
+            if who:
+                groups[who].append(f"{kind}:{c['id']}")
+    if not groups["own"] and not groups["others"]:
+        return None, new_seen
+    fmt = lambda items: ",".join(items) or "-"
+    marks = ",".join(f"{k}:{new_seen[k]}" for k in PR_COMMENT_KINDS if k in new_seen)
+    return (f"pr-comments: {task_id} {url} own={fmt(groups['own'])} others={fmt(groups['others'])} seen={marks}",
+            new_seen)
+
+
+def _gh_api(runner, path, jq=None):
+    argv = ["gh", "api", path] + (["--jq", jq] if jq else [])
+    proc = runner(argv)
+    if proc.returncode != 0:
+        raise StateError(f"{' '.join(argv)} exited with {proc.returncode}: {(proc.stderr or proc.stdout).strip()}")
+    return proc.stdout if jq else json.loads(proc.stdout or "null")
+
+
+def pr_comment_poll(view, runner, memo):
+    """Messages for sv about the watched PRs: new comments (pr-comments: ... own= others= seen=) and, once per PR,
+    one that is no longer open (pr-comments: T-xxxx <url> closed). memo keeps the login, write permissions, and
+    what was already sent, so a comment is sent once until sv records it in pr_comments_seen."""
+    targets = pr_comment_targets(view)
+    if not targets:
+        return []
+    if "login" not in memo:
+        memo["login"] = _gh_api(runner, "user", ".login").strip()
+    perms = memo.setdefault("perms", {})
+    sent, closed = memo.setdefault("pr_seen", {}), memo.setdefault("pr_closed", set())
+    messages = []
+    for task_id, url, seen in targets:
+        owner, repo, n = PR_URL_RE.match(url).groups()
+        base = f"repos/{owner}/{repo}"
+        try:
+            if _gh_api(runner, f"{base}/pulls/{n}", ".state").strip() != "open":
+                if url not in closed:
+                    closed.add(url)
+                    messages.append(f"pr-comments: {task_id} {url} closed")
+                continue
+
+            def can_write(name):
+                key = f"{base}:{name}"
+                if key not in perms:
+                    try:
+                        perms[key] = _gh_api(runner, f"{base}/collaborators/{name}/permission", ".permission").strip()
+                    except StateError:
+                        perms[key] = "none"
+                return perms[key] in ("admin", "maintain", "write")
+
+            # ponytail: first 100 of each kind only; page through when a PR outgrows that.
+            comments = {kind: _gh_api(runner, f"{base}/{path.format(n=n)}?per_page=100") or []
+                        for kind, path in (("inline", "pulls/{n}/comments"), ("issue", "issues/{n}/comments"),
+                                           ("review", "pulls/{n}/reviews"))}
+        except (StateError, ValueError) as e:
+            print(f"warning: {url}: {e}", file=sys.stderr)
+            continue
+        floor = {k: v for k in PR_COMMENT_KINDS if (v := max(seen.get(k, 0), sent.get(url, {}).get(k, 0)))}
+        message, new_seen = pr_comment_message(task_id, url, comments, floor, memo["login"], can_write)
+        sent[url] = new_seen
+        if message:
+            messages.append(message)
+    return messages
+
+
 def tab_renames(state, spaces, prefix=""):
     """(tab id, new name) for each Herdr tab that is still named after the herdr worker or manager in it, as Herdr names
     the tab when the user gives that terminal a pane: `w-NNNN <task title>` / `p-NNNN <project name>` (with the
@@ -5789,9 +5910,10 @@ def rename_tabs(state, runner, prefix=""):
     return renames
 
 
-def watch_tick(state_path, notify, runner, memo):
-    """One tick of watch-vault: scan notes, read hc, send the messages, name the Herdr tabs of kept sessions. Writes
-    nothing of the supervisor. Returns the messages sent."""
+def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.monotonic):
+    """One tick of watch-vault: scan notes, read hc, send the messages, poll the watched PRs (at most every
+    pr_interval seconds), name the Herdr tabs of kept sessions. Writes nothing of the supervisor. Returns the messages
+    sent."""
     state = _read_json(state_path)
     _require_v3(state, state_path)
     prefix = dir_name_prefix(os.path.dirname(os.path.abspath(state_path)))
@@ -5801,6 +5923,12 @@ def watch_tick(state_path, notify, runner, memo):
     terminals = own_terminals(_hc_json(runner, ["hc", "ls", "--all", "--json"]).get("terminals", []), prefix)
     target = _hc_json(runner, ["hc", "get", notify, "--json"]).get("address")
     messages = watch_messages(scan, terminals, target, memo)
+    if clock() - memo.get("pr_at", float("-inf")) >= pr_interval:
+        memo["pr_at"] = clock()
+        try:
+            messages += pr_comment_poll(join_view(state, _notes_by_uid(texts, uids)), runner, memo)
+        except (StateError, ValueError) as e:
+            print(f"warning: {e}", file=sys.stderr)
     for text in messages:
         _hc_json(runner, ["hc", "send", notify, text])
     rename_tabs(state, runner, prefix)
@@ -5812,7 +5940,7 @@ def cmd_watch_vault(args, runner=None, sleep=time.sleep):
     memo = {}
     while True:
         try:
-            watch_tick(args.state, args.notify, runner, memo)
+            watch_tick(args.state, args.notify, runner, memo, args.pr_interval)
         except (StateError, OSError, ValueError) as e:
             print(f"warning: {e}", file=sys.stderr)
         if args.once:
@@ -6235,6 +6363,8 @@ def build_parser():
     p.add_argument("--state", required=True)
     p.add_argument("--notify", help="the supervisor terminal (default: <name_prefix>sv)")
     p.add_argument("--interval", type=float, default=10, help="seconds between ticks (default: 10)")
+    p.add_argument("--pr-interval", type=float, default=180,
+                   help="seconds between polls of the PRs of tasks with pr_comment_watch (default: 180)")
     p.add_argument("--once", action="store_true", help="run one tick and exit")
     p.set_defaults(func=cmd_watch_vault)
 
