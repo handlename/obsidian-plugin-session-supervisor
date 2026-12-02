@@ -4,9 +4,11 @@ Date: 2026-11-29
 
 ## Status
 
-Accepted
+Superseded
 
 Supersedes [7. Limit the plugin commands to status and title and project](0007-limit-the-plugin-commands-to-status-and-title-and-project.md)
+
+Superseded by [11. Rename the open by ID command to open note](0011-rename-the-open-by-id-command-to-open-note.md)
 
 ## Context
 

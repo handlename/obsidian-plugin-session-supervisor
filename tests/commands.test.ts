@@ -25,7 +25,7 @@ vi.mock("../src/ui", () => ({
 	pick: (...args: unknown[]) => pick(...args),
 }));
 
-const { changeStatus, openById, setTitleAndProject } = await import(
+const { changeStatus, openNote, setTitleAndProject } = await import(
 	"../src/commands"
 );
 
@@ -317,7 +317,7 @@ describe("changeStatus", () => {
 	});
 });
 
-describe("openById", () => {
+describe("openNote", () => {
 	beforeEach(() => pick.mockReset());
 
 	it("asks the root with the active note's first, then opens the picked note of that root", async () => {
@@ -333,7 +333,7 @@ describe("openById", () => {
 		// biome-ignore lint/suspicious/noExplicitAny: the candidates the command passes
 		pick.mockImplementationOnce(async (_app, items: any[]) => items[1]);
 		// biome-ignore lint/suspicious/noExplicitAny: fake app
-		await openById(app as any);
+		await openNote(app as any);
 		expect(pick.mock.calls[0][1]).toEqual(["sv/work", "sv/personal"]);
 		const [, items, label, detail] = pick.mock.calls[1];
 		// biome-ignore lint/suspicious/noExplicitAny: the candidates the command passes
@@ -349,7 +349,7 @@ describe("openById", () => {
 		const { app, opened } = fakeApp(fakeFile("x.md", {}));
 		pick.mockResolvedValueOnce(null);
 		// biome-ignore lint/suspicious/noExplicitAny: fake app
-		await openById(app as any);
+		await openNote(app as any);
 		expect(pick).toHaveBeenCalledTimes(1);
 		expect(opened).toEqual([]);
 	});
