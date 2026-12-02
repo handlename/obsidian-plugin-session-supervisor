@@ -74,3 +74,35 @@ This mode does not compare with `state.json`, so it also re-adds follow-ups the 
 
 - `pr_closed`: at the start of a turn that begins with the user's message, the supervisor asks one `pr-state` observer for the state of every such PR and removes those reported `MERGED` or `CLOSED` ([observer-brief.md](observer-brief.md)).
 - Any follow-up: the user names it as done in the supervisor's chat, for example `T-0003 UA-0003 ("Review repo-a#42"): done`.
+
+## Merge-ready
+
+`sv-watch` reads the status of every `pr` row of a live task and tells whether the PR is ready to merge (SKILL.md 6.18). A PR is ready when it is open, not a draft, has no merge conflict, and meets the `review` and `ci` of its repository's rule under `## Merge-ready` in `<dir>/CLAUDE.md`. The script parses the section with `parse_merge_ready(text)`.
+
+```markdown
+## Merge-ready
+
+### *
+- review: any
+
+### org/repo-a
+- review: approved
+- ci: success
+```
+
+- `### <owner>/<repo>` (case ignored) is the rule of that repository, `### *` the rule of every other repository. Without either, the defaults apply.
+- Under each `###`, `- <key>: <value>` lines, each key at most once; a key left out keeps its default.
+- The section ends at the next `## ` or `# ` heading. Fenced code blocks and `<!-- ... -->` comments are skipped, as above.
+
+| Key | Value |
+| :--- | :--- |
+| `review` | `required` (default): GitHub's required reviews do not block (the review decision is approved, or the repository requires none). `approved`: an approving review decision. `any`: reviews do not matter. |
+| `ci` | `success` (default): no check failed or is still running (a PR without checks counts). `any`: checks do not matter. |
+
+Validate after every edit:
+
+```bash
+python3 "<dir>/.supervisor/state_tool.py" validate-merge-ready --claude-md "<dir>/CLAUDE.md"
+```
+
+It prints `ok: N repositories` and exits 0, or prints one `error: CLAUDE.md:<line>: ...` line per problem and exits 1. While there is any error, `sv-watch` prints a warning and judges every PR by the defaults.

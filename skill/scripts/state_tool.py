@@ -74,6 +74,22 @@ PR_URL_RE = re.compile(r"^https?://[^/]+/([^/]+)/([^/]+)/pull/(\d+)/?$", re.I)
 # PR comment watch (SKILL.md 6.17): the three kinds of GitHub comments, and the mark the worker's own replies start with.
 PR_COMMENT_KINDS = ("inline", "issue", "review")
 WORKER_MARK = "<sub>🤖 by session-supervisor worker</sub>"
+# PR status tracking (SKILL.md 6.18): the status sv-watch reads with `gh pr view`, kept on the pr row as `status`.
+PR_STATUS_FIELDS = ("state", "review", "ci")
+PR_STATUS_VALUES = {"state": ("draft", "open", "merged", "closed"),
+                    "review": ("approved", "changes_requested", "review_required", "none"),
+                    "ci": ("success", "failure", "pending", "none")}
+PR_STATUS_TEXT = {"state": {"draft": "Draft", "open": "Open", "merged": "Merged", "closed": "Closed"},
+                  "review": {"approved": "承認済み", "changes_requested": "修正依頼", "review_required": "レビュー待ち",
+                             "none": "レビューなし"},
+                  "ci": {"success": "CI 成功", "failure": "CI 失敗", "pending": "CI 実行中", "none": "CI なし"}}
+PR_READY_TEXT = "マージ可能"
+PR_READY_ASK = {"ja": "PR がマージ可能です: {labels}", "en": "PRs are ready to merge: {labels}"}
+MERGE_READY_HEADING = "## Merge-ready"
+# Per repository: review is `approved` (an approving review decision), `required` (GitHub's required reviews do not
+# block: approved or no review decision) or `any`; ci is `success` (no failing or pending check) or `any`.
+MERGE_READY_VALUES = {"review": ("approved", "required", "any"), "ci": ("success", "any")}
+MERGE_READY_DEFAULT = {"review": "required", "ci": "success"}
 
 NOTE_STATUSES = ("backlog", "in progress", "pending", "done", "archived")
 ASSIGNEES = ("user", "agent")
@@ -96,7 +112,7 @@ KN_KEY_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 UA_KINDS = ("ask", "auto", "req")
 UA_DETECTORS = ("worker_report", "worker_started", "archived_observed", "approval_cleared", "pr_closed",
                 "review_state", "start_possible", "manager_report", "foreign_session_gone", "children_closed",
-                "task_done")
+                "task_done", "pr_ready")
 UA_META_KEYS = ("rule", "url", "since")
 HOLD_REASONS = ("pause", "invalid")
 SEEN_KEYS = ("status", "assignee", "ua_sha", "art_sha", "doc_shas")
@@ -113,7 +129,7 @@ HELD_UA_PREFIX = "held-"
 CONSENT_QUOTE_ERROR = ("{prefix}: push_pr requires push_consent.text quoted from push_consent.message when present, "
                        "else from the ## 概要 of the project named by push_consent.project, else from the task request")
 AUTO_CLOSE_REASON = "done/user で完了"
-ART_KEYS = ("n", "g", "kind", "ref", "url", "path", "label", "r")
+ART_KEYS = ("n", "g", "kind", "ref", "url", "path", "label", "status", "r")
 ART_FIELDS = ("kind", "ref", "url", "path", "label")
 FM_KEY_RE = re.compile(r"^([A-Za-z_][\w-]*):(?:[ \t]+(.*?))?[ \t]*$")
 FM_ITEM_RE = re.compile(r"^[ \t]*-(?:[ \t]+(.*?))?[ \t]*$")
@@ -1956,6 +1972,73 @@ def parse_follow_ups(text):
     return rules, []
 
 
+def parse_merge_ready(text):
+    """Parse the `## Merge-ready` section of CLAUDE.md: ({repo: {review, ci}}, errors). repo is `owner/name` in lower
+    case or `*`; a key a heading leaves out keeps MERGE_READY_DEFAULT. Any error makes the result empty."""
+    lines = _strip_ignored(text.splitlines())
+    heads = [i for i, line in enumerate(lines) if line.rstrip() == MERGE_READY_HEADING]
+    if not heads:
+        return {}, []
+    if len(heads) > 1:
+        return {}, [f"CLAUDE.md:{i + 1}: duplicate '{MERGE_READY_HEADING}' heading" for i in heads[1:]]
+    rules, errors, repo = {}, [], None
+    for i in range(heads[0] + 1, len(lines)):
+        n, line = i + 1, lines[i].rstrip()
+        if re.match(r"^#{1,2} ", line):
+            break
+        if not line.strip():
+            continue
+        if line.startswith("### "):
+            repo = line[4:].strip().lower()
+            if repo != "*" and not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+                errors.append(f"CLAUDE.md:{n}: expected '### <owner>/<repo>' or '### *', got {line.strip()!r}")
+            elif repo in rules:
+                errors.append(f"CLAUDE.md:{n}: duplicate repository {repo!r}")
+            rules[repo] = dict(MERGE_READY_DEFAULT)
+            continue
+        m = re.match(r"^- ([a-z_]+):(.*)$", line)
+        if repo is None or not m:
+            errors.append(f"CLAUDE.md:{n}: expected a '### <owner>/<repo>' heading and '- <key>: <value>' lines, "
+                          f"got {line.strip()!r}")
+            continue
+        key, value = m.group(1), m.group(2).strip()
+        if key not in MERGE_READY_VALUES:
+            errors.append(f"CLAUDE.md:{n}: unknown key {key!r} (use {list(MERGE_READY_VALUES)})")
+        elif value not in MERGE_READY_VALUES[key]:
+            errors.append(f"CLAUDE.md:{n}: {key} must be one of {list(MERGE_READY_VALUES[key])}, got {value!r}")
+        else:
+            rules[repo][key] = value
+    return ({}, errors) if errors else (rules, [])
+
+
+def merge_ready_rule(rules, url):
+    """The merge-ready rule of the PR's repository: its own heading, else `*`, else MERGE_READY_DEFAULT."""
+    m = PR_URL_RE.match(url)
+    repo = f"{m.group(1)}/{m.group(2)}".lower() if m else None
+    return rules.get(repo) or rules.get("*") or MERGE_READY_DEFAULT
+
+
+def pr_status(pr, rule):
+    """The status of a pr row from `gh pr view --json state,isDraft,reviewDecision,mergeable,statusCheckRollup`."""
+    state = (pr.get("state") or "").lower()
+    if state == "open" and pr.get("isDraft"):
+        state = "draft"
+    review = (pr.get("reviewDecision") or "none").lower()
+    failed, pending, checks = False, False, pr.get("statusCheckRollup") or []
+    for c in checks:
+        if c.get("__typename") == "StatusContext" or "context" in c:
+            failed |= c.get("state") in ("FAILURE", "ERROR")
+            pending |= c.get("state") in ("PENDING", "EXPECTED")
+        else:
+            failed |= c.get("conclusion") in ("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
+            pending |= c.get("status") != "COMPLETED"
+    ci = "failure" if failed else "pending" if pending else "success" if checks else "none"
+    ready = (state == "open" and pr.get("mergeable") != "CONFLICTING"
+             and {"approved": review == "approved", "required": review in ("approved", "none"), "any": True}[rule["review"]]
+             and (rule["ci"] == "any" or ci in ("success", "none")))
+    return {"state": state, "review": review, "ci": ci, "ready": ready}
+
+
 def _section_heads(lines, heading):
     return [i for i, line in enumerate(lines) if line.rstrip() == heading]
 
@@ -2624,11 +2707,18 @@ def _art_text(item):
     return f"{item['kind']} {ref or item.get('url')}"
 
 
+def pr_status_text(status):
+    """The display of a pr row's status, e.g. `Open · 承認済み · CI 成功 · マージ可能`."""
+    parts = [PR_STATUS_TEXT[k][status[k]] for k in PR_STATUS_FIELDS]
+    return " · ".join(parts + ([PR_READY_TEXT] if status.get("ready") else []))
+
+
 def _art_shown(item):
     if item["kind"] == "file":
         return f"`{item.get('path')}`"
     text = _art_text(item).replace("[", "\\[").replace("]", "\\]")
-    return f"[{text}]({item['url']})" if item.get("url") else text
+    shown = f"[{text}]({item['url']})" if item.get("url") else text
+    return shown + (f" {pr_status_text(item['status'])}" if item.get("status") else "")
 
 
 def render_artifact_line(item):
@@ -2661,7 +2751,19 @@ def _art_errors(data):
         errors.append("desc must be one line")
     if data.get("st") is not None and not (isinstance(data["st"], str) and ST_ID_RE.match(data["st"])):
         errors.append(f"st must be a subtask id, got {data['st']!r}")
+    if data.get("status") is not None:
+        errors += _pr_status_errors(data["status"], data.get("kind"))
     return errors + _validate_artifact("sv-art", {k: data[k] for k in ART_FIELDS if k in data}, None)
+
+
+def _pr_status_errors(status, kind):
+    if kind != "pr":
+        return ["status is only for a pr row"]
+    if not isinstance(status, dict) or set(status) - set(PR_STATUS_FIELDS) - {"ready"}:
+        return [f"status must be an object of {list(PR_STATUS_FIELDS)} and ready"]
+    errors = [f"status.{k} must be one of {list(PR_STATUS_VALUES[k])}" for k in PR_STATUS_FIELDS
+              if status.get(k) not in PR_STATUS_VALUES[k]]
+    return errors + (["status.ready must be a boolean"] if not isinstance(status.get("ready", False), bool) else [])
 
 
 def parse_artifacts(section_text):
@@ -3093,7 +3195,7 @@ def _op_art_set(lines, op, now, rev, index, problems):
     for key, value in (op.get("fields") or {}).items():
         if key == "desc":
             continue
-        if key not in ART_FIELDS:
+        if key not in ART_FIELDS + ("status",):
             raise StateError(f"art_set cannot change {key!r}")
         if value is None:
             data.pop(key, None)
@@ -3105,6 +3207,8 @@ def _op_art_set(lines, op, now, rev, index, problems):
         raise StateError(f"art_set: {errors}")
     m = ART_COMMENT_RE.search(lines[i])
     shown, rest = lines[i][:m.start()], lines[i][m.end():]
+    if "status" in (op.get("fields") or {}):
+        shown = _art_shown(data) + " "
     if old_url and data.get("url") and data["url"] != old_url:
         shown = shown.replace(f"]({old_url})", f"]({data['url']})")
         st_span = _section_span(lines, ST_SECTION)
@@ -4720,6 +4824,7 @@ This directory belongs to the session-supervisor skill. It is not a project.
 - A PreToolUse hook (state_tool.py guard) blocks edits outside this directory and mutating git / jj / gh commands. The allowed exceptions are `state_tool.py prepare-dir`, `prepare-worktree`, and `remove-worktree`, which write only under the `## Locations` roots. To disable it, remove its entry from .claude/settings.json by hand; the supervisor asks before restoring a missing entry.
 - The Obsidian vault (`vault` in `## Locations`, default `vault/`) has one note per task and project, tagged `supervised`: the note holds the meaning (title, `## 概要`, status, assignee, `## アクション`, `## 成果物`). Only `python3 .supervisor/state_tool.py commit --notes <ops.json>` writes it (the guard blocks edits); read changes with `notes-scan` and a note with `note-show`. The `dashboard` note (default `vault/Supervisor.md`) is the kanban: moving a card changes the note's status. Delegate a task by setting a note tagged `supervised` to `backlog` / `agent`.
 - `## Follow-ups` (optional) turns each newly verified PR into a user action such as "Review org/repo#42". Format: references/follow-ups-format.md in the session-supervisor skill. Check it with `python3 .supervisor/state_tool.py validate-follow-ups --claude-md CLAUDE.md`.
+- `## Merge-ready` (optional) sets, per repository, when a task's PR counts as ready to merge (its `## 成果物` row shows the PR status, and a task whose PRs are all ready waits for the user). Format: references/follow-ups-format.md in the session-supervisor skill. Check it with `python3 .supervisor/state_tool.py validate-merge-ready --claude-md CLAUDE.md`.
 
 <!-- Example: remove the comment markers to enable it.
 ## Follow-ups
@@ -4728,6 +4833,12 @@ This directory belongs to the session-supervisor skill. It is not a project.
 - on: pr
 - text: Review {label}
 - close_on: pr_closed
+
+## Merge-ready
+
+### *
+- review: required
+- ci: success
 -->
 """
 
@@ -4969,6 +5080,35 @@ def cmd_guard(args):
         return 0
 
 
+def _read_merge_ready_rules(state_path):
+    """The `## Merge-ready` rules of the CLAUDE.md next to state.json; with errors, a warning and the defaults."""
+    claude_md = os.path.join(os.path.dirname(os.path.abspath(state_path)), "CLAUDE.md")
+    if not os.path.exists(claude_md):
+        return {}
+    rules, errors = parse_merge_ready(Path(claude_md).read_text(encoding="utf-8"))
+    for e in errors:
+        print(f"warning: {e}", file=sys.stderr)
+    return rules
+
+
+def cmd_pr_status(args):
+    """Turn one `pr-status:` message of sv-watch into note ops, appended to the --notes file of the candidate."""
+    _check_candidate_path(args.notes, args.state)
+    task_id, url, status = parse_pr_status_message(args.message)
+    state = _read_json(args.state)
+    _require_v3(state, args.state)
+    task = next((t for t in state.get("tasks", []) if t.get("id") == task_id), None)
+    if task is None:
+        raise StateError(f"task {task_id} is not live")
+    _, texts, uids = _vault_index(args.state)
+    ops = _ops_arg(args.notes) if os.path.exists(args.notes) else {}
+    added = pr_status_ops(task_id, _notes_by_uid(texts, uids).get(task["uid"], ""), url, status, _now())
+    ops.setdefault(task["uid"], []).extend(added)
+    _write_atomic(args.notes, json.dumps(ops, ensure_ascii=False, indent=2) + "\n")
+    print(json.dumps(added, ensure_ascii=False))
+    return 0
+
+
 def _read_follow_up_rules(claude_md):
     if not os.path.exists(claude_md):
         return []
@@ -4976,6 +5116,14 @@ def _read_follow_up_rules(claude_md):
     if errors:
         raise StateError(errors)
     return rules
+
+
+def cmd_validate_merge_ready(args):
+    rules, errors = parse_merge_ready(Path(args.claude_md).read_text(encoding="utf-8") if os.path.exists(args.claude_md) else "")
+    if errors:
+        raise StateError(errors)
+    print(f"ok: {len(rules)} repositories")
+    return 0
 
 
 def cmd_validate_follow_ups(args):
@@ -5885,6 +6033,79 @@ def pr_comment_poll(view, runner, memo):
     return messages
 
 
+def _pr_rows(text):
+    """The pr rows of a note's `## 成果物` with a GitHub PR url."""
+    items = parse_artifacts(parse_sections(parse_frontmatter(text)[1]).get(ART_SECTION, ""))[0]
+    return [i for i in items if i["kind"] == "pr" and PR_URL_RE.match(i.get("url") or "")]
+
+
+def pr_status_message(task_id, url, status):
+    fields = " ".join(f"{k}={status[k]}" for k in PR_STATUS_FIELDS)
+    return f"pr-status: {task_id} {url} {fields} ready={'yes' if status['ready'] else 'no'}"
+
+
+def parse_pr_status_message(text):
+    """(task_id, url, status) of a `pr-status:` message of sv-watch."""
+    m = re.fullmatch(r"pr-status: (T-\d+) (\S+) state=(\w+) review=(\w+) ci=(\w+) ready=(yes|no)", text.strip())
+    if not m:
+        raise StateError(f"not a pr-status message: {text!r}")
+    status = dict(zip(PR_STATUS_FIELDS, m.group(3, 4, 5)), ready=m.group(6) == "yes")
+    errors = _pr_status_errors(status, "pr")
+    if errors:
+        raise StateError(errors)
+    return m.group(1), m.group(2), status
+
+
+def pr_status_poll(state, notes, runner, memo, rules):
+    """`pr-status:` messages for the pr rows of the live tasks whose status on GitHub differs from the row's. A merged or
+    closed row is not read again. memo keeps what was sent, so a status is sent once until sv records it."""
+    sent, messages = memo.setdefault("pr_status", {}), []
+    for task in state.get("tasks", []):
+        for row in _pr_rows(notes.get(task.get("uid"), "")):
+            if (row.get("status") or {}).get("state") in ("merged", "closed"):
+                continue
+            url = row["url"]
+            proc = runner(["gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,mergeable,statusCheckRollup"])
+            if proc.returncode != 0:
+                print(f"warning: gh pr view {url}: {(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
+                continue
+            status = pr_status(json.loads(proc.stdout or "{}"), merge_ready_rule(rules, url))
+            # Keyed by the row's status too, so a row rewritten without its status (a replaced group) gets it again.
+            pair = [row.get("status"), status]
+            if status != row.get("status") and sent.get(url) != pair:
+                sent[url] = pair
+                messages.append(pr_status_message(task["id"], url, status))
+    return messages
+
+
+def pr_status_ops(task_id, text, url, status, now):
+    """Note ops that record one `pr-status:` message on a task note: art_set of the url's rows, a summary of every pr
+    row, and the merge-ready user action (auto=pr_ready), added when every open PR of the task is ready and acked
+    when that no longer holds."""
+    rows = _pr_rows(text)
+    if not any(r["url"] == url for r in rows):
+        raise StateError(f"{url} is not a pr row of {task_id}'s note")
+    ops = [{"op": "art_set", "n": r["n"], "fields": {"status": status}} for r in rows if r["url"] == url]
+    for r in rows:
+        if r["url"] == url:
+            r["status"] = status
+    live = [r for r in rows if (r.get("status") or {}).get("state") not in ("merged", "closed")]
+    shown = [f"{_art_text(r).removeprefix('pr ')} {pr_status_text(r['status'])}" for r in rows if r.get("status")]
+    ops.append({"op": "summary", "text": "PR: " + "、".join(shown)})
+    sections = parse_sections(parse_frontmatter(text)[1])
+    open_ready = [ua for ua in parse_user_actions(sections.get(UA_SECTION, ""))
+                  if ua_open(ua) and ua.get("id") and ua.get("detector") == "pr_ready"]
+    if live and all((r.get("status") or {}).get("ready") for r in live):
+        if not open_ready:
+            lang = note_lang(_request_text(sections.get("概要")))
+            labels = ", ".join(_art_text(r).removeprefix("pr ") for r in live)
+            ops.append({"op": "ua_add", "ua": {"kind": "auto", "detector": "pr_ready", "since": now,
+                                               "description": PR_READY_ASK[lang].format(labels=labels)}})
+    else:
+        ops += [{"op": "ua_ack", "id": ua["id"]} for ua in open_ready]
+    return ops
+
+
 def tab_renames(state, spaces, prefix=""):
     """(tab id, new name) for each Herdr tab that is still named after the herdr worker or manager in it, as Herdr names
     the tab when the user gives that terminal a pane: `w-NNNN <task title>` / `p-NNNN <project name>` (with the
@@ -5933,9 +6154,14 @@ def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.mon
     messages = watch_messages(scan, terminals, target, memo)
     if clock() - memo.get("pr_at", float("-inf")) >= pr_interval:
         memo["pr_at"] = clock()
+        notes = _notes_by_uid(texts, uids)
         try:
-            messages += pr_comment_poll(join_view(state, _notes_by_uid(texts, uids)), runner, memo)
+            messages += pr_comment_poll(join_view(state, notes), runner, memo)
         except (StateError, ValueError) as e:
+            print(f"warning: {e}", file=sys.stderr)
+        try:
+            messages += pr_status_poll(state, notes, runner, memo, _read_merge_ready_rules(state_path))
+        except (StateError, ValueError, OSError) as e:
             print(f"warning: {e}", file=sys.stderr)
     for text in messages:
         _hc_json(runner, ["hc", "send", notify, text])
@@ -6312,6 +6538,16 @@ def build_parser():
     p = sub.add_parser("validate-follow-ups", help="check the ## Follow-ups section of CLAUDE.md (exit 1 with error lines when invalid)")
     p.add_argument("--claude-md", required=True)
     p.set_defaults(func=cmd_validate_follow_ups)
+
+    p = sub.add_parser("validate-merge-ready", help="check the ## Merge-ready section of CLAUDE.md (exit 1 with error lines when invalid)")
+    p.add_argument("--claude-md", required=True)
+    p.set_defaults(func=cmd_validate_merge_ready)
+
+    p = sub.add_parser("pr-status", help="append the note ops of one sv-watch `pr-status:` message to a candidate's ops file")
+    p.add_argument("--state", required=True)
+    p.add_argument("--notes", required=True, help="the candidate's note ops file (state.next.notes.json)")
+    p.add_argument("message", help="the pr-status: line as sv-watch sent it")
+    p.set_defaults(func=cmd_pr_status)
 
     p = sub.add_parser("follow-ups", help="add follow-up user actions for newly recorded pr artifacts to a candidate")
     p.add_argument("--state", help="committed state.json; the candidate's new pr artifacts are found by comparing with it")

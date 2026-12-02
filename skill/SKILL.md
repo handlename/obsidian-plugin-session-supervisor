@@ -102,6 +102,7 @@ The procedures use these commands; the words in the left column are the verbs us
 | Run a subagent with a brief and a `model` | `Agent` | Observation and investigation (6.0) |
 | Watch notes and forwarded session changes | The `sv-watch` terminal (section 3) | Waking `sv` on note changes and on notes `hc` sent to an earlier `sv` |
 | Watch PR comments | The same `sv-watch`, through read-only `gh api`, for the tasks with `pr_comment_watch` (6.17) | Waking `sv` with `pr-comments:` messages |
+| Track PR status | The same `sv-watch`, through read-only `gh pr view`, for every `pr` row of a live task (6.18) | Waking `sv` with `pr-status:` messages |
 | Read and answer chat requests | `chat-inbox` and `chat-reply` (6.14) | The user's requests from `sv-chat` |
 
 `<terminal>` is the session's `terminal` in `observe-hc` and `digest` (`<name_prefix><handle>`, equal to `handle` without a `name_prefix`); the ids passed to `state_tool.py` (`--id`, `--worker`, `--project`) and `message_ref` stay unprefixed.
@@ -279,6 +280,7 @@ Reserved headings: the user actions below are recognized by their heading, by th
 | Replacement limit reached (6.8) | `ask answer` | 6.8 | The user's instruction carried out |
 | "Tell w-xxxx in Herdr: ..." (send unavailable) | `ask` | Degraded modes | Any answer (e.g. 済み) and `agent` |
 | Follow-up (`rule=`, `url=`; wording from a `## Follow-ups` rule) | `auto=pr_closed` (`close_on: pr_closed`) or `ask` (`close_on: manual`) | Section 4 step 6 | `pr_closed`: the `pr-state` observer of 6.4 reporting `MERGED` or `CLOSED`. Any follow-up: the user marking it done (an answer + `agent`, or naming it in this chat) |
+| Task: "PRs are ready to merge: <labels>" (`PR がマージ可能です: <labels>`) | `auto=pr_ready` | 6.18 step 2 (`pr-status`) | `pr-status` itself, when a PR of the task is no longer ready (a new commit, a failing check, merged, closed) |
 | Task: "Hub wait w-xxxx (...)" | `auto=worker_report` | 6.4 (`stale-waits`, kind `hub`) | The worker's next report, `replaced_by`, or cancel |
 | Task: "Review wait w-xxxx (...)" | `auto=review_state` | 6.4 (`stale-waits`, kind `review`) | `review.state` leaving `requested`, a new review id, `replaced_by`, or cancel |
 | Task: waiting task can start now | `auto=start_possible` | `commit` | `commit` itself |
@@ -515,7 +517,7 @@ python3 "<dir>/.supervisor/state_tool.py" notes-scan --state "<dir>/state.json"
 
 `sv-watch` wakes `sv` for note changes, so no `/loop` is needed for notes.
 
-A `sv-watch` `pr-comments: T-xxxx ...` message is handled by 6.17 step 4 after this reconciliation.
+A `sv-watch` `pr-comments: T-xxxx ...` message is handled by 6.17 step 4 after this reconciliation, and a `pr-status: T-xxxx ...` message by 6.18 step 2.
 
 Then handle the chat requests that `chat-inbox` prints (6.14), in every one of these turns too: a `chat: C-NNNN` signal that came while `sv` was down, or during a turn that ended before reading it, is never sent again.
 
@@ -834,6 +836,21 @@ When the user asks in an agent action that the agent respond to the review comme
 5. **Approve**: the worker changes nothing and ends with `needs_input`, its proposal for every comment in one blocker. That is the usual guidance (6.3 step 4), answered in the note. When the user approves, relay the answer with the Answer message and its approval line for PR comments (worker-prompt.md): the worker then commits, pushes the PR branch, and replies to each comment. The approval is the user's consent to that push and those replies; it needs no push decision. When the user asks for changes instead, relay them as they are; the worker proposes again. A newer `pr-comments:` message while a proposal waits goes to the same worker (step 4), which proposes again with the new comments.
 6. **Finish**: verify the worker's `done` with 6.3 step 5 as for any follow-up (`pr.headRefOid` equals `head`; the pushed commit adds no push decision in step 6). Reply under the enabling action with the outcome (section 5, Action outcomes): what was changed and answered per comment, with the commit and PR URL, naming the comments of other people it handled; this is the report afterwards the user asked for. A project task goes through Manager Review as for any follow-up.
 
+#### 6.18 PR status tracking
+
+Every `pr` row of a live task's `## 成果物` shows its PR's status (Draft / Open / Merged / Closed, the review, CI), the note's `summary` repeats it, and once every open PR of the task is ready to merge the task waits for the user (`in progress` / `user`). Nothing turns it on: every recorded PR is tracked. The supervisor itself never runs `gh`.
+
+1. **Detect**: `sv-watch` runs `gh pr view <url> --json state,isDraft,reviewDecision,mergeable,statusCheckRollup` for every `pr` row of every task in `state.json`, at most every `--pr-interval` seconds (default 180), except rows already `merged` or `closed`. It judges readiness by the repository's rule of `## Merge-ready` in `<dir>/CLAUDE.md` ([references/follow-ups-format.md](references/follow-ups-format.md), Merge-ready): the PR is open (not a draft), has no merge conflict, and meets the rule's `review` and `ci`. When the status differs from the row's, it sends `pr-status: T-xxxx <pr url> state=<draft|open|merged|closed> review=<approved|changes_requested|review_required|none> ci=<success|failure|pending|none> ready=<yes|no>` once.
+2. **Record**: for a `pr-status:` message, copy the state to a candidate and run, with the message as it came:
+
+   ```bash
+   python3 "<dir>/.supervisor/state_tool.py" pr-status --state "<dir>/state.json" --notes "<dir>/state.next.notes.json" "<the pr-status: line>"
+   ```
+
+   It appends to the ops file the `art_set` of the PR's row (`fields.status`, shown after the link), a `summary` naming every PR of the task with its status, and, when every PR of the task that is not merged or closed is ready, the user action `auto=pr_ready` 「PR がマージ可能です: <labels>」 (once); when that no longer holds it acks it instead. Then commit (section 4). A message whose task is no longer live, or whose url is no row of the task, exits 1: drop it. The open `pr_ready` action makes the task `needs_user`, also while a worker runs; it is resolved only by a later `pr-status`, never by hand.
+3. **Summary**: while a task has an open PR, keep its status in every `summary` you write for the task (for example `w-0133 が修正中。PR: org/repo#42 Open · レビュー待ち · CI 成功`).
+4. A merged PR also completes its `pr_closed` follow-ups at the next user turn (6.4); `pr-status` changes nothing of them.
+
 ### 7. Recovery (compact / resume / clear / re-creation)
 
 The SessionStart hook runs `state_tool.py digest` and injects at most 10,000 characters: the state path, `rev`, `session_ids` (desktop-app supervisor sessions of earlier versions; unused on Herdr), whether `termination_consent` exists, user actions (a follow-up ends with `[follow-up <rule> <close_on>]` and its PR url when the description does not contain it), one line per task, and the instruction to run the Capability check and reconciliation before acting. When `## Locations` has `reference`, the digest's `reference:` line names that file: read it before step 1 below (it says `missing` when the file does not exist yet; create it when there is something to record). When the vault cannot be read, the digest shows `<uid> (<note path>)` instead of titles; it also lists the notes on hold for invalid values. If the digest is missing (hook did not fire), run it yourself:
@@ -911,6 +928,7 @@ When the user asks to move a supervisor from the desktop app to Herdr, follow [r
 - While any worker other than a kept one is `running`, `idle`, or `needs_input`, periodic reconciliation is active; with none, it is stopped.
 - Every `pr` artifact recorded in this session has the follow-up user actions its `## Follow-ups` rules require (none when the section is absent or invalid).
 - A `pr_closed` follow-up whose PR was merged or closed is gone after the first user turn that followed the merge or close.
+- Every `pr-status:` message of this session was recorded with `state_tool.py pr-status` in its own candidate, and no `auto=pr_ready` user action was added or acked by hand.
 - Every project worker became `intended_state: terminated` only after an approval of its latest report, `waived`, a cancel, or `replaced_by`; a worker that reported after its approval was rolled back instead of terminated.
 - No `awaiting_manager` report got a nudge or a user action, and Hub wait / Review wait user actions were added only for workers that `stale-waits` printed.
 - A Stale verdict was sent at most once per review id and `message_ref`.
