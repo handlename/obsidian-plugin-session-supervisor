@@ -2,7 +2,7 @@ import { Plugin } from "obsidian";
 import {
 	changeStatus,
 	markSupervisedViews,
-	openById,
+	openNote,
 	setTitleAndProject,
 } from "./commands";
 import { HTML_VIEW, HtmlView } from "./html-view";
@@ -26,9 +26,9 @@ export default class SessionSupervisorPlugin extends Plugin {
 			callback: () => setTitleAndProject(this.app),
 		});
 		this.addCommand({
-			id: "open-by-id",
-			name: "ID でノートを開く",
-			callback: () => openById(this.app),
+			id: "open-note",
+			name: "ノートを開く",
+			callback: () => openNote(this.app),
 		});
 		this.addSettingTab(new SetupSettingTab(this.app, this));
 		this.registerView(HTML_VIEW, (leaf) => new HtmlView(leaf));

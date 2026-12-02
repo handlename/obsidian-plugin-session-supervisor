@@ -221,7 +221,7 @@ export function markSupervisedViews(app: App): void {
  * Asks a root (the active note's first; not asked when there is one), then opens the tracked project or task note of
  * that root the user picks by its ID, narrowed as they type. Each candidate shows its ID, title, status, and assignee.
  */
-export async function openById(app: App): Promise<void> {
+export async function openNote(app: App): Promise<void> {
 	const notes = app.vault
 		.getMarkdownFiles()
 		.map((f) => ({ f, fm: fmOf(app, f) }))
