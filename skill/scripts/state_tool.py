@@ -106,11 +106,12 @@ DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク")
 PROJECT_EDIT_SETTLE = 60  # also holds back a running task's request (row 27)
 NOTE_MOVED_KEYS = {
     "tasks": ("title", "request", "status", "user_actions", "agent_actions", "artifacts", "subtasks"),
-    "projects": ("name", "context_doc_url", "user_actions"),
+    "projects": ("name", "context_doc_url", "overview", "user_actions"),
     "history": ("title", "request", "artifacts"),
 }
 HELD_UA_PREFIX = "held-"
-CONSENT_QUOTE_ERROR = "{prefix}: push_pr requires push_consent.text quoted from push_consent.message when present, else from the task request"
+CONSENT_QUOTE_ERROR = ("{prefix}: push_pr requires push_consent.text quoted from push_consent.message when present, "
+                       "else from the ## 概要 of the project named by push_consent.project, else from the task request")
 AUTO_CLOSE_REASON = "done/user で完了"
 ART_KEYS = ("n", "g", "kind", "ref", "url", "path", "label", "r")
 ART_FIELDS = ("kind", "ref", "url", "path", "label")
@@ -922,6 +923,9 @@ def _shape_errors(state):
                 isinstance(consent["action"], str) and consent["action"].startswith("AA-") and UA_ID_RE.match(consent["action"])
                 and "message" in consent):
             errors.append(f"task {t['id']}: push_consent.action must be an AA-NNNN id, with message")
+        elif consent is not None and "project" in consent and (
+                not _str(consent["project"]) or consent["project"] != t.get("project_id") or "message" in consent):
+            errors.append(f"task {t['id']}: push_consent.project must be the task's project_id, without message")
         cancel = t.get("cancel")
         if cancel is not None and not (isinstance(cancel, dict) and all(isinstance(cancel.get(k), str) and cancel.get(k) for k in ("at", "reason"))):
             errors.append(f"task {t['id']}: cancel must be null or {{at, reason}} with non-empty strings")
@@ -1492,16 +1496,18 @@ def _project_transition_errors(current, candidate):
 
 
 def _consent_request_errors(current, candidate):
-    """A consent without message must quote the request at the time it is given or changed."""
+    """A consent without message must quote the request, or with project the project's ## 概要, when given or changed."""
     errors = []
     cur_tasks = {t["id"]: t for t in current["tasks"]}
+    overviews = {p["id"]: p.get("overview") for p in _projects(candidate)}
     for w in candidate["workers"]:
         task = next((t for t in candidate["tasks"] if t["id"] == w["task_id"]), {})
         consent = task.get("push_consent") or {}
         if (w.get("delivery") != "push_pr" or "message" in consent or not consent.get("text")
                 or consent == (cur_tasks.get(task.get("id"), {}).get("push_consent") or {})):
             continue
-        if consent["text"] not in (task.get("request") or ""):
+        source = overviews.get(consent["project"]) if "project" in consent else task.get("request")
+        if consent["text"] not in (source or ""):
             errors.append(CONSENT_QUOTE_ERROR.format(prefix=f"worker {w['id']}"))
     return errors
 
@@ -3348,7 +3354,8 @@ def join_view(state, notes):
     """Domain view of a v3 state. notes maps uid to note text (after this commit's ops).
     Tasks get title, request (## 概要), open user actions (plus one read action per awaiting_read worker), artifacts
     (## 成果物 rows numbered art_from or later) and status; stubs get title, request and the rows before the art_from
-    of a revived task with the same id (all rows otherwise); projects get name, context_doc_url and user actions."""
+    of a revived task with the same id (all rows otherwise); projects get name, context_doc_url, overview (## 概要)
+    and user actions."""
     view = copy.deepcopy(state)
     view["schema_version"] = SCHEMA_VERSION
     parsed = {uid: _note_view(text) for uid, text in notes.items() if isinstance(text, str)}
@@ -3363,6 +3370,7 @@ def join_view(state, notes):
         props, sections, _ = parsed.get(project.get("uid"), empty)
         urls = re.findall(r"https?://[^\s)>\]]+", sections.get("概要", "") + "\n" + sections.get("関連資料", ""))
         project.update(name=_note_title(project, props), context_doc_url=urls[0] if urls else None,
+                       overview=(sections.get("概要") or "").strip(),
                        user_actions=_view_user_actions(sections.get(UA_SECTION)))
     names = {p["id"]: p["name"] for p in view.get("projects", [])}
     workers_by_id = {w["id"]: w for w in view["workers"]}
