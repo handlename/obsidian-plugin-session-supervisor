@@ -5789,6 +5789,46 @@ class ProjectContextDocTest(unittest.TestCase):
 
 
 
+class ProjectOverviewConsentTest(unittest.TestCase):
+    OVERVIEW = "session-supervisor を育てる。push と PR 作成は事前に許可する"
+
+    def test_view_carries_the_project_overview_and_does_not_store_it(self):
+        state, notes = v2_state()
+        to_v2(add_project(state), "projects", U3)
+        v2_note(notes, U3, kind="project", request=self.OVERVIEW + " https://github.com/org/repo/issues/1")
+        view = st.join_view(state, notes)
+        self.assertIn(self.OVERVIEW, view["projects"][0]["overview"])
+        stored = copy.deepcopy(view)
+        for item in stored["projects"]:
+            for k in st.NOTE_MOVED_KEYS["projects"]:
+                item.pop(k, None)
+        self.assertNotIn("overview", stored["projects"][0])
+
+    def candidate(self, consent, overview=OVERVIEW):
+        return {"workers": [{"id": "w-1", "task_id": "T-1", "delivery": "push_pr"}],
+                "projects": [{"id": "P-0001", "overview": overview}],
+                "tasks": [{"id": "T-1", "project_id": "P-0001", "request": "lint を直して", "push_consent": consent}]}
+
+    def test_consent_quoted_from_the_project_overview(self):
+        consent = {"text": "push と PR 作成は事前に許可する", "at": NOW, "project": "P-0001"}
+        self.assertEqual(st._consent_request_errors({"tasks": []}, self.candidate(consent)), [])
+        # Without project the same text must come from the task request, which only asks for work.
+        self.assertTrue(st._consent_request_errors({"tasks": []}, self.candidate({"text": consent["text"], "at": NOW})))
+        # A phrase that is not in the overview (or an overview without it) is rejected.
+        self.assertTrue(st._consent_request_errors({"tasks": []}, self.candidate(consent, overview="session-supervisor を育てる")))
+
+    def test_project_must_be_the_tasks_project(self):
+        cand = copy.deepcopy(fixture_state())
+        task = find(cand["tasks"], "T-0003")
+        for bad in ({"project": "P-0009"}, {"project": None}, {"project": task.get("project_id"), "message": "push して"}):
+            with self.subTest(bad=bad):
+                t = copy.deepcopy(task)
+                t["push_consent"] = dict({"text": "push して", "at": NOW}, **bad)
+                state = dict(cand, tasks=[t if x["id"] == "T-0003" else x for x in cand["tasks"]])
+                errors = st.validate(state)
+                self.assertTrue(any("push_consent.project must be the task's project_id" in e for e in errors), errors)
+
+
 class ParentProjectTest(unittest.TestCase):
     def test_resolves_links_to_open_projects(self):
         state, _ = v2_state()
