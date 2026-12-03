@@ -90,6 +90,9 @@ LOG_SECTION = "ログ"
 KN_SECTION = "知見"
 REPORT_SECTION = "完了報告"
 DONE_WHEN_SECTION = "完了条件"
+# The user's context for a task or project (references/worker-prompt.md, manager-prompt.md): every launch brief carries them.
+RELATED_SECTIONS = ("関連ノート", "関連資料")
+WIKILINK_RE = re.compile(r"\[\[([^\]|#^]+)[^\]]*\]\]")
 # A project note gets these sections only when something is written into them (_ensure_section).
 PROJECT_OMITTED_SECTIONS = (REPORT_SECTION, DONE_WHEN_SECTION, ST_SECTION, UA_SECTION, ART_SECTION)
 KN_KEY_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -5168,13 +5171,21 @@ def missing_done_criteria(done_when, prompt):
     return [line for line in lines if line and line not in prompt]
 
 
-def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_when=None, prefix=""):
+def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_when=None, prefix="", related=None):
     """The `hc run` argv that starts the herdr worker or manager `ident`. herdr: parsed `## Herdr` values. parent: the
     terminal address to start it under instead of `sv` (a project worker under its manager, `project_worker_parent`).
     figures: a worker's `figures_dir`, passed with `--add-dir` so that it writes there without a permission prompt.
     done_when: the body of `## 完了条件` of the worker's task note; every line of it must be in the prompt.
-    prefix: the name_prefix of the terminal names (the terminal is prefix + ident)."""
+    prefix: the name_prefix of the terminal names (the terminal is prefix + ident).
+    related: {section: body} of `## 関連ノート` / `## 関連資料` of the worker's task note or the manager's project note;
+    every line of them must be in the prompt."""
     kind, session, cwd, label = _herdr_target(state, ident)
+    for name, body in (related or {}).items():
+        missing = missing_done_criteria(body, prompt)
+        if missing:
+            raise StateError([f"the prompt of {ident} lacks these lines of `## {name}` of its note; put the section's body "
+                              "under the related context block (references/worker-prompt.md, manager-prompt.md) and run "
+                              "launch-plan again:"] + [f"  {line}" for line in missing])
     if session.get("runtime") != "herdr" or session.get("handle") != ident:
         raise StateError(f"{ident} must have runtime 'herdr' and handle {ident!r} in the state before launch")
     sid = session.get("session_id")
@@ -5258,6 +5269,22 @@ def project_worker_parent(state, ident, runner, prefix=""):
     return got.get("address") if got.get("state") == "live" else None
 
 
+def brief_note_sections(state_path, state, ident):
+    """The sections of the note a launch brief of `ident` is checked against: its task's note for a worker, the
+    project note for a manager; {} without a uid or a note in the vault."""
+    worker = next((w for w in state.get("workers", []) if w.get("id") == ident), None)
+    if worker:
+        item = next((t for t in state.get("tasks", []) if t.get("id") == worker.get("task_id")), None)
+    else:
+        item = next((p for p in _projects(state) if manager_handle(p) == ident), None)
+    if not (item and item.get("uid")):
+        return {}
+    _, texts, uids = _vault_index(state_path)
+    if item["uid"] not in uids:
+        return {}
+    return parse_sections(parse_frontmatter(texts[uids[item["uid"]][0]])[1])
+
+
 def task_done_when(state_path, state, ident):
     """The body of `## 完了条件` of the note of worker `ident`'s task, or None (a manager, a task without a uid, or a
     note that is not in the vault)."""
@@ -5289,8 +5316,10 @@ def cmd_launch_plan(args):
         raise StateError("--prompt-file is required without --resume")
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
     figures = figures_dir(os.path.dirname(os.path.abspath(args.state)), args.worker)
+    sections = brief_note_sections(args.state, state, args.worker)
     argv = launch_argv(state, args.worker, prompt, herdr, project_worker_parent(state, args.worker, _run_hc, prefix), figures,
-                       task_done_when(args.state, state, args.worker), prefix)
+                       task_done_when(args.state, state, args.worker), prefix,
+                       {name: sections[name] for name in RELATED_SECTIONS if name in sections})
     if args.run:
         if "--add-dir" in argv:
             os.makedirs(figures, exist_ok=True)
@@ -6050,6 +6079,28 @@ def cmd_chat_wait(args, sleep=time.sleep):
     return 0
 
 
+def resolve_wikilinks(vault, text):
+    """[{link, path}] of the [[...]] links in `text`, in order and without repeats: path is the absolute path of the
+    vault file the link resolves to (by its path from the vault root, else the file of that name nearest the root, as
+    Obsidian picks it), or None."""
+    links = list(dict.fromkeys(m.strip() for m in WIKILINK_RE.findall(text or "")))
+    if not links:
+        return []
+    files = []
+    for root, dirs, names in os.walk(vault):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        files += [Path(os.path.relpath(os.path.join(root, n), vault)).as_posix() for n in sorted(names)]
+    out = []
+    for link in links:
+        want = [link, link + ".md"]
+        hit = next((f for f in want if f in files), None)
+        if hit is None:
+            named = [f for f in files if f.rsplit("/", 1)[-1] in want]
+            hit = min(named, key=lambda f: (f.count("/"), f)) if named else None
+        out.append({"link": link, "path": os.path.join(vault, hit) if hit else None})
+    return out
+
+
 def cmd_note_show(args):
     vault, texts, uids = _vault_index(args.state)
     if args.uid not in uids:
@@ -6064,7 +6115,10 @@ def cmd_note_show(args):
                       "user_actions": [_ua_summary(u) for u in uas],
                       "requests": [_ua_summary(u) for u in uas if u["kind"] == "req" and ua_open(u)],
                       "subtasks": parse_subtasks(sections.get(ST_SECTION, "")),
-                      "artifacts": items, "artifact_problems": problems}, ensure_ascii=False))
+                      "artifacts": items, "artifact_problems": problems,
+                      "related": resolve_wikilinks(vault_locations(os.path.dirname(os.path.abspath(args.state)))[0],
+                                                   "\n".join(sections.get(n, "") for n in RELATED_SECTIONS))},
+                     ensure_ascii=False))
     return 0
 
 
