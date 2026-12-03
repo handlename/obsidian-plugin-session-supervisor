@@ -6564,6 +6564,45 @@ class LaunchPlanTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(task["uid"], uid)
 
+    def test_launch_requires_the_related_sections_of_the_note(self):
+        env = VaultEnv(self)
+        uid = "20261120_090000"
+        env.add_task("T-0020", "w-0020", uid)
+        find(env.state["workers"], "w-0020").update(runtime="herdr", session_id=SID, handle="w-0020", title="fix",
+                                                     worktree_path="/trees/a/fix")
+        env.save()
+        claude_md, prompt_file = str(env.dir / "CLAUDE.md"), env.dir / "prompt.md"
+        text = env.text(uid)
+        env.put(uid, text.replace("## 関連資料\n", "## 関連資料\n\n- https://example.com/spec\n")
+                .replace("## 関連ノート\n", "## 関連ノート\n\n- [[設計メモ]]\n"))
+        run = lambda: env.run("launch-plan", "--state", str(env.state_path), "--claude-md", claude_md,
+                              "--worker", "w-0020", "--prompt-file", str(prompt_file))
+        prompt_file.write_text("Fix it.\n- [[設計メモ]] (/v/設計メモ.md)\n", encoding="utf-8")
+        code, _, err = run()
+        self.assertEqual(code, 1)
+        self.assertIn("## 関連資料", err)
+        self.assertIn("error:   - https://example.com/spec", err)
+        prompt_file.write_text("Fix it.\n- [[設計メモ]] (/v/設計メモ.md)\n- https://example.com/spec\n", encoding="utf-8")
+        code, _, err = run()
+        self.assertEqual(code, 0, err)
+
+    def test_note_show_resolves_related_wikilinks(self):
+        env = VaultEnv(self)
+        uid = "20261120_090000"
+        env.add_task("T-0020", "w-0020", uid)
+        env.save()
+        vault = st.vault_locations(str(env.dir))[0]
+        os.makedirs(os.path.join(vault, "memo/deep"))
+        Path(vault, "memo/設計メモ.md").write_text("x", encoding="utf-8")
+        Path(vault, "memo/deep/設計メモ.md").write_text("x", encoding="utf-8")
+        env.put(uid, env.text(uid).replace("## 関連ノート\n", "## 関連ノート\n\n- [[設計メモ|メモ]]\n- [[memo/deep/設計メモ#見出し]]\n- [[ない]]\n"))
+        code, out, err = env.run("note-show", "--state", str(env.state_path), "--uid", uid)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["related"], [
+            {"link": "設計メモ", "path": os.path.join(vault, "memo/設計メモ.md")},
+            {"link": "memo/deep/設計メモ", "path": os.path.join(vault, "memo/deep/設計メモ.md")},
+            {"link": "ない", "path": None}])
+
 
 class HerdrTranscriptTest(unittest.TestCase):
     def test_last_assistant_message_joins_the_last_message_parts(self):
