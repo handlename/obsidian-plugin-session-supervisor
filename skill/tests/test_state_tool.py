@@ -6752,14 +6752,18 @@ def gh_comment(cid, login, body, kind="User"):
 class FakeGh(FakeHc):
     """FakeHc that also answers `gh api`: login, PR state, permissions, and the three comment lists."""
 
-    def __init__(self, comments=None, state="open", writers=("rev",), **kw):
+    def __init__(self, comments=None, state="open", writers=("rev",), pr=None, **kw):
         super().__init__(**kw)
         self.comments, self.state, self.writers = comments or {}, state, set(writers)
+        self.pr = pr or {"state": "OPEN", "isDraft": False, "reviewDecision": "", "mergeable": "MERGEABLE",
+                         "statusCheckRollup": []}
 
     def __call__(self, argv):
         if argv[0] != "gh":
             return super().__call__(argv)
         self.calls.append(argv)
+        if argv[1:3] == ["pr", "view"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(self.pr), "")
         path = argv[2]
         if path == "user":
             out = "me\n"
@@ -6861,10 +6865,119 @@ class PrCommentWatchTest(unittest.TestCase):
         self.assertIn(f"pr-comments: T-0030 {PRW} own=issue:4 others=- seen=issue:4", sent)
         gh.comments["issue"].append(gh_comment(6, "me", "and this"))
         now[0] += 60
-        self.assertEqual([m for m in st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock) if m.startswith("pr-")], [])
+        self.assertEqual([m for m in st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock) if m.startswith("pr-c")], [])
         now[0] += 120
-        self.assertEqual([m for m in st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock) if m.startswith("pr-")],
+        self.assertEqual([m for m in st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock) if m.startswith("pr-c")],
                          [f"pr-comments: T-0030 {PRW} own=issue:6 others=- seen=issue:6"])
+
+
+def check(conclusion=None, status="COMPLETED"):
+    return {"__typename": "CheckRun", "status": status, "conclusion": conclusion}
+
+
+class PrStatusTest(unittest.TestCase):
+    """PR status tracking (SKILL.md 6.18)."""
+
+    def test_status_and_merge_ready_rules(self):
+        default = st.MERGE_READY_DEFAULT
+        pr = {"state": "OPEN", "isDraft": False, "reviewDecision": "", "mergeable": "MERGEABLE",
+              "statusCheckRollup": [check("SUCCESS"), {"__typename": "StatusContext", "state": "SUCCESS"}]}
+        self.assertEqual(st.pr_status(pr, default), {"state": "open", "review": "none", "ci": "success", "ready": True})
+        cases = [
+            ({"isDraft": True}, default, {"state": "draft", "ready": False}),
+            ({"reviewDecision": "REVIEW_REQUIRED"}, default, {"review": "review_required", "ready": False}),
+            ({"reviewDecision": "REVIEW_REQUIRED"}, {"review": "any", "ci": "success"}, {"ready": True}),
+            ({}, {"review": "approved", "ci": "success"}, {"ready": False}),
+            ({"reviewDecision": "APPROVED"}, {"review": "approved", "ci": "success"}, {"review": "approved", "ready": True}),
+            ({"statusCheckRollup": [check("SUCCESS"), check(None, "IN_PROGRESS")]}, default, {"ci": "pending", "ready": False}),
+            ({"statusCheckRollup": [check("FAILURE")]}, default, {"ci": "failure", "ready": False}),
+            ({"statusCheckRollup": [check("FAILURE")]}, {"review": "required", "ci": "any"}, {"ready": True}),
+            ({"statusCheckRollup": [{"context": "ci/x", "state": "PENDING"}]}, default, {"ci": "pending"}),
+            ({"statusCheckRollup": []}, default, {"ci": "none", "ready": True}),
+            ({"mergeable": "CONFLICTING"}, default, {"ready": False}),
+            ({"state": "MERGED"}, default, {"state": "merged", "ready": False}),
+        ]
+        for change, rule, expected in cases:
+            with self.subTest(change=change, rule=rule):
+                got = st.pr_status(dict(pr, **change), rule)
+                self.assertEqual({k: got[k] for k in expected}, expected)
+
+    def test_parse_merge_ready(self):
+        text = "# X\n\n## Merge-ready\n\n### *\n- review: any\n\n### Org/Repo-A\n- ci: any\n\n## Other\n- x: y\n"
+        rules, errors = st.parse_merge_ready(text)
+        self.assertEqual(errors, [])
+        self.assertEqual(rules, {"*": {"review": "any", "ci": "success"}, "org/repo-a": {"review": "required", "ci": "any"}})
+        self.assertEqual(st.merge_ready_rule(rules, PRW), rules["org/repo-a"])
+        self.assertEqual(st.merge_ready_rule(rules, "https://github.com/org/b/pull/1"), rules["*"])
+        self.assertEqual(st.merge_ready_rule({}, PRW), st.MERGE_READY_DEFAULT)
+        self.assertEqual(st.parse_merge_ready(st.CLAUDE_MD), ({}, []))
+        for bad in ("## Merge-ready\n- ci: any\n", "## Merge-ready\n### org\n", "## Merge-ready\n### a/b\n- ci: maybe\n",
+                    "## Merge-ready\n### a/b\n- size: s\n", "## Merge-ready\n### a/b\n### a/b\n"):
+            with self.subTest(bad=bad):
+                rules, errors = st.parse_merge_ready(bad)
+                self.assertEqual(rules, {})
+                self.assertTrue(errors[0].startswith("CLAUDE.md:"), errors)
+
+    def env(self):
+        env = VaultEnv(self)
+        (env.dir / ".supervisor").mkdir()
+        env.add_task("T-0030", "w-0030", "20261111_090000",
+                     groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2), {"n": 3, "kind": "pr", "url": PRW}]])
+        env.state["rev"] = 5
+        env.save()
+        return env
+
+    def test_poll_sends_a_changed_status_once_and_skips_merged_rows(self):
+        env = self.env()
+        state, notes = env.load(), {"20261111_090000": env.text("20261111_090000")}
+        gh, memo = FakeGh(), {}
+        ready = f"pr-status: T-0030 {PRW} state=open review=none ci=none ready=yes"
+        self.assertEqual(st.pr_status_poll(state, notes, gh, memo, {}), [ready])
+        self.assertEqual(st.pr_status_poll(state, notes, gh, memo, {}), [])
+        # A row that already shows the status is not sent again, even by a restarted sv-watch.
+        text = notes["20261111_090000"].replace('"kind":"pr",', '"kind":"pr","status":{"state":"open","review":"none","ci":"none","ready":true},')
+        self.assertEqual(st.pr_status_poll(state, {"20261111_090000": text}, gh, {}, {}), [])
+        merged = text.replace('"state":"open"', '"state":"merged"')
+        gh.calls.clear()
+        self.assertEqual(st.pr_status_poll(state, {"20261111_090000": merged}, gh, {}, {}), [])
+        self.assertEqual(gh.calls, [])
+
+    def test_message_becomes_row_status_summary_and_merge_ready_action(self):
+        env = self.env()
+        uid, notes = "20261111_090000", env.dir / "state.next.notes.json"
+        ready = f"pr-status: T-0030 {PRW} state=open review=approved ci=success ready=yes"
+        code, out, err = env.run("pr-status", "--state", str(env.state_path), "--notes", str(notes), ready)
+        self.assertEqual(code, 0, err)
+        self.assertEqual([op["op"] for op in json.loads(out)], ["art_set", "summary", "ua_add"])
+        code, _, err = env.commit(ops=json.loads(notes.read_text(encoding="utf-8")))
+        self.assertEqual(code, 0, err)
+        text = env.text(uid)
+        self.assertIn(f"[pr org/repo-a#42]({PRW}) Open · 承認済み · CI 成功 · マージ可能 <!-- sv-art", text)
+        self.assertEqual(st.parse_frontmatter(text)[0]["summary"], "PR: org/repo-a#42 Open · 承認済み · CI 成功 · マージ可能")
+        self.assertIn("### [UA-0001] @user PRs are ready to merge: org/repo-a#42\n\n<!-- sv auto=pr_ready", text)
+        self.assertEqual((env.values(uid)["status"], env.values(uid)["assignee"]), ("in progress", "user"))
+        self.assertEqual(st.art_sha(st._note_view(text)[2]), env.load()["tasks"][0]["note_seen"]["art_sha"])
+        # The same status again adds no second action; a status that is no longer ready acks it.
+        notes.unlink()
+        self.assertEqual([op["op"] for op in st.pr_status_ops("T-0030", text, PRW, st.parse_pr_status_message(ready)[2], NOW)],
+                         ["art_set", "summary"])
+        pending = f"pr-status: T-0030 {PRW} state=open review=approved ci=pending ready=no"
+        code, out, err = env.run("pr-status", "--state", str(env.state_path), "--notes", str(notes), pending)
+        self.assertEqual(code, 0, err)
+        self.assertEqual([op["op"] for op in json.loads(out)], ["art_set", "summary", "ua_ack"])
+        code, _, err = env.commit(ops=json.loads(notes.read_text(encoding="utf-8")))
+        self.assertEqual(code, 0, err)
+        self.assertIn("Open · 承認済み · CI 実行中 <!-- sv-art", env.text(uid))
+
+    def test_bad_messages_are_rejected(self):
+        env = self.env()
+        notes = str(env.dir / "state.next.notes.json")
+        for msg in ("pr-status: T-0030 x state=open", f"pr-status: T-0030 {PRW} state=gone review=none ci=none ready=no",
+                    f"pr-status: T-0099 {PRW} state=open review=none ci=none ready=no",
+                    "pr-status: T-0030 https://github.com/org/repo-a/pull/7 state=open review=none ci=none ready=no"):
+            with self.subTest(msg=msg):
+                code, _, err = env.run("pr-status", "--state", str(env.state_path), "--notes", notes, msg)
+                self.assertEqual(code, 1, err)
 
 
 class ChatSessionTest(unittest.TestCase):
