@@ -5381,9 +5381,17 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
     return argv
 
 
+def resume_command(state, ident, herdr, prefix=""):
+    """(cwd, argv) of the program that resumes the conversation of the herdr manager `ident`, without a prompt: after a
+    Herdr restart its kept terminal holds only a shell (`hc keep`), and sv.sh runs this in that shell (launch-plan
+    --resume --exec) so that the terminal keeps its address and the workers started under it stay its children."""
+    argv = resume_argv(state, ident, herdr, prefix)
+    return _herdr_target(state, ident)[2], argv[argv.index("--parent") + 2:]
+
+
 def resume_argv(state, ident, herdr, prefix=""):
-    """The `hc run` argv that resumes the conversation of the herdr manager `ident` under `sv`, without a prompt: after
-    a Herdr restart its kept terminal holds only a shell (`hc keep`), and sv.sh starts it again with this."""
+    """The `hc run` argv that resumes the conversation of the herdr manager `ident` in a new terminal under `sv`: sv.sh's
+    fallback when it cannot resume it in its own terminal (resume_command)."""
     kind, session, cwd, label = _herdr_target(state, ident)
     sid = session.get("session_id")
     if kind != "manager" or session.get("runtime") != "herdr" or not (isinstance(sid, str) and UUID_RE.match(sid)):
@@ -5454,6 +5462,10 @@ def cmd_launch_plan(args):
     if errors:
         raise StateError(errors)
     prefix = name_prefix(text)
+    if args.resume and args.exec:
+        cwd, argv = resume_command(state, args.worker, herdr, prefix)
+        os.chdir(cwd)
+        os.execvp(argv[0], argv)
     if args.resume:
         argv = resume_argv(state, args.worker, herdr, prefix)
         if args.run:
@@ -6644,6 +6656,9 @@ def build_parser():
     p.add_argument("--resume", action="store_true",
                    help="a manager only: resume its conversation (claude --resume) under sv, without a prompt")
     p.add_argument("--run", action="store_true", help="run the argv and exit with its status instead of printing it")
+    p.add_argument("--exec", action="store_true",
+                   help="with --resume: replace this process with the manager's claude --resume in its cwd (run in the "
+                        "manager's own terminal, so that it keeps its address)")
     p.set_defaults(func=cmd_launch_plan)
 
     p = sub.add_parser("last-message", help="write the last assistant message of a herdr worker or manager from its transcript")
