@@ -61,12 +61,29 @@ quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
+# Wait up to about 10 seconds for the terminal $1 to run the resumed manager: live, with claude in the foreground
+# (hc get gives no agent; status.app becomes claude-code once Claude Code reports).
+resumed() {
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    sleep 0.5
+    hc get "$1" --json 2>/dev/null | python3 -c 'import json, os, sys
+t = json.load(sys.stdin)
+argv = (t.get("foreground") or {}).get("argv") or [""]
+sys.exit(t.get("state") != "live" or not (os.path.basename(argv[0]) == "claude"
+                                          or (t.get("status") or {}).get("app") == "claude-code"))' &&
+      return 0
+  done
+  return 1
+}
+
 # Project managers run under sv, so their panes go with it; give each live one (p-NNNN) a pane again.
 # After a Herdr restart a kept manager's terminal holds only a shell (hc keep): resume the manager's conversation in
 # that shell first (launch-plan --resume --exec), so that the terminal keeps its address and the workers started under
-# the manager (their parent, fixed at start) stay under it in Herdr. Only when that cannot be typed, end the terminal
-# and resume the manager in a new one under sv. Only a login shell counts: a running manager shows claude-code, or env
-# while hc has not recognized it yet, and must not be ended.
+# the manager (their parent, fixed at start) stay under it in Herdr. hc send from a terminal wraps the text in an
+# <hc from="..."> tag that the shell cannot run, so it is sent without this terminal's identity (HC_TERMINAL_ID,
+# HC_SCOPE). When the terminal does not switch to the manager, end it and resume the manager in a new one under sv.
+# Only a login shell counts: a running manager shows claude-code, or env while hc has not recognized it yet, and must
+# not be ended.
 keep_managers() {
   py=$(command -v python3)
   for t in $(hc ls --json | python3 -c 'import json, os, re, sys
@@ -85,7 +102,7 @@ for t in json.load(sys.stdin)["terminals"]:
         fi
         line="exec $(quote "$py") $(quote "$dir/.supervisor/state_tool.py")"
         for a in "$@" --exec; do line="$line $(quote "$a")"; done
-        if ! hc send "$t" "$line" >/dev/null; then
+        if ! env -u HC_TERMINAL_ID -u HC_SCOPE hc send "$t" "$line" >/dev/null || ! resumed "$t"; then
           echo "warning: could not resume $t in its terminal; resuming it in a new one (its workers lose it as parent)" >&2
           end "$t"
           python3 "$dir/.supervisor/state_tool.py" "$@" --run >/dev/null ||
