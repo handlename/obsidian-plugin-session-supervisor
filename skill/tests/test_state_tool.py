@@ -6,6 +6,7 @@ import json
 import os
 import time
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -6433,6 +6434,8 @@ class LaunchPlanTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("claude"):argv.index("claude") + 3], ["claude", "--resume", SID])
         self.assertIn("env", argv)
         self.assertEqual(argv[-1], "--allowedTools=Bash(hc send work-sv:*)")
+        self.assertEqual(st.resume_command(state, "p-0001", {"worker_path": "/s"}, "work-"),
+                         (PROJECT_DIR, argv[argv.index("env"):]))
         manager["intended_state"] = "terminated"
         with self.assertRaises(st.StateError):
             st.resume_argv(state, "p-0001", {})
@@ -8082,11 +8085,11 @@ class LauncherPrefixTest(unittest.TestCase):
         self.md = self.target / "CLAUDE.md"
         self.base_md = self.md.read_text(encoding="utf-8")
 
-    def fakes(self, before="", after="", select_exit=0, terminals=None):
+    def fakes(self, before="", after="", select_exit=0, terminals=None, send_exit=0):
         terminals = terminals or '{"terminals": [{"address": "t1", "name": "p-0001"}, {"address": "t2", "name": "work-p-0002"}, ' \
                     '{"address": "t3", "name": "work-w-0003"}]}'
         hc = (f'case "$1" in\n  get) [ "$3" = --json ] && {{ echo \'{{"address": "t9", "labels": {{"herdr.tab": "tb9"}}}}\'; exit 0; }}; exit 1 ;;\n'
-              f'  ls) [ "$2" = --json ] && echo \'{terminals}\' ;;\nesac')
+              f'  ls) [ "$2" = --json ] && echo \'{terminals}\' ;;\n  send) exit {send_exit} ;;\nesac')
         herdr = (f'case "$1 $2" in\n'
                  f'  "ls ") if [ -e "{self.flag}" ]; then echo \'{{"spaces": [{after}]}}\'; else echo \'{{"spaces": [{before}]}}\'; fi ;;\n'
                  f'  "do space.new") touch "{self.flag}"; echo \'{{"space": "s9", "tab": "tb1", "terminal": "t5"}}\' ;;\n  "do space.select") exit {select_exit} ;;\nesac')
@@ -8165,7 +8168,7 @@ class LauncherPrefixTest(unittest.TestCase):
         self.fakes(terminals='{"terminals": [{"address": "t1", "name": "p-0001", "agent": "fish"}, '
                              '{"address": "t2", "name": "p-0002", "agent": "claude-code"}, '
                              '{"address": "t4", "name": "p-0003", "agent": "env"}]}')
-        # launch-plan --resume reads state.json; with no project p-0001 it fails, so only a warning and no pane.
+        # launch-plan --resume reads state.json; with no project p-0001 it fails, so the shell is ended with a warning.
         proc, calls = self.run_sh("restart")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("warning: could not resume the project manager p-0001", proc.stderr)
@@ -8178,13 +8181,28 @@ class LauncherPrefixTest(unittest.TestCase):
         add_project(state)
         state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
         (self.target / "state.json").write_text(st.serialize(state), encoding="utf-8")
+        # Resumed in its own shell, so the terminal keeps its address and its workers stay under it.
         proc, calls = self.run_sh("restart")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         after_ls = calls[calls.index("hc ls --json") + 1:]
-        self.assertEqual(after_ls[:2], ["hc kill p-0001", "hc rm p-0001"])
-        self.assertTrue(after_ls[2].startswith(f"hc run --bg --json --name p-0001 --cwd {PROJECT_DIR} "), after_ls[2])
-        self.assertIn(f"--parent sv claude --resume {SID} ", after_ls[2])
-        self.assertEqual(after_ls[3:5], ["hc get p-0001 --json", "herdr-app do terminal.keep --terminal t9"])
+        self.assertTrue(after_ls[0].startswith("hc send p-0001 exec "), after_ls[0])
+        self.assertNotIn("hc kill p-0001", calls)
+        self.assertEqual(after_ls[1:3], ["hc get p-0001 --json", "herdr-app do terminal.keep --terminal t9"])
+        line = after_ls[0][len("hc send p-0001 "):]
+        words = shlex.split(line)
+        self.assertEqual(words[0], "exec")
+        self.assertEqual(Path(words[2]), self.target / ".supervisor" / "state_tool.py")
+        self.assertEqual(words[3:], ["launch-plan", "--state", str(self.target / "state.json"), "--claude-md",
+                                                 str(self.md), "--worker", "p-0001", "--resume", "--exec"])
+        # When the line cannot be typed, it falls back to a new terminal under sv.
+        self.fakes(terminals='{"terminals": [{"address": "t1", "name": "p-0001", "agent": "fish"}]}', send_exit=1)
+        proc, calls = self.run_sh("restart")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("warning: could not resume p-0001 in its terminal", proc.stderr)
+        after_ls = calls[calls.index("hc ls --json") + 1:]
+        self.assertEqual(after_ls[1:3], ["hc kill p-0001", "hc rm p-0001"])
+        self.assertTrue(after_ls[3].startswith(f"hc run --bg --json --name p-0001 --cwd {PROJECT_DIR} "), after_ls[3])
+        self.assertIn(f"--parent sv claude --resume {SID} ", after_ls[3])
 
     def test_stop_with_prefix(self):
         self.fakes()

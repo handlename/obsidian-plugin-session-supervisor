@@ -56,11 +56,19 @@ wait_pane() {
   echo "warning: $1 has no pane in Herdr yet" >&2
 }
 
+# Quote $1 as one word for the shell of a terminal (sh, bash, zsh, and fish all read 'a'\''b' as a'b).
+quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 # Project managers run under sv, so their panes go with it; give each live one (p-NNNN) a pane again.
-# After a Herdr restart a kept manager's terminal holds only a shell (hc keep): end it and resume the manager's
-# conversation under sv (launch-plan --resume) first. Only a login shell counts: a running manager shows claude-code,
-# or env while hc has not recognized it yet, and must not be ended.
+# After a Herdr restart a kept manager's terminal holds only a shell (hc keep): resume the manager's conversation in
+# that shell first (launch-plan --resume --exec), so that the terminal keeps its address and the workers started under
+# the manager (their parent, fixed at start) stay under it in Herdr. Only when that cannot be typed, end the terminal
+# and resume the manager in a new one under sv. Only a login shell counts: a running manager shows claude-code, or env
+# while hc has not recognized it yet, and must not be ended.
 keep_managers() {
+  py=$(command -v python3)
   for t in $(hc ls --json | python3 -c 'import json, os, re, sys
 shells = {"sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh", "csh", "elvish", "xonsh", os.path.basename(os.environ.get("SHELL", "sh"))}
 for t in json.load(sys.stdin)["terminals"]:
@@ -69,10 +77,20 @@ for t in json.load(sys.stdin)["terminals"]:
     case "$t" in
       *:shell)
         t=${t%:shell}
-        end "$t"
-        python3 "$dir/.supervisor/state_tool.py" launch-plan --state "$dir/state.json" --claude-md "$dir/CLAUDE.md" \
-          --worker "${t#"$p"}" --resume --run >/dev/null ||
-          { echo "warning: could not resume the project manager $t" >&2; continue; }
+        set -- launch-plan --state "$dir/state.json" --claude-md "$dir/CLAUDE.md" --worker "${t#"$p"}" --resume
+        if ! python3 "$dir/.supervisor/state_tool.py" "$@" >/dev/null; then
+          end "$t"
+          echo "warning: could not resume the project manager $t" >&2
+          continue
+        fi
+        line="exec $(quote "$py") $(quote "$dir/.supervisor/state_tool.py")"
+        for a in "$@" --exec; do line="$line $(quote "$a")"; done
+        if ! hc send "$t" "$line" >/dev/null; then
+          echo "warning: could not resume $t in its terminal; resuming it in a new one (its workers lose it as parent)" >&2
+          end "$t"
+          python3 "$dir/.supervisor/state_tool.py" "$@" --run >/dev/null ||
+            { echo "warning: could not resume the project manager $t" >&2; continue; }
+        fi
         ;;
     esac
     keep "$t"
