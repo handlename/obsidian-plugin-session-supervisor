@@ -6981,8 +6981,13 @@ class PrStatusTest(unittest.TestCase):
         self.assertEqual(st.pr_status_poll(state, {"20261111_090000": text}, gh, {}, {}), [])
         merged = text.replace('"state":"open"', '"state":"merged"')
         gh.calls.clear()
-        self.assertEqual(st.pr_status_poll(state, {"20261111_090000": merged}, gh, {}, {}), [])
+        self.assertEqual(st.pr_status_poll(state, {"20261111_090000": merged.replace('"kind":"pr",', '"kind":"pr","title":"Fix x",')},
+                                           gh, {}, {}), [])
         self.assertEqual(gh.calls, [])
+        # A merged row without its title is read once more, for the title.
+        gh.pr = dict(gh.pr, state="MERGED", title="Fix  x\n")
+        self.assertEqual(st.pr_status_poll(state, {"20261111_090000": merged}, gh, {}, {}),
+                         [f"pr-status: T-0030 {PRW} state=merged review=none ci=none ready=no title=Fix x"])
 
     def test_message_becomes_row_status_summary_and_merge_ready_action(self):
         env = self.env()
@@ -7010,6 +7015,22 @@ class PrStatusTest(unittest.TestCase):
         code, _, err = env.commit(ops=json.loads(notes.read_text(encoding="utf-8")))
         self.assertEqual(code, 0, err)
         self.assertIn("Open · 承認済み · CI 実行中 <!-- sv-art", env.text(uid))
+
+    def test_title_is_shown_in_the_row_link(self):
+        env = self.env()
+        uid, notes = "20261111_090000", env.dir / "state.next.notes.json"
+        msg = f"pr-status: T-0030 {PRW} state=open review=none ci=none ready=no title=Fix [x] in y"
+        self.assertEqual(st.parse_pr_status_message(msg)[3], "Fix [x] in y")
+        code, _, err = env.run("pr-status", "--state", str(env.state_path), "--notes", str(notes), msg)
+        self.assertEqual(code, 0, err)
+        code, _, err = env.commit(ops=json.loads(notes.read_text(encoding="utf-8")))
+        self.assertEqual(code, 0, err)
+        text = env.text(uid)
+        self.assertIn(f"[pr org/repo-a#42 Fix \\[x\\] in y]({PRW}) Open · レビューなし · CI なし <!-- sv-art", text)
+        self.assertIn('"title":"Fix [x] in y"', text)
+        self.assertEqual(st.parse_frontmatter(text)[0]["summary"], "PR: org/repo-a#42 Open · レビューなし · CI なし")
+        self.assertEqual(st._art_errors({"n": 1, "g": 1, "kind": "branch", "ref": "/r#b", "title": "t"}),
+                         ["title must be one non-empty line of a pr row"])
 
     def test_bad_messages_are_rejected(self):
         env = self.env()
