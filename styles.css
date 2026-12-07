@@ -131,3 +131,30 @@
   height: 100%;
   border: 0;
 }
+
+/* The "ノートの情報" side panel view. */
+.sv-info-props {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px var(--size-4-2);
+  margin: 0;
+}
+
+.sv-info-props dt {
+  color: var(--text-muted);
+}
+
+.sv-info-props dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sv-info-list {
+  padding-inline-start: var(--size-4-4);
+}
+
+.sv-info-desc,
+.sv-info-done a,
+.sv-info-empty {
+  color: var(--text-muted);
+}
