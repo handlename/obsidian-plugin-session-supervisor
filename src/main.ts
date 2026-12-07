@@ -6,6 +6,7 @@ import {
 	setTitleAndProject,
 } from "./commands";
 import { HTML_VIEW, HtmlView } from "./html-view";
+import { INFO_VIEW, InfoView } from "./info-view";
 import { loadSettings, type SupervisorSettings } from "./settings";
 import { SetupSettingTab } from "./setup";
 import { extractSkill } from "./skill";
@@ -30,6 +31,12 @@ export default class SessionSupervisorPlugin extends Plugin {
 			name: "ノートを開く",
 			callback: () => openNote(this.app),
 		});
+		this.addCommand({
+			id: "show-note-info",
+			name: "ノートの情報をサイドパネルに表示",
+			callback: () => this.showInfo(),
+		});
+		this.registerView(INFO_VIEW, (leaf) => new InfoView(leaf));
 		this.addSettingTab(new SetupSettingTab(this.app, this));
 		this.registerView(HTML_VIEW, (leaf) => new HtmlView(leaf));
 		try {
@@ -46,5 +53,14 @@ export default class SessionSupervisorPlugin extends Plugin {
 			mark();
 			extractSkill(this);
 		});
+	}
+
+	async showInfo() {
+		const { workspace } = this.app;
+		const leaf =
+			workspace.getLeavesOfType(INFO_VIEW)[0] ?? workspace.getRightLeaf(false);
+		if (!leaf) return;
+		await leaf.setViewState({ type: INFO_VIEW, active: true });
+		await workspace.revealLeaf(leaf);
 	}
 }

@@ -1,0 +1,89 @@
+// Pure helpers of the info view: the artifacts and actions of a task note's text.
+
+export interface ArtifactItem {
+	text: string;
+	url: string | null;
+	desc: string[];
+}
+
+export interface ActionItem {
+	/** `UA-NNNN` / `AA-NNNN`, or "" for an item not numbered yet. */
+	id: string;
+	who: string;
+	title: string;
+	/** The 0-based line of the item in the note text (frontmatter included). */
+	line: number;
+	done: boolean;
+}
+
+/** The body of `## <name>` with each line's index: from below the heading up to the next heading of level 1 or 2. */
+function sectionLines(text: string, name: string): [string, number][] {
+	const lines = text.split("\n");
+	const start = lines.findIndex((l) => l.trimEnd() === `## ${name}`);
+	if (start < 0) return [];
+	const rest = lines.map((l, i): [string, number] => [l, i]).slice(start + 1);
+	const end = rest.findIndex(([l]) => /^##? /.test(l));
+	return end < 0 ? rest : rest.slice(0, end);
+}
+
+const LINK_RE = /\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)/;
+
+/** The rows of `## 成果物`: shown text, the url (the sv-art data's, else the row's link), and the child lines. */
+export function noteArtifacts(text: string): ArtifactItem[] {
+	const items: ArtifactItem[] = [];
+	for (const [line] of sectionLines(text, "成果物")) {
+		if (!line.trim()) continue;
+		const child = line.match(/^\s+(?:[-*] )?(.*)$/);
+		if (child) {
+			items.at(-1)?.desc.push((child[1] ?? "").trim());
+			continue;
+		}
+		let data: { url?: unknown } = {};
+		const comment = line.match(/<!--\s*sv-art\s+(.*?)\s*-->/);
+		if (comment) {
+			try {
+				data = JSON.parse(comment[1] ?? "");
+			} catch {
+				// A broken comment still shows the row; its link, if any, comes from the text.
+			}
+		}
+		let shown = line
+			.replace(/<!--.*?-->/g, "")
+			.replace(/\^sv-art-\d+\s*$/, "")
+			.replace(/^[-*] /, "")
+			.trim();
+		if (!shown) continue;
+		const link = shown.match(LINK_RE);
+		if (link) shown = shown.replace(LINK_RE, "$1");
+		shown = shown.replace(/\\([[\]])/g, "$1").replace(/^`(.*)`$/, "$1");
+		const url =
+			typeof data.url === "string"
+				? data.url
+				: (link?.[2] ?? shown.match(/https?:\/\/\S+/)?.[0] ?? null);
+		items.push({ text: shown, url, desc: [] });
+	}
+	return items;
+}
+
+/** The items of `## アクション`: open ones (`### ...` headings) and done ones (rows of the `[!done]` callout). */
+export function noteActions(text: string): ActionItem[] {
+	const items: ActionItem[] = [];
+	for (const [line, i] of sectionLines(text, "アクション")) {
+		const open = line.match(
+			/^### (?:\[((?:UA|AA)-\d+)\] )?(?:(@\S+) )?(.*?)\s*$/,
+		);
+		const done = line.match(
+			/^> - \[((?:UA|AA)-\d+)\] (?:(@\S+) )?(.*?)\s*(?:<!--.*-->)?\s*$/,
+		);
+		const m = open ?? done;
+		if (m)
+			items.push({
+				id: m[1] ?? "",
+				who: m[2] ?? "",
+				title: m[3] ?? "",
+				line: i,
+				done: !open,
+			});
+	}
+	return items;
+}

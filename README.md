@@ -6,6 +6,7 @@ The plugin:
 
 - embeds the skill (`skill/`) in `main.js` and extracts it to `<vault>/.obsidian/plugins/session-supervisor/skill/` in the desktop app,
 - provides commands to change a note's status, to set its title and project, and to open a project or task note by its ID,
+- shows the active project or task note in a side panel view (command **ノートの情報をサイドパネルに表示**): its ID, title, summary, status, and assignee, and for a task the artifacts of `## 成果物` (a row with a URL opens in the browser) and the actions of `## アクション` (selecting one jumps to it in the note),
 - styles the kanban dashboard (`styles.css`),
 - keeps the properties block of supervised notes at the top and shows only title, status, assignee, parent, and priority until hovered (`styles.css`),
 - creates the dashboard from its settings tab (**Setup**),
