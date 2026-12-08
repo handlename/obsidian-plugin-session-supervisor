@@ -43,6 +43,8 @@ SUPERVISOR_MODEL = "opus"
 ACTIVE_OBSERVED = ("running", "idle", "needs_input", "missing")
 TASK_STATUSES = ("needs_user", "running", "waiting", "done")
 ARTIFACT_KINDS = ("branch", "commit", "pr", "ci", "file")
+# Rows of these kinds are read from notes written before work branches moved to task.branches; never written again.
+LEGACY_ARTIFACT_KINDS = ("branch", "commit")
 REPORT_STATUSES = ("done", "in_progress", "needs_input", "blocked", "failed", "awaiting_manager")
 REVIEW_STATES = ("requested", "superseded", "rejected", "approved", "waived")
 MANAGER_REPORT_STATUSES = ("idle", "needs_input")
@@ -681,7 +683,7 @@ def _work_finished(task, workers_by_id):
 def serial_status(state, task_id, cwd=None):
     """{task, ready, waiting_for, base} of a task of a serial queue (`after`, SKILL.md 6.15). It is ready once its
     nearest predecessor that is not cancelled has finished its work (or is in history or gone); `base` is the branch of
-    the nearest finished predecessor with a `branch` artifact in the repository cwd, from which its git worker starts."""
+    the nearest finished predecessor with a work branch (task_branches) in the repository cwd, from which its git worker starts."""
     tasks = {t.get("id"): t for t in state.get("tasks", [])}
     stubs = {s.get("id"): s for s in state.get("history", [])}
     workers_by_id = {w.get("id"): w for w in state.get("workers", [])}
@@ -699,7 +701,7 @@ def serial_status(state, task_id, cwd=None):
                 out.update(ready=False, waiting_for=pred)
                 return out
             checked = True
-            refs = [a.get("ref") for a in item.get("artifacts", []) if a.get("kind") == "branch"]
+            refs = [b.get("ref") for b in task_branches(item)]
             mine = [r for r in refs if cwd and isinstance(r, str) and "#" in r and _real(r.split("#", 1)[0]) == _real(cwd)]
             if mine:
                 out["base"] = mine[-1].split("#", 1)[1]
@@ -869,7 +871,7 @@ def _kept_errors(prefix, task, workers_by_id, held):
         review = w.get("review") or {}
         review_ok = not task.get("project_id") or review.get("state") == "waived" or (
             review.get("state") == "approved" and review.get("message_ref") == report.get("message_ref"))
-        recorded = wid in _no_result_ids(task) or _delivery_artifacts_ok(w.get("delivery"), task.get("artifacts", []))
+        recorded = wid in _no_result_ids(task) or _delivery_artifacts_ok(w.get("delivery"), task)
         if (wid in kept[:i] or w.get("task_id") != task.get("id") or w.get("intended_state") != "running"
                 or w.get("observed_state") not in ("running", "idle", "needs_input") or w.get("replaced_by")
                 or wid in held or report.get("status") != "done" or not recorded or not review_ok):
@@ -882,14 +884,67 @@ def _no_result_ids(task):
     return {n["worker_id"] for n in task.get("no_result", [])}
 
 
-def _delivery_artifacts_ok(delivery, artifacts):
-    kinds = [a.get("kind") for a in artifacts]
+def task_branches(task):
+    """The work branches of a task or stub, oldest first: {ref: "<cwd>#<branch>", head, pushed}. Work branches are no
+    artifacts; they live in task.branches. A note written before that may still hold a `branch` row directly followed
+    by a `commit` row: such a pair reads as one entry ahead of task.branches (no new rows of those kinds are written)."""
+    arts = task.get("artifacts") or []
+    legacy = []
+    for i, a in enumerate(arts):
+        nxt = arts[i + 1] if i + 1 < len(arts) else {}
+        if a.get("kind") == "branch" and nxt.get("kind") == "commit":
+            url = nxt.get("url")
+            pushed = bool(a.get("url")) or (isinstance(url, str) and bool(nxt.get("ref")) and url.endswith(f"/commit/{nxt['ref']}"))
+            legacy.append({"ref": a.get("ref"), "head": nxt.get("ref"), "pushed": pushed})
+    branches = task.get("branches")
+    return legacy + (list(branches) if isinstance(branches, list) else [])
+
+
+def _worker_branch(task, worker):
+    """The newest work branch entry of a git worker (its `<cwd>#<branch>`), or None."""
+    ref = f"{worker.get('cwd')}#{worker.get('branch')}"
+    return next((b for b in reversed(task_branches(task)) if b.get("ref") == ref), None)
+
+
+def _branches_errors(prefix, task):
+    branches = task.get("branches")
+    if branches is None:
+        return []
+    if not isinstance(branches, list):
+        return [f"{prefix}: branches must be a list"]
+    errors = []
+    for i, b in enumerate(branches):
+        ok = (isinstance(b, dict) and set(b) <= {"ref", "head", "pushed"} and isinstance(b.get("ref"), str)
+              and "#" in b["ref"] and os.path.isabs(os.path.expanduser(b["ref"].split("#", 1)[0])) and b["ref"].split("#", 1)[1]
+              and _str(b.get("head")) and isinstance(b.get("pushed", False), bool))
+        if not ok:
+            errors.append(f"{prefix}: branches[{i}] must be {{ref: <absolute cwd>#<branch>, head: <sha>, pushed?: bool}}")
+    return errors
+
+
+def _fold_legacy_branches(item, rows):
+    """Sets the view's artifacts and branches of a task or stub from its ## 成果物 rows (artifacts_view): the branch /
+    commit rows of an older note become branches entries ahead of the stored ones (skipped when a stored entry has the
+    same ref, which is newer), so the view's artifacts hold only what a human reviews or reads."""
+    stored = item.get("branches") or []
+    refs = {b.get("ref") for b in stored if isinstance(b, dict)}
+    legacy = [b for b in task_branches({"artifacts": rows}) if b["ref"] not in refs]
+    item["artifacts"] = [a for a in rows if a.get("kind") not in LEGACY_ARTIFACT_KINDS]
+    if legacy or "branches" in item:
+        item["branches"] = legacy + list(stored)
+
+
+def _delivery_artifacts_ok(delivery, task):
+    """Whether the task holds what a finished worker of this delivery leaves: a file artifact for `files`, a work
+    branch for `commit`, and for `push_pr` also a pr artifact or a branch observed pushed."""
+    kinds = [a.get("kind") for a in task.get("artifacts") or []]
     if delivery == "files":
         return "file" in kinds
-    if "branch" not in kinds or "commit" not in kinds:
+    branches = task_branches(task)
+    if not branches:
         return False
     if delivery == "push_pr":
-        return "pr" in kinds or any(a.get("kind") == "branch" and a.get("url") for a in artifacts)
+        return "pr" in kinds or any(b.get("pushed") for b in branches)
     return True
 
 
@@ -1269,6 +1324,7 @@ def validate(state, relief=None):
         cwds = [w["cwd"] for w in workers if w.get("task_id") == tid and w.get("cwd")]
         for i, artifact in enumerate(task.get("artifacts", [])):
             errors += _validate_artifact(f"{prefix} artifact[{i}]", artifact, cwds)
+        errors += _branches_errors(prefix, task)
         stub = stubs_by_id.get(tid)
         if stub is not None and (stub.get("cancelled") or stub.get("uid") != task.get("uid")):
             errors.append(f"{prefix}: id is a history stub; revive only a non-cancelled stub with the same uid")
@@ -1308,7 +1364,7 @@ def validate(state, relief=None):
         exempt = (task is None or task.get("cancel") or w.get("observed_state") == "missing" or w.get("replaced_by")
                   or wid in _no_result_ids(task))
         if w.get("intended_state") == "terminated" and not exempt and wid not in relief["workers"]:
-            if not _delivery_artifacts_ok(delivery, task.get("artifacts", [])):
+            if not _delivery_artifacts_ok(delivery, task):
                 errors.append(f"{prefix}: termination requested but task lacks {delivery} artifacts")
         errors += _validate_last_report(prefix, w.get("last_report"))
         if _occupies_cwd(w):
@@ -1339,6 +1395,7 @@ def validate(state, relief=None):
     for stub in state["history"]:
         for i, artifact in enumerate(stub.get("artifacts", [])):
             errors += _validate_artifact(f"history {stub.get('id')} artifact[{i}]", artifact, None)
+        errors += _branches_errors(f"history {stub.get('id')}", stub)
     errors += _project_errors(state, tasks_by_id)
     return errors
 
@@ -1415,15 +1472,9 @@ def _is_push_decision(user_action, worker):
 
 
 def _pushed_at_head(task, worker):
-    """True when the worker's last group is recorded as pushed: its commit artifact URL names its own sha."""
-    arts = task.get("artifacts", [])
-    ref = f"{worker.get('cwd')}#{worker.get('branch')}"
-    idx = [i for i, a in enumerate(arts) if a.get("kind") == "branch" and a.get("ref") == ref]
-    if not idx or idx[-1] + 1 >= len(arts):
-        return False
-    nxt = arts[idx[-1] + 1]
-    url = nxt.get("url")
-    return nxt.get("kind") == "commit" and isinstance(url, str) and bool(nxt.get("ref")) and url.endswith(f"/commit/{nxt['ref']}")
+    """True when the worker's newest work branch entry is recorded as pushed at its verified head."""
+    entry = _worker_branch(task, worker)
+    return bool(entry and entry.get("pushed"))
 
 
 def _deletion_errors(current, candidate):
@@ -1667,6 +1718,9 @@ def next_state(current, candidate, now):
         # A revived task replaces its old stub; keeping the order makes the last group the newest generation.
         artifacts = old_stubs.get(t["id"], {}).get("artifacts", []) + t.get("artifacts", [])
         stub = {"id": t["id"], "title": t.get("title"), "request": t.get("request"), "artifacts": artifacts, "archived_at": now}
+        branches = (old_stubs.get(t["id"], {}).get("branches") or []) + (t.get("branches") or [])
+        if branches:
+            stub["branches"] = branches
         no_result = old_stubs.get(t["id"], {}).get("no_result", []) + t.get("no_result", [])
         if no_result:
             stub["no_result"] = no_result
@@ -2951,6 +3005,8 @@ def _art_op_lines(op, g, rev):
     items = []
     for item in op.get("items") or []:
         item = {**item, "g": g, "r": rev}
+        if item.get("kind") in LEGACY_ARTIFACT_KINDS:
+            raise StateError(f"{op['op']}: {item['kind']} is no artifact; record work branches in task.branches")
         errors = _art_errors(item)
         if errors:
             raise StateError(f"{op['op']}: {errors}")
@@ -3488,8 +3544,8 @@ def join_view(state, notes):
     live = {t["id"]: t for t in view["tasks"]}
     for task in view["tasks"]:
         props, sections, items = parsed.get(task.get("uid"), empty)
+        _fold_legacy_branches(task, artifacts_view(items, task.get("art_from")))
         task.update(title=_note_title(task, props), request=_request_text(sections.get("概要")),
-                    artifacts=artifacts_view(items, task.get("art_from")),
                     user_actions=(_view_user_actions(sections.get(UA_SECTION))
                                   + [_held_action(task, wid) for wid in task.get("awaiting_read", [])]),
                     agent_actions=_view_agent_actions(sections.get(UA_SECTION)),
@@ -3504,8 +3560,8 @@ def join_view(state, notes):
         last = max([i["n"] for i in items] + [stub.get("last_artifact_number", 0)])
         if stub["id"] in live:
             items = [i for i in items if i["n"] < (live[stub["id"]].get("art_from") or 1)]
-        stub.update(title=_note_title(stub, props), request=_request_text(sections.get("概要")),
-                    artifacts=artifacts_view(items), last_artifact_number=last)
+        _fold_legacy_branches(stub, artifacts_view(items))
+        stub.update(title=_note_title(stub, props), request=_request_text(sections.get("概要")), last_artifact_number=last)
         if "project" in stub:
             stub["project"] = {"id": stub["project"]["id"], "name": names.get(stub["project"]["id"], stub["project"]["id"])}
     return view
@@ -3765,24 +3821,19 @@ def user_transition(seen, cur, ctx):
     return result(found[0], found[1], ack) if found else result("invalid", None, seen)
 
 
-def _branch_group_ok(artifacts, worker):
-    ref = f"{worker.get('cwd')}#{worker.get('branch')}"
-    return any(a.get("kind") == "branch" and a.get("ref") == ref and artifacts[i + 1:i + 2]
-               and artifacts[i + 1].get("kind") == "commit" for i, a in enumerate(artifacts))
-
-
 def artifact_needs(view_task, workers, items):
     """Unmet needs of a live task on its `## 成果物` rows (3.9), as text for the quarantine user action.
     items are parse_artifacts rows, not the view, so a group broken by the user is seen as broken."""
     art_from = view_task.get("art_from")
     rows = [i for i in items if art_from is None or i["n"] >= art_from]
     artifacts = artifacts_view(rows)
+    recorded = {"artifacts": artifacts, "branches": view_task.get("branches")}
     mine = [w for w in workers if w.get("task_id") == view_task["id"]]
     needs = []
     for w in mine:
         if (w.get("intended_state") == "terminated" and not view_task.get("cancel") and w.get("observed_state") != "missing"
                 and not w.get("replaced_by") and w["id"] not in _no_result_ids(view_task)
-                and not _delivery_artifacts_ok(w.get("delivery"), artifacts)):
+                and not _delivery_artifacts_ok(w.get("delivery"), recorded)):
             needs.append(f"{w['id']} の完了の記録({w.get('delivery')} の成果物)")
     pr_urls = set(_pr_urls({"artifacts": artifacts}))
     for ua in view_task.get("user_actions", []):
@@ -3790,8 +3841,8 @@ def artifact_needs(view_task, workers, items):
         if url and url not in pr_urls:
             needs.append(f"{ua['id']} の PR {url}")
         for w in mine:
-            if w.get("kind") == "git" and _is_push_decision(ua, w) and not _branch_group_ok(artifacts, w):
-                needs.append(f"{ua['id']} の対象 {w['id']} の branch {w.get('branch')} と直後の commit")
+            if w.get("kind") == "git" and _is_push_decision(ua, w) and not _worker_branch(recorded, w):
+                needs.append(f"{ua['id']} の対象 {w['id']} の branch {w.get('branch')} の記録")
     for g in sorted({i["g"] for i in rows}):
         kinds = [i["kind"] for i in rows if i["g"] == g]
         if _group_incomplete(kinds):

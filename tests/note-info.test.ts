@@ -42,14 +42,8 @@ task_id: T-0001
 `;
 
 describe("noteArtifacts", () => {
-	it("reads the rows of 成果物 with their links and descriptions", () => {
+	it("reads the rows of 成果物 with their links and descriptions, leaving out work branches and commits", () => {
 		expect(noteArtifacts(note)).toEqual([
-			{ text: "repo-a claude/fix", url: null, desc: ["w-0001 の作業ブランチ"] },
-			{
-				text: "repo-a 25d8139",
-				url: "https://github.com/o/r/commit/25d8139",
-				desc: [],
-			},
 			{
 				text: "repo-a#38 Open · CI 成功",
 				url: "https://github.com/o/r/pull/38",

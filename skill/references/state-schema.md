@@ -69,9 +69,10 @@ Field names are agent-neutral:
         { "id": "UA-0002", "description": "repo-b の PR をレビュー", "since": "2026-10-17T10:30:00+09:00" },
         { "id": "UA-0003", "description": "Review repo-a#42", "since": "2026-10-17T10:45:00+09:00", "follow_up": { "rule": "review-pr", "url": "https://github.com/org/repo-a/pull/42", "close_on": "pr_closed" } }
       ],
+      "branches": [
+        { "ref": "/Users/handlename/src/github.com/org/repo-a#hn/uploader-retry-x1", "head": "3f2a9c1e0d...", "pushed": true }
+      ],
       "artifacts": [
-        { "kind": "branch", "label": "repo-a hn/uploader-retry-x1", "ref": "/Users/handlename/src/github.com/org/repo-a#hn/uploader-retry-x1" },
-        { "kind": "commit", "label": "repo-a 3f2a9c1", "ref": "3f2a9c1e0d..." },
         { "kind": "pr", "label": "repo-a#42", "url": "https://github.com/org/repo-a/pull/42" },
         { "kind": "ci", "label": "repo-a CI", "url": "https://github.com/org/repo-a/actions/runs/123" }
       ],
@@ -237,7 +238,8 @@ Optional (absent counts as an empty list). A project groups tasks under one proj
 | `status` | Derived by `commit`. Never write it yourself (see Derivation). |
 | `next_action` | What the supervisor will do next for this task. |
 | `user_actions[]` | `{id, description, since, follow_up?}`: things the user must do. `description` is markdown, the short heading of the note's `### [UA-NNNN] @user` item (`[text](https://…)` and bare `https://…` URLs become links in Obsidian); details and links go in the item's body (SKILL.md section 5). A non-empty list makes the task `needs_user`, except that a follow-up or `auto=pr_closed` action does not while a worker of the task is `running` (Derivation rule 1). The supervisor removes each one in the candidate that records its resolution (SKILL.md section 5). `follow_up`, when present, is `{rule, url, close_on}`: the action is remaining work for the user (e.g. reviewing a PR) created from a `## Follow-ups` rule by `state_tool.py follow-ups` ([follow-ups-format.md](follow-ups-format.md)). `rule` is the rule id, `url` the PR URL it is about (the digest appends it when the description does not contain it), and `close_on` is `pr_closed` (also removed once the PR is merged or closed) or `manual` (removed only when the user says it is done). Never write it by hand. |
-| `artifacts[]` | Results recorded from values the supervisor observed (see Artifacts). |
+| `artifacts[]` | Results recorded from values the supervisor observed that the user reviews or reads (see Report to artifacts). |
+| `branches[]` | Optional. The task's work branches (see Work branches): not artifacts, kept in `state.json`. |
 | `agent_actions[]` | View only. `{id, description, since, texts}` of the open numbered `req` items (`### [AA-NNNN] @agent`), `texts` being the user's words in it (its heading, request, and the follow-ups of its thread, which a `push_consent.action` quotes): the user's requests to the agent (SKILL.md section 5). They never make the task `needs_user`; `split_view` acks them (`ua_ack`) when the task moves to `history`. Their threads (`#### やりとり`, SKILL.md section 5 and [note-format.md](note-format.md)) are not in the view; `note-show` and `notes-scan` print each item's `thread` and, as `answer`, the user's follow-up written after the agent's last reply. Never write them by hand. |
 | `worker_ids[]` | Workers that belong to this task. |
 | `created_at` | ISO 8601 timestamp with offset. |
@@ -266,7 +268,7 @@ Optional (absent counts as an empty list). A project groups tasks under one proj
 | `cwd` | Repo root (git) or target directory (non-git), absolute. A git worker runs in its `worktree_path`. |
 | `kind` | `git` or `non-git`. |
 | `delivery` | `push_pr`, `commit`, or `files` (see Value ranges). |
-| `branch`, `base_branch`, `worktree_path` | git only, set before the start (SKILL.md 6.2 step 3). `branch` and `worktree_path` come from `prepare-worktree`; `base_branch` is the `--base` passed to it (`source_branch`, else the remote default branch `refs/remotes/origin/HEAD`, e.g. `origin/main`, observed by a subagent). A push-only worker (SKILL.md 6.3 step 7) keeps `branch` = the pushed branch instead of the new branch of its worktree, and copies the original worker's `base_branch`; a replacement worker (`replaced_by`, SKILL.md 6.8) likewise inherits the old worker's `base_branch`; one started from a history stub (or from the fallback when the stub expired or lacks a `commit` artifact) uses the observed remote default branch, never the `--base` (the pushed branch). |
+| `branch`, `base_branch`, `worktree_path` | git only, set before the start (SKILL.md 6.2 step 3). `branch` and `worktree_path` come from `prepare-worktree`; `base_branch` is the `--base` passed to it (`source_branch`, else the remote default branch `refs/remotes/origin/HEAD`, e.g. `origin/main`, observed by a subagent). A push-only worker (SKILL.md 6.3 step 7) keeps `branch` = the pushed branch instead of the new branch of its worktree, and copies the original worker's `base_branch`; a replacement worker (`replaced_by`, SKILL.md 6.8) likewise inherits the old worker's `base_branch`; one started from a history stub (or from the fallback when the stub expired or has no `branches` entry of that branch) uses the observed remote default branch, never the `--base` (the pushed branch). |
 | `model` | Optional: the model passed to `claude --model` (SKILL.md 6.2.1): `opus`, `sonnet`, `haiku`, or a model id the user gave. Set before the start. |
 | `interactive` | Optional, `true` when present: the worker asks the user (in `blockers`, or in its session when that is really needed) before working (SKILL.md 6.1 step 5, 6.7). Set when the worker is added, or on a running worker that gets the Interactive message; a replacement copies it (SKILL.md 6.8). It only selects the brief; `commit` derives nothing from it. |
 | `intended_state` | What the supervisor wants. |
@@ -301,14 +303,14 @@ A worker of a project task gets a `review` once its `done` is verified (SKILL.md
 
 ### history[]
 
-Stubs of finished tasks: `{id, title, request, artifacts, archived_at}`, plus `after` (when the task had it), `no_result` and `findings` (only when non-empty), `investigation` (when the task had it), `project: {id, name}`, `proposal`, and `redos` (only when the task had them), and `cancelled: true` and `reason` (copied from `cancel.reason`) for cancelled tasks; newest first, at most 20. `request` is always present on stubs written by `commit`; a stub without `request` is an older stub. A stub's `no_result[].worker_id` and `findings[]` `worker_id`, `session_id`, and `message_ref` are records only: worker numbers are reused, so they are not checked against `workers` (only the shape of stub `findings` is checked).
+Stubs of finished tasks: `{id, title, request, artifacts, archived_at}`, plus `branches` and `after` (when the task had them), `no_result` and `findings` (only when non-empty), `investigation` (when the task had it), `project: {id, name}`, `proposal`, and `redos` (only when the task had them), and `cancelled: true` and `reason` (copied from `cancel.reason`) for cancelled tasks; newest first, at most 20. `request` is always present on stubs written by `commit`; a stub without `request` is an older stub. A stub's `no_result[].worker_id` and `findings[]` `worker_id`, `session_id`, and `message_ref` are records only: worker numbers are reused, so they are not checked against `workers` (only the shape of stub `findings` is checked).
 
 Revival (SKILL.md 6.7 (c)):
 
 - A user request that continues a finished task revives it as a task with the **same id** as its stub. `commit` accepts a task id that is also in `history` only when the stub is not `cancelled` and its `uid` equals the task's `uid` (the same note). Otherwise it rejects: `task T-xxxx: id is a history stub; revive only a non-cancelled stub with the same uid`. The revived task gets `art_from = last_artifact_number + 1`, so its view starts with no artifacts and the stub's view keeps the earlier rows.
 - The stub stays in `history` while the task is alive, so the same id is both in `tasks` and in `history`. The revived task starts with empty `artifacts` and `push_consent: null`; nothing is copied from the stub, so earlier deliveries are never re-reported or re-verified.
-- When the revived task finishes again, `commit` replaces the old stub with a new one. The new stub's `artifacts` are the old stub's `artifacts` followed by the task's `artifacts`, order preserved and without deduplication, so the last `branch` artifact of a directory is always the newest generation. `no_result` and `findings` are concatenated the same way; the revived task starts with none of them. The revived task copies `investigation` from the stub.
-- A stub that fell out of the 20-stub window while its task was revived has lost its artifacts: the new stub holds only the task's `artifacts`.
+- When the revived task finishes again, `commit` replaces the old stub with a new one. The new stub's `artifacts` are the old stub's `artifacts` followed by the task's `artifacts`, and its `branches` the old stub's `branches` followed by the task's, order preserved and without deduplication, so the last `branches` entry of a directory is always the newest generation. `no_result` and `findings` are concatenated the same way; the revived task starts with none of them. The revived task copies `investigation` from the stub.
+- A stub that fell out of the 20-stub window while its task was revived has lost its artifacts and branches: the new stub holds only the task's.
 - A cancelled stub never revives: a continuing request starts a new task. A revived task that is cancelled can never be revived again.
 
 ## Value ranges
@@ -323,10 +325,11 @@ Revival (SKILL.md 6.7 (c)):
 - `manager.last_report.status`: `idle` | `needs_input` | `unparsed`
 - `worker.review.state`: `requested` | `superseded` | `rejected` | `approved` | `waived`
 - `worker.model` (optional): `opus` | `sonnet` | `haiku`, or absent / null
-- `task.artifacts[].kind`: `branch` | `commit` | `pr` | `ci` | `file`
+- `task.artifacts[].kind`: `pr` | `ci` | `file` (`art_add` / `art_replace_group` refuse anything else)
   - `pr` / `ci`: `url` (http or https) is required
   - `file`: `path` (absolute) is required; `url` is forbidden
-  - `branch` / `commit`: `ref` is required; `url` is optional once pushed
+  - `branch` / `commit`: rows of notes written before work branches left `## 成果物`; `ref` is required, `url` optional. They still parse, but the view turns them into `branches` entries (see Work branches) and leaves them out of `artifacts`.
+- `task.branches[]` / `history[].branches[]`: `{ref, head, pushed?}`: `ref` is `<absolute cwd>#<branch>`, `head` a non-empty sha string, `pushed` a boolean (absent means false)
 - `task.status`: `needs_user` | `running` | `waiting` | `done` (derived)
 - Note `status`: `backlog` | `in progress` | `pending` | `done` | `archived`; note `assignee`: `user` | `agent`. `state_tool` never writes `pending` / `agent`, and writes `done` / `agent` only for a batch member that waits for its batch confirmation task (Note props).
 - `user_hold.reason`: `pause` | `invalid`
@@ -443,12 +446,12 @@ The stub case of #16 is checked right after #19 and before the rows that look at
 
 ### Artifact quarantine
 
-`artifact_needs(view_task, workers, items)` reads the parsed `## 成果物` rows (not the view, which drops a `branch` not directly followed by a `commit`) and lists what is missing: the delivery artifacts of each worker intended `terminated` (except cancelled tasks, `missing`, `replaced_by`, `no_result`), the PR of each follow-up user action, the branch group of each worker an open push decision names, and the `commit` after each `branch` from `art_from` on. When a live task's rows no longer meet them, the task gets `artifacts_quarantine` and an `ask answer` user action. While it is set, `validate` skips, for that task only, the delivery check of workers already intended `terminated` in current and the follow-up url check of follow-up user actions current already has; a worker that newly becomes `terminated` is checked in full.
+`artifact_needs(view_task, workers, items)` reads the parsed `## 成果物` rows (not the view, which drops a `branch` not directly followed by a `commit`) together with the task's `branches` and lists what is missing: the delivery record of each worker intended `terminated` (except cancelled tasks, `missing`, `replaced_by`, `no_result`), the PR of each follow-up user action, the work branch of each worker an open push decision names, and, in an older note, the `commit` after each `branch` row from `art_from` on. When a live task's rows no longer meet them, the task gets `artifacts_quarantine` and an `ask answer` user action. While it is set, `validate` skips, for that task only, the delivery check of workers already intended `terminated` in current and the follow-up url check of follow-up user actions current already has; a worker that newly becomes `terminated` is checked in full.
 
 Consequences:
 
 - A worker with `intended_state: terminated` and `observed_state: idle` keeps its task in `running`; the task moves only after termination is observed.
-- A `commit`-delivery task carries the push-decision user action, so it stays `needs_user` after its workers are terminated, until the user decides. A worker whose verified head was observed pushed (its `commit` artifact has the commit `url`) adds none, and neither does a worker in `no_result`.
+- A `commit`-delivery task carries the push-decision user action, so it stays `needs_user` after its workers are terminated, until the user decides. A worker whose verified head was observed pushed (its `branches` entry has `pushed: true`) adds none, and neither does a worker in `no_result`.
 - A follow-up or `auto=pr_closed` user action makes its task `needs_user` once no worker of the task is observed `running`, even before termination is observed. While a worker is `running` it leaves the task `running` (`in progress` / `agent`).
 - A task whose only remaining user actions are follow-ups stays in `tasks`, together with its terminated workers, until the last follow-up is removed; then `commit` moves it to a `history` stub once confirmed.
 - A project worker under review that is terminated outside the supervisor keeps its task `needs_user`, and one that went `missing` keeps it `running`: it is not `intended_state: terminated` until its review is approved or waived (see Invariants), so the task does not finish.
@@ -471,8 +474,8 @@ Single-state checks (`validate`):
 - At most one non-git worker occupies each directory tree: two occupied `cwd`s may be neither equal nor ancestor / descendant of each other (after realpath normalization). A worker occupies its `cwd` while `intended_state == running`, and also while `intended_state == terminated` but `observed_state` is neither `terminated` nor `missing` (termination was requested but not yet observed).
 - `delivery == push_pr` requires a non-empty `push_consent.text` that is a substring of `push_consent.message` when `message` is present (the substring of the task's `request` is checked against current, below). `message`, when present, is a non-empty string. `project`, when present, equals the task's `project_id` and comes without `message`. This guarantees consistency between the fields only; keeping `request` and `message` verbatim is the supervisor's rule.
 - A task that is not cancelled and has a worker with `intended_state == terminated` and without `replaced_by` holds the artifacts its delivery requires:
-  - `push_pr`: `branch` + `commit` + (`pr`, or a `branch` with `url`)
-  - `commit`: `branch` + `commit`
+  - `push_pr`: a `branches` entry + (a `pr` artifact, or a `branches` entry with `pushed: true`)
+  - `commit`: a `branches` entry
   - `files`: at least one `file`
   - A worker named in its task's `no_result` needs none of these.
 - Each `no_result` entry of a task names a worker in that task's `worker_ids` whose `intended_state` is `terminated`, that a read user action names (`awaiting_read`), or that is in `kept`, that has no `replaced_by`, and no worker appears twice. A worker set back to `running` (SKILL.md 6.4, 6.7 (a)), or an investigation-held worker whose read user action is removed without terminating it, must lose its entry in the same candidate. Otherwise: `task T-xxxx: no_result w-xxxx must name a terminated, non-replaced worker of the task once`.
@@ -492,6 +495,7 @@ Single-state checks (`validate`):
 - A task with `cancel` has no worker with `intended_state: running`.
 - `continues`, when present, is an integer >= 0.
 - A `file` artifact's `path` lies under the `cwd` of a worker of that task.
+- `branches`, when present on a task or a stub, is a list of `{ref, head, pushed?}` with the ranges above: `task T-xxxx: branches[i] must be {ref: <absolute cwd>#<branch>, head: <sha>, pushed?: bool}`.
 - URLs are http or https only.
 - A user action's `follow_up`, when present, is an object whose `rule` matches `^[a-z0-9][a-z0-9-]{0,31}$`, whose `close_on` is `pr_closed` or `manual`, and whose `url` is http(s).
 - That `url` equals the `url` of one of the task's `pr` artifacts. A candidate that replaces or removes a `pr` artifact must remove the follow-ups of the old url in the same candidate.
@@ -512,7 +516,7 @@ Checks against the current state (`next_state`):
 - Push consent without `message`: when a task with a `push_pr` worker has a `push_consent` that differs from current's, its `text` is a substring of the `overview` of the project named by `push_consent.project` when present, otherwise of the task's `request` at that time (the content of the note's `依頼の原文` callout when present, otherwise its `## 概要`), so formatting `## 概要` never changes the result.
 - Keeping: a worker that is in a candidate task's `kept` and in no current task's `kept`, with `commit` delivery, gets the same push-decision check as the transition to `terminated` below: `worker w-xxxx: keeping a commit delivery worker requires a push-decision user_action`.
 - Transition to `terminated`: for each worker whose `intended_state` is not `terminated` in current and is `terminated` in the candidate:
-  - if its delivery is `commit`, the worker is not in a current task's `kept` (its push decision was checked when it was kept, and the user may have resolved it since), the task is not cancelled, the worker has no `replaced_by` and is not in the task's `no_result`, and its group is not pushed at its verified head (the `commit` artifact right after the last `branch` artifact `<cwd>#<branch>` of that worker has a `url` ending in `/commit/<its ref>`; SKILL.md 6.3 step 6), the candidate task must contain the push-decision user action, unless another worker of the task with `push_pr` delivery and the same `branch` is not intended `terminated` (a consent from the action, SKILL.md 6.3 step 6). A group's `commit` always directly follows its `branch`; a `pr` artifact is appended after the group
+  - if its delivery is `commit`, the worker is not in a current task's `kept` (its push decision was checked when it was kept, and the user may have resolved it since), the task is not cancelled, the worker has no `replaced_by` and is not in the task's `no_result`, and its work branch is not pushed at its verified head (the last `branches` entry `<cwd>#<branch>` of that worker has `pushed: true`; SKILL.md 6.3 step 6), the candidate task must contain the push-decision user action, unless another worker of the task with `push_pr` delivery and the same `branch` is not intended `terminated` (a consent from the action, SKILL.md 6.3 step 6)
   - `supervisor.termination_consent` must not be null, unless the worker is already observed `terminated` or `missing` (no termination call follows); a worker with `replaced_by` is not exempt from this
 - A worker already `intended_state: terminated` without `replaced_by` in current (its result was verified and recorded, or its task was cancelled) must not get `replaced_by` in the candidate.
 - Projects are never removed by the supervisor, and `last_project_number` and `last_review_number` never decrease. A project id absent from current has a number above current's `last_project_number`; a review id that is new or changed on a worker has a number above current's `last_review_number` of its project (above 0 for a new project), so ids are never issued again.
@@ -522,14 +526,22 @@ Checks against the current state (`next_state`):
 - Serial queue: a task's `after` may be new or changed (not removed) only while every worker of the task is observed `none`: `task T-xxxx: after may change only while no worker of the task has started`.
 - Push consent from a later message: for each candidate task whose `push_consent.message` is new or differs from the current task's, the task must exist in current, current must hold a push-decision user action for it (naming the branch of one of its git workers; a user action with `follow_up` is never a push decision), and the candidate must no longer hold that user action; or `push_consent.action` names an agent action of the task (in the candidate or current view) whose `texts` contain `message`. Otherwise: `task T-xxxx: push_consent.message may be set only while resolving a pending push decision`.
 
+## Work branches
+
+A git worker's branch and its verified head are what an agent works with, not what the user reviews: they are kept in the task's `branches` in `state.json`, never as `## 成果物` rows. One entry per worker branch, `{ref: "<cwd>#<branch from state>", head: <observed HEAD sha>, pushed}`, where `<cwd>` is the worker's repo root as an absolute path (the form of the Example). A worker that reports again replaces its entry (same `ref`) in place; a new branch is appended.
+
+- `head`: the observed HEAD, unabbreviated. If it differs from the report's `commit`, use the observed value and note it in the summary. It is the `{commit}` (`expected_sha`) of a push worker (SKILL.md 6.3 step 7) and the original commit of a follow-up (6.7).
+- `pushed`: `true` once that `head` was observed pushed (`remote_sha` or a PR's `headRefOid` equals it, SKILL.md 6.3 step 6, or a verified push worker, step 7). It gates the push-decision check and the `push_pr` delivery check.
+- `serial-check` (SKILL.md 6.15) takes `base` from the last entry of the nearest finished predecessor whose `ref` starts with the repository's `<cwd>#`; SKILL.md 6.7 finds the original branch of a follow-up the same way.
+
+Older notes: a note written before this change may hold a `branch` row directly followed by a `commit` row. `join_view` reads each such pair as an entry `{ref: <branch ref>, head: <commit ref>, pushed: <the commit url ends in /commit/<ref>, or the branch row has a url>}`, put ahead of the stored entries and skipped when a stored entry has the same `ref`, and leaves both rows out of the view's `artifacts`. The next `commit` stores those entries in `state.json`; the rows stay in the note untouched (the side panel does not show them).
+
 ## Report to artifacts
 
-Record artifacts from values the supervisor observed, not from the report alone.
+Record artifacts from values the supervisor observed, not from the report alone. The report's `branch` and `commit` go to `branches` (Work branches), not here.
 
 | Report field | task.artifacts entry |
 | :--- | :--- |
-| `branch` | `{kind: branch, ref: "<cwd>#<branch from state>", url?: branch URL once pushed}`, where `<cwd>` is the worker's repo root as an absolute path (the form of the Example). SKILL.md 6.7 finds the source branch of a follow-up by this `<cwd>#` prefix. |
-| `commit` | `{kind: commit, ref: <observed HEAD sha>}`. If it differs from the report, use the observed value and note it in the summary. For `commit` delivery, `url` = `<web_url>/commit/<observed HEAD>` only when that HEAD was observed pushed (SKILL.md 6.3 step 6); otherwise no `url`. It gates the push-decision check, so keep it unabbreviated and directly after its `branch` artifact. |
 | `pr` | `{kind: pr, url}`, only when the PR head sha equals the observed HEAD. |
 | `ci` | `{kind: ci, url}` |
 | `files[]` | One `{kind: file, path}` per entry that exists and lies under the worker's `cwd`. |
