@@ -1,5 +1,5 @@
-import { ItemView, type TFile, type WorkspaceLeaf } from "obsidian";
-import { noteActions, noteArtifacts } from "./note-info";
+import { ItemView, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
+import { type ActionItem, noteActions, noteArtifacts } from "./note-info";
 
 export const INFO_VIEW = "session-supervisor-info";
 
@@ -55,48 +55,83 @@ export class InfoView extends ItemView {
 			});
 			return;
 		}
-		const props = el.createEl("dl", { cls: "sv-info-props" });
-		for (const [label, value] of [
-			["id", fm.task_id || fm.project_id],
-			["title", fm.title || file.basename],
-			["summary", fm.summary],
-			["status", fm.status],
-			["assignee", fm.assignee],
-		]) {
-			props.createEl("dt", { text: String(label) });
-			props.createEl("dd", { text: value == null ? "" : String(value) });
-		}
+		const head = el.createDiv({ cls: "sv-info-head" });
+		const id = fm.task_id || fm.project_id;
+		if (id) head.createDiv({ cls: "sv-info-id", text: String(id) });
+		head.createDiv({
+			cls: "sv-info-title",
+			text: String(fm.title || file.basename),
+		});
+		const chips = head.createDiv({ cls: "sv-info-chips" });
+		if (fm.status)
+			chips.createSpan({
+				cls: "sv-info-chip",
+				text: String(fm.status),
+				attr: { "data-status": String(fm.status) },
+			});
+		if (fm.assignee)
+			chips.createSpan({ cls: "sv-info-who", text: `@${fm.assignee}` });
+		if (fm.summary)
+			head.createEl("p", { cls: "sv-info-summary", text: String(fm.summary) });
 		if (!isTask) return;
 
-		el.createEl("h6", { text: "成果物" });
-		const arts = el.createEl("ul", { cls: "sv-info-list" });
-		for (const art of noteArtifacts(text)) {
-			const li = arts.createEl("li");
+		const artifacts = noteArtifacts(text);
+		const arts = this.section(
+			el,
+			"成果物",
+			artifacts.length,
+			!artifacts.length,
+		);
+		for (const art of artifacts) {
+			const row = arts.createDiv({ cls: "sv-info-row" });
 			if (art.url)
-				li.createEl("a", {
+				row.createEl("a", {
 					text: art.text,
 					href: art.url,
 					cls: "external-link",
 					attr: { target: "_blank", rel: "noopener" },
 				});
-			else li.createSpan({ text: art.text });
-			for (const d of art.desc) li.createDiv({ cls: "sv-info-desc", text: d });
+			else row.createSpan({ text: art.text });
+			for (const d of art.desc) row.createDiv({ cls: "sv-info-desc", text: d });
 		}
 
-		el.createEl("h6", { text: "アクション" });
-		const acts = el.createEl("ul", { cls: "sv-info-list" });
-		for (const act of noteActions(text)) {
-			const label = [act.id && `[${act.id}]`, act.who, act.title]
-				.filter(Boolean)
-				.join(" ");
-			acts
-				.createEl("li", { cls: act.done ? "sv-info-done" : "" })
-				.createEl("a", { text: label, href: "#" })
-				.addEventListener("click", (e) => {
-					e.preventDefault();
-					void this.jump(file, act.line);
-				});
+		const actions = noteActions(text);
+		const open = actions.filter((a) => !a.done);
+		const done = actions.filter((a) => a.done);
+		const acts = this.section(el, "アクション", open.length, !actions.length);
+		for (const act of open) this.actionRow(acts, file, act);
+		if (done.length) {
+			const details = acts.createEl("details", { cls: "sv-info-done" });
+			details.createEl("summary", { text: `完了 (${done.length})` });
+			for (const act of done) this.actionRow(details, file, act);
 		}
+	}
+
+	/** A titled section with its item count, saying "なし" when empty. */
+	private section(
+		el: HTMLElement,
+		name: string,
+		count: number,
+		empty: boolean,
+	): HTMLElement {
+		const sec = el.createDiv({ cls: "sv-info-section" });
+		const h = sec.createDiv({ cls: "sv-info-section-title", text: name });
+		h.createSpan({ cls: "sv-info-count", text: String(count) });
+		if (empty) sec.createDiv({ cls: "sv-info-none", text: "なし" });
+		return sec;
+	}
+
+	private actionRow(el: HTMLElement, file: TFile, act: ActionItem): void {
+		const row = el.createEl("a", { cls: "sv-info-action", href: "#" });
+		const meta = row.createDiv({ cls: "sv-info-action-meta" });
+		if (act.done) setIcon(meta.createSpan({ cls: "sv-info-check" }), "check");
+		if (act.id) meta.createSpan({ cls: "sv-info-id", text: act.id });
+		if (act.who) meta.createSpan({ cls: "sv-info-who", text: act.who });
+		row.createDiv({ cls: "sv-info-action-title", text: act.title });
+		row.addEventListener("click", (e) => {
+			e.preventDefault();
+			void this.jump(file, act.line);
+		});
 	}
 
 	/** Opens file at line, in the tab that already shows it if there is one. */

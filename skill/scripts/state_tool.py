@@ -132,7 +132,7 @@ HELD_UA_PREFIX = "held-"
 CONSENT_QUOTE_ERROR = ("{prefix}: push_pr requires push_consent.text quoted from push_consent.message when present, "
                        "else from the ## 概要 of the project named by push_consent.project, else from the task request")
 AUTO_CLOSE_REASON = "done/user で完了"
-ART_KEYS = ("n", "g", "kind", "ref", "url", "path", "label", "status", "r")
+ART_KEYS = ("n", "g", "kind", "ref", "url", "path", "label", "title", "status", "r")
 ART_FIELDS = ("kind", "ref", "url", "path", "label")
 FM_KEY_RE = re.compile(r"^([A-Za-z_][\w-]*):(?:[ \t]+(.*?))?[ \t]*$")
 FM_ITEM_RE = re.compile(r"^[ \t]*-(?:[ \t]+(.*?))?[ \t]*$")
@@ -2719,7 +2719,8 @@ def pr_status_text(status):
 def _art_shown(item):
     if item["kind"] == "file":
         return f"`{item.get('path')}`"
-    text = _art_text(item).replace("[", "\\[").replace("]", "\\]")
+    text = _art_text(item) + (f" {item['title']}" if item.get("title") else "")
+    text = text.replace("[", "\\[").replace("]", "\\]")
     shown = f"[{text}]({item['url']})" if item.get("url") else text
     return shown + (f" {pr_status_text(item['status'])}" if item.get("status") else "")
 
@@ -2754,6 +2755,9 @@ def _art_errors(data):
         errors.append("desc must be one line")
     if data.get("st") is not None and not (isinstance(data["st"], str) and ST_ID_RE.match(data["st"])):
         errors.append(f"st must be a subtask id, got {data['st']!r}")
+    if data.get("title") is not None and (data.get("kind") != "pr" or not isinstance(data["title"], str)
+                                          or not data["title"].strip() or "\n" in data["title"]):
+        errors.append("title must be one non-empty line of a pr row")
     if data.get("status") is not None:
         errors += _pr_status_errors(data["status"], data.get("kind"))
     return errors + _validate_artifact("sv-art", {k: data[k] for k in ART_FIELDS if k in data}, None)
@@ -3198,7 +3202,7 @@ def _op_art_set(lines, op, now, rev, index, problems):
     for key, value in (op.get("fields") or {}).items():
         if key == "desc":
             continue
-        if key not in ART_FIELDS + ("status",):
+        if key not in ART_FIELDS + ("status", "title"):
             raise StateError(f"art_set cannot change {key!r}")
         if value is None:
             data.pop(key, None)
@@ -3210,7 +3214,7 @@ def _op_art_set(lines, op, now, rev, index, problems):
         raise StateError(f"art_set: {errors}")
     m = ART_COMMENT_RE.search(lines[i])
     shown, rest = lines[i][:m.start()], lines[i][m.end():]
-    if "status" in (op.get("fields") or {}):
+    if {"status", "title"} & set(op.get("fields") or {}):
         shown = _art_shown(data) + " "
     if old_url and data.get("url") and data["url"] != old_url:
         shown = shown.replace(f"]({old_url})", f"]({data['url']})")
@@ -5097,7 +5101,7 @@ def _read_merge_ready_rules(state_path):
 def cmd_pr_status(args):
     """Turn one `pr-status:` message of sv-watch into note ops, appended to the --notes file of the candidate."""
     _check_candidate_path(args.notes, args.state)
-    task_id, url, status = parse_pr_status_message(args.message)
+    task_id, url, status, title = parse_pr_status_message(args.message)
     state = _read_json(args.state)
     _require_v3(state, args.state)
     task = next((t for t in state.get("tasks", []) if t.get("id") == task_id), None)
@@ -5105,7 +5109,7 @@ def cmd_pr_status(args):
         raise StateError(f"task {task_id} is not live")
     _, texts, uids = _vault_index(args.state)
     ops = _ops_arg(args.notes) if os.path.exists(args.notes) else {}
-    added = pr_status_ops(task_id, _notes_by_uid(texts, uids).get(task["uid"], ""), url, status, _now())
+    added = pr_status_ops(task_id, _notes_by_uid(texts, uids).get(task["uid"], ""), url, status, _now(), title)
     ops.setdefault(task["uid"], []).extend(added)
     _write_atomic(args.notes, json.dumps(ops, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(added, ensure_ascii=False))
@@ -6080,53 +6084,60 @@ def _pr_rows(text):
     return [i for i in items if i["kind"] == "pr" and PR_URL_RE.match(i.get("url") or "")]
 
 
-def pr_status_message(task_id, url, status):
+def pr_status_message(task_id, url, status, title=None):
     fields = " ".join(f"{k}={status[k]}" for k in PR_STATUS_FIELDS)
-    return f"pr-status: {task_id} {url} {fields} ready={'yes' if status['ready'] else 'no'}"
+    tail = f" title={title}" if title else ""
+    return f"pr-status: {task_id} {url} {fields} ready={'yes' if status['ready'] else 'no'}{tail}"
 
 
 def parse_pr_status_message(text):
-    """(task_id, url, status) of a `pr-status:` message of sv-watch."""
-    m = re.fullmatch(r"pr-status: (T-\d+) (\S+) state=(\w+) review=(\w+) ci=(\w+) ready=(yes|no)", text.strip())
+    """(task_id, url, status, title) of a `pr-status:` message of sv-watch; title is None when the message has none."""
+    m = re.fullmatch(r"pr-status: (T-\d+) (\S+) state=(\w+) review=(\w+) ci=(\w+) ready=(yes|no)(?: title=(.+))?",
+                     text.strip())
     if not m:
         raise StateError(f"not a pr-status message: {text!r}")
     status = dict(zip(PR_STATUS_FIELDS, m.group(3, 4, 5)), ready=m.group(6) == "yes")
     errors = _pr_status_errors(status, "pr")
     if errors:
         raise StateError(errors)
-    return m.group(1), m.group(2), status
+    return m.group(1), m.group(2), status, m.group(7)
 
 
 def pr_status_poll(state, notes, runner, memo, rules):
     """`pr-status:` messages for the pr rows of the live tasks whose status on GitHub differs from the row's. A merged or
-    closed row is not read again. memo keeps what was sent, so a status is sent once until sv records it."""
+    closed row that has its title is not read again. memo keeps what was sent, so a status is sent once until sv
+    records it."""
     sent, messages = memo.setdefault("pr_status", {}), []
     for task in state.get("tasks", []):
         for row in _pr_rows(notes.get(task.get("uid"), "")):
-            if (row.get("status") or {}).get("state") in ("merged", "closed"):
+            if (row.get("status") or {}).get("state") in ("merged", "closed") and row.get("title"):
                 continue
             url = row["url"]
-            proc = runner(["gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,mergeable,statusCheckRollup"])
+            proc = runner(["gh", "pr", "view", url, "--json",
+                           "title,state,isDraft,reviewDecision,mergeable,statusCheckRollup"])
             if proc.returncode != 0:
                 print(f"warning: gh pr view {url}: {(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
                 continue
-            status = pr_status(json.loads(proc.stdout or "{}"), merge_ready_rule(rules, url))
+            pr = json.loads(proc.stdout or "{}")
+            status = pr_status(pr, merge_ready_rule(rules, url))
+            title = " ".join(str(pr.get("title") or "").split()) or row.get("title")
             # Keyed by the row's status too, so a row rewritten without its status (a replaced group) gets it again.
-            pair = [row.get("status"), status]
-            if status != row.get("status") and sent.get(url) != pair:
+            pair = [row.get("status"), row.get("title"), status, title]
+            if (status, title) != (row.get("status"), row.get("title")) and sent.get(url) != pair:
                 sent[url] = pair
-                messages.append(pr_status_message(task["id"], url, status))
+                messages.append(pr_status_message(task["id"], url, status, title))
     return messages
 
 
-def pr_status_ops(task_id, text, url, status, now):
+def pr_status_ops(task_id, text, url, status, now, title=None):
     """Note ops that record one `pr-status:` message on a task note: art_set of the url's rows, a summary of every pr
     row, and the merge-ready user action (auto=pr_ready), added when every open PR of the task is ready and acked
     when that no longer holds."""
     rows = _pr_rows(text)
     if not any(r["url"] == url for r in rows):
         raise StateError(f"{url} is not a pr row of {task_id}'s note")
-    ops = [{"op": "art_set", "n": r["n"], "fields": {"status": status}} for r in rows if r["url"] == url]
+    fields = dict({"status": status}, **({"title": title} if title else {}))
+    ops = [{"op": "art_set", "n": r["n"], "fields": fields} for r in rows if r["url"] == url]
     for r in rows:
         if r["url"] == url:
             r["status"] = status

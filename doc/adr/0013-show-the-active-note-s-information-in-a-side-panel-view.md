@@ -6,6 +6,8 @@ Date: 2026-12-07
 
 Accepted
 
+Amended by [14. Collapse done actions in the note info view](0014-collapse-done-actions-in-the-note-info-view.md)
+
 ## Context
 
 A task note is long: its ID, status, and assignee sit in the properties block at the top, while `## アクション` and `## 成果物` are further down, under the request, the subtasks, and the threads of the actions. Reading where a task stands, or opening its PR, took scrolling through the note.
