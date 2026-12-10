@@ -1,11 +1,27 @@
-import { ItemView, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
-import { type ActionItem, noteActions, noteArtifacts } from "./note-info";
+import {
+	FileSystemAdapter,
+	ItemView,
+	Notice,
+	Platform,
+	setIcon,
+	TFile,
+	type WorkspaceLeaf,
+} from "obsidian";
+import { FILE_VIEW } from "./file-view";
+import {
+	type ActionItem,
+	type ArtifactTarget,
+	artifactTarget,
+	noteActions,
+	noteArtifacts,
+	opensInObsidian,
+} from "./note-info";
 
 export const INFO_VIEW = "session-supervisor-info";
 
 /**
  * The side panel view of the active supervised note: its ID, title, summary, status, and assignee, and for a task its
- * artifacts (`## 成果物`, a row with a URL links to it) and actions (`## アクション`, selecting one jumps to it).
+ * artifacts (`## 成果物`, a row opens its URL or file) and actions (`## アクション`, selecting one jumps to it).
  */
 export class InfoView extends ItemView {
 	private rendering = 0;
@@ -82,16 +98,27 @@ export class InfoView extends ItemView {
 			artifacts.length,
 			!artifacts.length,
 		);
+		const adapter = this.app.vault.adapter;
+		const base =
+			adapter instanceof FileSystemAdapter ? adapter.getBasePath() : null;
 		for (const art of artifacts) {
 			const row = arts.createDiv({ cls: "sv-info-row" });
-			if (art.url)
+			const target = artifactTarget(art, base);
+			if (target?.kind === "url")
 				row.createEl("a", {
 					text: art.text,
-					href: art.url,
+					href: target.url,
 					cls: "external-link",
 					attr: { target: "_blank", rel: "noopener" },
 				});
-			else row.createSpan({ text: art.text });
+			// Outside the vault a file can only be read on desktop (fs); on mobile the row stays plain text.
+			else if (target && (target.kind === "vault" || Platform.isDesktopApp)) {
+				const a = row.createEl("a", { text: art.text, href: "#" });
+				a.addEventListener("click", (e) => {
+					e.preventDefault();
+					void this.openArtifact(target);
+				});
+			} else row.createSpan({ text: art.text });
 			for (const d of art.desc) row.createDiv({ cls: "sv-info-desc", text: d });
 		}
 
@@ -132,6 +159,40 @@ export class InfoView extends ItemView {
 			e.preventDefault();
 			void this.jump(file, act.line);
 		});
+	}
+
+	/**
+	 * Opens an artifact file: Markdown and HTML inside Obsidian (a vault file in its own view, a file outside the
+	 * vault in the read-only file view), any other file with the system's default app.
+	 */
+	private async openArtifact(target: ArtifactTarget): Promise<void> {
+		if (target.kind === "url") return;
+		// A vault target exists only with a FileSystemAdapter, an external one only on desktop: both have fs.
+		const adapter = this.app.vault.adapter as FileSystemAdapter;
+		if (!opensInObsidian(target.path)) {
+			const abs =
+				target.kind === "vault"
+					? adapter.getFullPath(target.path)
+					: target.path;
+			const { shell } = require("electron") as {
+				shell: { openPath(path: string): Promise<string> };
+			};
+			const err = await shell.openPath(abs);
+			if (err) new Notice(`開けません: ${err}`);
+			return;
+		}
+		if (target.kind === "external") {
+			await this.app.workspace.getLeaf("tab").setViewState({
+				type: FILE_VIEW,
+				state: { path: target.path },
+				active: true,
+			});
+			return;
+		}
+		const file = this.app.vault.getAbstractFileByPath(target.path);
+		if (file instanceof TFile)
+			await this.app.workspace.getLeaf("tab").openFile(file);
+		else new Notice(`ファイルがありません: ${target.path}`);
 	}
 
 	/** Opens file at line, in the tab that already shows it if there is one. */

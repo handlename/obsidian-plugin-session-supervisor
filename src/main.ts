@@ -5,6 +5,7 @@ import {
 	openNote,
 	setTitleAndProject,
 } from "./commands";
+import { ExternalFileView, FILE_VIEW } from "./file-view";
 import { HTML_VIEW, HtmlView } from "./html-view";
 import { INFO_VIEW, InfoView } from "./info-view";
 import { loadSettings, type SupervisorSettings } from "./settings";
@@ -39,6 +40,7 @@ export default class SessionSupervisorPlugin extends Plugin {
 		this.registerView(INFO_VIEW, (leaf) => new InfoView(leaf));
 		this.addSettingTab(new SetupSettingTab(this.app, this));
 		this.registerView(HTML_VIEW, (leaf) => new HtmlView(leaf));
+		this.registerView(FILE_VIEW, (leaf) => new ExternalFileView(leaf));
 		try {
 			this.registerExtensions(["html"], HTML_VIEW);
 		} catch (e) {
