@@ -1,8 +1,10 @@
 import {
 	type App,
+	FileSystemAdapter,
 	Modal,
 	Notice,
 	normalizePath,
+	Platform,
 	type Plugin,
 	PluginSettingTab,
 	Setting,
@@ -14,6 +16,7 @@ import {
 	rootEntries,
 } from "./dashboard";
 import { trackedRoots } from "./project";
+import { runSetup } from "./run-setup";
 import { type FolderKey, type SupervisorSettings, setFolder } from "./settings";
 
 /**
@@ -150,6 +153,7 @@ export class SetupSettingTab extends PluginSettingTab {
 	display(): void {
 		const { containerEl } = this;
 		containerEl.empty();
+		this.supervisorSetup(containerEl);
 		new Setting(containerEl)
 			.setName("Setup")
 			.setDesc(
@@ -163,6 +167,60 @@ export class SetupSettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName("Roots").setHeading();
 		const list = containerEl.createDiv();
 		void this.showRoots(list);
+	}
+
+	/** Runs state_tool.py setup of the extracted skill for the supervisor directory, with this vault as its vault. */
+	private supervisorSetup(el: HTMLElement): void {
+		const adapter = this.app.vault.adapter;
+		if (!Platform.isDesktopApp || !(adapter instanceof FileSystemAdapter))
+			return;
+		const skill = `${this.host.manifest.dir}/skill/scripts/state_tool.py`;
+		let output: HTMLElement | undefined;
+		new Setting(el)
+			.setName("Supervisor directory")
+			.setDesc(
+				"Run setup of the skill for this directory, with this vault as vault. Run it again after editing ## Locations of its CLAUDE.md: it only adds what is missing and keeps your values.",
+			)
+			.addText((t) =>
+				t
+					.setPlaceholder("~/supervisor")
+					.setValue(this.host.settings.supervisorDir)
+					.onChange(async (v) => {
+						this.host.settings = { ...this.host.settings, supervisorDir: v };
+						await this.host.saveData({
+							...((await this.host.loadData()) ?? {}),
+							supervisorDir: v,
+						});
+					}),
+			)
+			.addButton((b) =>
+				b.setButtonText("Run setup").onClick(async () => {
+					const dir = this.host.settings.supervisorDir.trim();
+					if (!output) return;
+					output.setText("");
+					if (!dir) {
+						new Notice("Enter the supervisor directory.");
+						return;
+					}
+					if (!(await adapter.exists(skill))) {
+						output.setText(
+							`${skill} is missing. Reload the plugin to extract the skill.`,
+						);
+						return;
+					}
+					b.setDisabled(true);
+					const result = await runSetup(
+						adapter.getFullPath(skill),
+						dir,
+						adapter.getBasePath(),
+					);
+					b.setDisabled(false);
+					new Notice(result.ok ? "Setup done." : "Setup failed.");
+					output.setText(result.output);
+					output.toggleClass("mod-warning", !result.ok);
+				}),
+			);
+		output = el.createEl("pre", { cls: "sv-setup-output" });
 	}
 
 	private async showRoots(el: HTMLElement): Promise<void> {

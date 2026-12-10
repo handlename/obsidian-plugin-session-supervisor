@@ -275,3 +275,14 @@
   padding: 0 var(--size-4-2);
   font-size: var(--font-ui-small);
 }
+
+/* Output of setup run from the settings tab */
+.sv-setup-output {
+	white-space: pre-wrap;
+	user-select: text;
+	font-size: var(--font-smaller);
+}
+
+.sv-setup-output:empty {
+	display: none;
+}

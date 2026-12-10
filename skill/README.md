@@ -24,7 +24,7 @@ Run the skill from any Claude Code session outside a git repository and ask it t
 /session-supervisor 監督セッションとして動いて
 ```
 
-The session asks for the supervisor directory (default `~/supervisor`), runs `setup`, and then walks you through the vault interview (vault location, dashboard note, note templates, and the properties a done or cancelled note gets). `setup` is idempotent and can be run directly:
+The session asks for the supervisor directory (default `~/supervisor`), runs `setup`, and then walks you through the vault interview (vault location, dashboard note, note templates, and the properties a done or cancelled note gets). `setup` is idempotent and can be run directly, or from the plugin's settings tab (**Supervisor directory → Run setup**, which passes the current vault as `--vault`):
 
 ```bash
 python3 "<vault>/.obsidian/plugins/session-supervisor/skill/scripts/state_tool.py" setup --dir "$HOME/supervisor"

@@ -7469,6 +7469,24 @@ class ObsidianVaultTest(unittest.TestCase):
                          ["_sv", "_sv/Board.md"])
         self.assertFalse((self.sup / "vault").exists())
 
+    def test_setup_vault_option_writes_a_missing_vault_and_keeps_an_existing_one(self):
+        memo, other = self.root / "memo", self.root / "other"
+        (self.sup / "CLAUDE.md").unlink(missing_ok=True)
+        setup = [sys.executable, str(SCRIPT), "setup", "--dir", str(self.sup), "--vault"]
+        proc = subprocess.run(setup + [str(memo)], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(st.vault_locations(str(self.sup))[0], str(memo))
+        self.assertTrue((memo / "Supervisor.md").exists())
+        self.assertFalse((self.sup / "vault").exists())
+        proc = subprocess.run(setup + [str(other)], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f"kept: vault {memo} (not {other}", proc.stdout)
+        self.assertEqual(st.vault_locations(str(self.sup))[0], str(memo))
+        self.assertFalse(other.exists())
+        proc = subprocess.run(setup + ["memo"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("--vault must be an absolute path", proc.stderr)
+
     def test_index_skips_the_dashboard_and_the_template_folder(self):
         vault = self.root / "memo"
         for rel in ("_sv/Board.md", "_plugin/type/supervised-task.md", "2026/11/20261111_090000.md"):

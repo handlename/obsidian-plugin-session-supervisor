@@ -7,13 +7,16 @@ export interface SupervisorSettings {
 	attachments: Record<string, string>;
 	/** The vault folder of the explainer pages (.html) workers write, by root. */
 	explainers: Record<string, string>;
+	/** The supervisor directory that the settings tab runs state_tool.py setup for. */
+	supervisorDir: string;
 }
 
-export type FolderKey = keyof SupervisorSettings;
+export type FolderKey = "attachments" | "explainers";
 
 export const DEFAULT_SETTINGS: SupervisorSettings = {
 	attachments: {},
 	explainers: {},
+	supervisorDir: "~/supervisor",
 };
 
 const loadFolders = (raw: unknown) => {
@@ -27,10 +30,14 @@ const loadFolders = (raw: unknown) => {
 
 /** The settings of data.json, with the entries state_tool.py would refuse left out. */
 export function loadSettings(data: unknown): SupervisorSettings {
-	const d = data as Partial<Record<FolderKey, unknown>> | null;
+	const d = data as Partial<Record<keyof SupervisorSettings, unknown>> | null;
 	return {
 		attachments: loadFolders(d?.attachments),
 		explainers: loadFolders(d?.explainers),
+		supervisorDir:
+			typeof d?.supervisorDir === "string" && d.supervisorDir.trim()
+				? d.supervisorDir
+				: DEFAULT_SETTINGS.supervisorDir,
 	};
 }
 

@@ -9,6 +9,7 @@ The plugin:
 - shows the active project or task note in a side panel view (command **ノートの情報をサイドパネルに表示**): its ID, title, summary, status, and assignee, and for a task the artifacts of `## 成果物` (a row with a URL opens in the browser; the work branch and commit rows of older notes are not shown) and the actions of `## アクション` (each showing its ID, assignee, and title; selecting one jumps to it in the note; done actions are collapsed under **完了**),
 - styles the kanban dashboard (`styles.css`),
 - keeps the properties block of supervised notes at the top and shows only title, status, assignee, parent, and priority until hovered (`styles.css`),
+- runs `setup` of the skill for a supervisor directory from its settings tab (**Supervisor directory**, desktop only), with the current vault as `vault`,
 - creates the dashboard from its settings tab (**Setup**),
 - sets the vault folder of the figures workers report, per root, in its settings tab (**Roots → Figures**; empty uses `attachments` of the supervisor's `CLAUDE.md`),
 - opens the explainer pages (`.html`) workers write inside Obsidian, in a sandboxed view without scripts or external resources, with their vault folder set per root like the figures (**Roots → Explainers**).
@@ -23,6 +24,16 @@ The plugin:
    ```
 
    On Claude Code before 2.1.275, run `/plugin marketplace add handlename/obsidian-plugin-session-supervisor` and then `/plugin install session-supervisor@session-supervisor`.
+
+## Set up a supervisor directory from Obsidian
+
+In **Settings → Session Supervisor → Supervisor directory**, enter the directory (default `~/supervisor`) and select **Run setup**. It runs `python3 <skill-dir>/scripts/state_tool.py setup --dir <dir> --vault <this vault>` and shows what `setup` printed (`created:`, `exists:`, `updated:`, `kept:`) or its error below the field.
+
+- The vault is written as `vault` in `## Locations` of `<dir>/CLAUDE.md` only when that key is missing. An existing value is kept and reported as `kept: vault ...`; change it in `CLAUDE.md` by hand.
+- When `<dir>/CLAUDE.md` already exists, `setup` adds only what is missing and keeps your edits, so run it again after editing `## Locations`, or after a plugin update changed the skill.
+- `python3` is looked up on the `PATH` of your login shell (`$SHELL -l`), because an Obsidian started from the Dock has a minimal `PATH`. The same `PATH` decides `worker_path` (skill/references/setup.md, Herdr). When `python3` is not found, add its directory to `PATH` in your login shell's profile (for example `~/.zprofile`).
+
+The vault interview of the skill (dashboard, templates, note props) still runs in the first supervisor session.
 
 ## Open sv-chat in Obsidian
 
