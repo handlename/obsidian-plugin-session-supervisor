@@ -42,7 +42,8 @@ MODELS = ("opus", "sonnet", "haiku")
 SUPERVISOR_MODEL = "opus"
 ACTIVE_OBSERVED = ("running", "idle", "needs_input", "missing")
 TASK_STATUSES = ("needs_user", "running", "waiting", "done")
-ARTIFACT_KINDS = ("branch", "commit", "pr", "ci", "file")
+# doc: a document that has only a URL, such as a Claude Artifact on claude.ai.
+ARTIFACT_KINDS = ("branch", "commit", "pr", "ci", "file", "doc")
 # Rows of these kinds are read from notes written before work branches moved to task.branches; never written again.
 LEGACY_ARTIFACT_KINDS = ("branch", "commit")
 REPORT_STATUSES = ("done", "in_progress", "needs_input", "blocked", "failed", "awaiting_manager")
@@ -795,8 +796,10 @@ def _validate_artifact(prefix, artifact, cwds):
     if kind not in ARTIFACT_KINDS:
         return [f"{prefix}: unknown kind {kind!r}"]
     url = artifact.get("url")
-    if kind in ("pr", "ci") and not _is_http_url(url):
+    if kind in ("pr", "ci", "doc") and not _is_http_url(url):
         errors.append(f"{prefix}: {kind} requires an http(s) url")
+    if kind == "doc" and "path" in artifact:
+        errors.append(f"{prefix}: doc must not have path")
     if kind in ("branch", "commit"):
         if not artifact.get("ref"):
             errors.append(f"{prefix}: {kind} requires ref")
@@ -935,11 +938,11 @@ def _fold_legacy_branches(item, rows):
 
 
 def _delivery_artifacts_ok(delivery, task):
-    """Whether the task holds what a finished worker of this delivery leaves: a file artifact for `files`, a work
+    """Whether the task holds what a finished worker of this delivery leaves: a file or doc artifact for `files`, a work
     branch for `commit`, and for `push_pr` also a pr artifact or a branch observed pushed."""
     kinds = [a.get("kind") for a in task.get("artifacts") or []]
     if delivery == "files":
-        return "file" in kinds
+        return "file" in kinds or "doc" in kinds
     branches = task_branches(task)
     if not branches:
         return False
@@ -1883,6 +1886,9 @@ def parse_report(text, expect_task=None, expect_worker=None, allow_awaiting_mana
     files = artifacts.get("files", [])
     if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
         return {"ok": False, "error": "artifacts.files must be a list of strings"}
+    docs = artifacts.get("docs", [])
+    if not isinstance(docs, list) or not all(_is_http_url(d) for d in docs):
+        return {"ok": False, "error": "artifacts.docs must be a list of http(s) urls"}
     if report["status"] in ("needs_input", "blocked", "awaiting_manager") and not report["blockers"]:
         return {"ok": False, "error": f"status {report['status']} requires at least one blocker"}
     answered = report.get("answered", [])

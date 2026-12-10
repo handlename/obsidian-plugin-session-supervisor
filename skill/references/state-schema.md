@@ -326,8 +326,9 @@ Revival (SKILL.md 6.7 (c)):
 - `manager.last_report.status`: `idle` | `needs_input` | `unparsed`
 - `worker.review.state`: `requested` | `superseded` | `rejected` | `approved` | `waived`
 - `worker.model` (optional): `opus` | `sonnet` | `haiku`, or absent / null
-- `task.artifacts[].kind`: `pr` | `ci` | `file` (`art_add` / `art_replace_group` refuse anything else)
+- `task.artifacts[].kind`: `pr` | `ci` | `file` | `doc` (`art_add` / `art_replace_group` refuse anything else)
   - `pr` / `ci`: `url` (http or https) is required
+  - `doc`: a document that has only a URL, such as a Claude Artifact on claude.ai; `url` (http or https) is required, `path` is forbidden
   - `file`: `path` (absolute) is required; `url` is forbidden
   - `branch` / `commit`: rows of notes written before work branches left `## 成果物`; `ref` is required, `url` optional. They still parse, but the view turns them into `branches` entries (see Work branches) and leaves them out of `artifacts`.
 - `task.branches[]` / `history[].branches[]`: `{ref, head, pushed?}`: `ref` is `<absolute cwd>#<branch>`, `head` a non-empty sha string, `pushed` a boolean (absent means false)
@@ -477,7 +478,7 @@ Single-state checks (`validate`):
 - A task that is not cancelled and has a worker with `intended_state == terminated` and without `replaced_by` holds the artifacts its delivery requires:
   - `push_pr`: a `branches` entry + (a `pr` artifact, or a `branches` entry with `pushed: true`)
   - `commit`: a `branches` entry
-  - `files`: at least one `file`
+  - `files`: at least one `file` or `doc`
   - A worker named in its task's `no_result` needs none of these.
 - Each `no_result` entry of a task names a worker in that task's `worker_ids` whose `intended_state` is `terminated`, that a read user action names (`awaiting_read`), or that is in `kept`, that has no `replaced_by`, and no worker appears twice. A worker set back to `running` (SKILL.md 6.4, 6.7 (a)), or an investigation-held worker whose read user action is removed without terminating it, must lose its entry in the same candidate. Otherwise: `task T-xxxx: no_result w-xxxx must name a terminated, non-replaced worker of the task once`.
 - `investigation`, when present on a task or a stub, is `true`: `task T-xxxx: investigation must be true when present`.
@@ -539,10 +540,11 @@ Older notes: a note written before this change may hold a `branch` row directly 
 
 ## Report to artifacts
 
-Record artifacts from values the supervisor observed, not from the report alone. The report's `branch` and `commit` go to `branches` (Work branches), not here.
+Record artifacts from values the supervisor observed, not from the report alone (a `doc` is the exception: its URL cannot be observed, so it comes from the report as is). The report's `branch` and `commit` go to `branches` (Work branches), not here.
 
 | Report field | task.artifacts entry |
 | :--- | :--- |
 | `pr` | `{kind: pr, url}`, only when the PR head sha equals the observed HEAD. |
 | `ci` | `{kind: ci, url}` |
 | `files[]` | One `{kind: file, path}` per entry that exists and lies under the worker's `cwd`. |
+| `docs[]` | One `{kind: doc, url}` per entry whose url the task has in no `doc` row yet. |
