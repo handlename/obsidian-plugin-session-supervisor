@@ -24,6 +24,24 @@ The plugin:
 
    On Claude Code before 2.1.275, run `/plugin marketplace add handlename/obsidian-plugin-session-supervisor` and then `/plugin install session-supervisor@session-supervisor`.
 
+## Open sv-chat in Obsidian
+
+`sv-chat` can also run inside Obsidian with the [Agent Client](https://rait-09.github.io/obsidian-agent-client/) plugin, without changes to this plugin. Agent Client starts Claude Code through the `claude-agent-acp` adapter, which loads `CLAUDE.md` and `.claude/settings.json` of the session's working directory like the CLI does. So the chat directory's brief, its guard hook, and its model apply as they do in Herdr.
+
+Prerequisites: Agent Client with its **Claude Code** agent set up (the `claude-agent-acp` command, installed with `npm install -g @agentclientprotocol/claude-agent-acp`), and a supervisor directory `<dir>` set up by the skill.
+
+1. Open the Agent Client chat view, open its menu, and select **New chat in directory...**.
+2. Enter `<dir>/chat` (for example `~/supervisor/personal/chat`) and select **Start**. The chat shows the directory in a banner while it differs from the vault.
+3. Talk to it as to `sv-chat` in Herdr: it reads `digest` and hands requests to `sv` with `chat-send`.
+
+To resume an earlier `sv-chat` conversation, including one that `sv.sh` started in Herdr, open **Session history** in a chat view whose directory is `<dir>/chat` (step 2) and restore the session. The history lists the Claude Code sessions of that directory.
+
+Caveats:
+
+1. **`hc` must be on the agent's `PATH`.** Agent Client starts the agent through a login shell (`$SHELL -l -c`), and an Obsidian started from the Dock has a minimal `PATH`, so a directory such as `~/.local/bin` that only your interactive shell adds is missing. Without `hc`, `hc ls` / `get` / `read` fail, and `chat-send` stores the request but cannot notify `sv` (it prints `"notified": false`; `sv` picks the request up at its next reconciliation). Add the directory to `PATH` in `~/.zprofile` (or your login shell's profile), or set `PATH` in the environment variables of the Claude Code agent in Agent Client's settings.
+2. **Do not run one session in two places.** While `sv-chat` runs in Herdr, do not restore the same session in Agent Client: both processes would write to one transcript. Restore only a session that no longer runs (for example after `sv.sh stop`), or start a new chat; `sv-chat` needs no history, because the state and the notes hold the context.
+3. **The signal to `sv` has no sender tag.** `hc send` from outside Herdr sends a bare `chat: C-NNNN` instead of `<hc from="... sv-chat">chat: C-NNNN</hc>`. The request itself is the file under `<dir>/.supervisor/chat/`, and `sv` reads every unanswered one with `chat-inbox`, so it is still handled.
+
 ## Development
 
 To use a checkout directly, link it as the plugin folder and build it; reload the plugin after each build:
