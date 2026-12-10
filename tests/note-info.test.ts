@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { noteActions, noteArtifacts } from "../src/note-info";
+import {
+	artifactTarget,
+	noteActions,
+	noteArtifacts,
+	opensInObsidian,
+} from "../src/note-info";
 
 const note = `---
 task_id: T-0001
@@ -32,7 +37,7 @@ task_id: T-0001
   - w-0001 の作業ブランチ
 - repo-a 25d8139 <!-- sv-art {"n":2,"g":1,"kind":"commit","url":"https://github.com/o/r/commit/25d8139"} --> ^sv-art-2
 [repo-a#38](https://github.com/o/r/pull/38) Open · CI 成功 <!-- sv-art {"n":3,"g":1,"kind":"pr","url":"https://github.com/o/r/pull/38"} --> ^sv-art-3
-- \`out/report.md\` <!-- sv-art {"n":4,"g":2,"kind":"file","path":"out/report.md"} --> ^sv-art-4
+- \`/w/out/report.md\` <!-- sv-art {"n":4,"g":2,"kind":"file","path":"/w/out/report.md"} --> ^sv-art-4
 - [pr \\[draft\\]](https://example.com/x) 手で書いた行
 - 説明 https://example.com/y
 - [doc https://claude.ai/artifact/abc](https://claude.ai/artifact/abc) <!-- sv-art {"n":5,"g":3,"kind":"doc","url":"https://claude.ai/artifact/abc"} --> ^sv-art-5
@@ -49,22 +54,31 @@ describe("noteArtifacts", () => {
 			{
 				text: "repo-a#38 Open · CI 成功",
 				url: "https://github.com/o/r/pull/38",
+				path: null,
 				desc: [],
 			},
-			{ text: "out/report.md", url: null, desc: [] },
+			{
+				text: "/w/out/report.md",
+				url: null,
+				path: "/w/out/report.md",
+				desc: [],
+			},
 			{
 				text: "pr [draft] 手で書いた行",
 				url: "https://example.com/x",
+				path: null,
 				desc: [],
 			},
 			{
 				text: "説明 https://example.com/y",
 				url: "https://example.com/y",
+				path: null,
 				desc: [],
 			},
 			{
 				text: "doc https://claude.ai/artifact/abc",
 				url: "https://claude.ai/artifact/abc",
+				path: null,
 				desc: ["w-0002 の調査レポート"],
 			},
 		]);
@@ -72,6 +86,56 @@ describe("noteArtifacts", () => {
 
 	it("is empty without the section", () => {
 		expect(noteArtifacts("## 概要\n\n- x\n")).toEqual([]);
+	});
+});
+
+describe("artifactTarget", () => {
+	const item = (url: string | null, path: string | null) => ({
+		text: "",
+		url,
+		path,
+		desc: [],
+	});
+
+	it("leads a row with a url to the url", () => {
+		expect(artifactTarget(item("https://x/1", null), "/v")).toEqual({
+			kind: "url",
+			url: "https://x/1",
+		});
+	});
+
+	it("leads a file under the vault to its vault path, and any other file to its absolute path", () => {
+		expect(artifactTarget(item(null, "/v/a/b.md"), "/v/")).toEqual({
+			kind: "vault",
+			path: "a/b.md",
+		});
+		expect(artifactTarget(item(null, "/vault2/b.md"), "/v")).toEqual({
+			kind: "external",
+			path: "/vault2/b.md",
+		});
+		expect(artifactTarget(item(null, "C:\\v\\a.html"), "C:\\v")).toEqual({
+			kind: "vault",
+			path: "a.html",
+		});
+		expect(artifactTarget(item(null, "/v/a.md"), null)).toEqual({
+			kind: "external",
+			path: "/v/a.md",
+		});
+	});
+
+	it("leads nowhere without a url or a path", () => {
+		expect(artifactTarget(item(null, null), "/v")).toBeNull();
+	});
+});
+
+describe("opensInObsidian", () => {
+	it("is true for Markdown and HTML only", () => {
+		expect(["a.md", "b.HTML", "c.pdf", "d.txt"].map(opensInObsidian)).toEqual([
+			true,
+			true,
+			false,
+			false,
+		]);
 	});
 });
 

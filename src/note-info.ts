@@ -3,6 +3,8 @@
 export interface ArtifactItem {
 	text: string;
 	url: string | null;
+	/** The absolute path of a `file` row (its sv-art data's `path`). */
+	path: string | null;
 	desc: string[];
 }
 
@@ -42,7 +44,7 @@ export function noteArtifacts(text: string): ArtifactItem[] {
 			if (!skipping) items.at(-1)?.desc.push((child[1] ?? "").trim());
 			continue;
 		}
-		let data: { url?: unknown; kind?: unknown } = {};
+		let data: { url?: unknown; kind?: unknown; path?: unknown } = {};
 		const comment = line.match(/<!--\s*sv-art\s+(.*?)\s*-->/);
 		if (comment) {
 			try {
@@ -66,10 +68,36 @@ export function noteArtifacts(text: string): ArtifactItem[] {
 			typeof data.url === "string"
 				? data.url
 				: (link?.[2] ?? shown.match(/https?:\/\/\S+/)?.[0] ?? null);
-		items.push({ text: shown, url, desc: [] });
+		const path = typeof data.path === "string" ? data.path : null;
+		items.push({ text: shown, url, path, desc: [] });
 	}
 	return items;
 }
+
+export type ArtifactTarget =
+	| { kind: "url"; url: string }
+	/** A file in the vault, by its vault-relative path. */
+	| { kind: "vault"; path: string }
+	/** A file outside the vault, by its absolute path. */
+	| { kind: "external"; path: string };
+
+/** Where an artifact row leads: its url, else its file inside or outside the vault at vaultBase (null when unknown). */
+export function artifactTarget(
+	item: ArtifactItem,
+	vaultBase: string | null,
+): ArtifactTarget | null {
+	if (item.url) return { kind: "url", url: item.url };
+	if (!item.path) return null;
+	const slash = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+	const base = vaultBase && slash(vaultBase);
+	const path = slash(item.path);
+	if (base && path.startsWith(`${base}/`))
+		return { kind: "vault", path: path.slice(base.length + 1) };
+	return { kind: "external", path: item.path };
+}
+
+/** Whether a file opens inside Obsidian (Markdown, or HTML in the sandboxed view) rather than with the system app. */
+export const opensInObsidian = (path: string) => /\.(md|html)$/i.test(path);
 
 /** The items of `## アクション`: open ones (`### ...` headings) and done ones (rows of the `[!done]` callout). */
 export function noteActions(text: string): ActionItem[] {
