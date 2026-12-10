@@ -60,7 +60,7 @@ From any Herdr terminal other than `sv`:
 | `stop` | Stops `sv`, `sv-watch`, and `sv-chat`. Workers and managers keep running; the next `sv` takes them over. |
 | `chat` | Restarts `sv-chat`. |
 
-After Herdr restarts (a machine restart, for example), every terminal with a pane is kept, but its program is replaced by a login shell. `start` and `restart` end such a project manager terminal and resume the manager's conversation in a new one under `sv` (`launch-plan --resume`: `claude --resume <session_id>`, no new prompt). Workers are not resumed: they end, and the supervisor replaces them as usual.
+After Herdr restarts (a machine restart, for example), every terminal with a pane is kept, but its program is replaced by a login shell. `start` and `restart` end such a project manager terminal and resume the manager's conversation in a new one under `sv` (`launch-plan --resume`: `claude --resume <session_id>`, no new prompt). When a manager's terminal is gone altogether (Herdr did not keep it), `start` and `restart` resume its conversation in a new terminal under `sv` the same way; the supervisor does so too when it finds such a manager while running (SKILL.md 6.12). These resumes do not count toward the limit of three replacements. Workers are not resumed: they end, and the supervisor replaces them as usual.
 
 The sessions it starts:
 

@@ -227,6 +227,7 @@ Optional (absent counts as an empty list). A project groups tasks under one proj
 | `last_report` | `null`, `{message_ref, status, summary, at}` with `status` `idle` or `needs_input`, or `{message_ref, status: "unparsed", error, at}`. `message_ref` makes the manager's turn-end handling idempotent (SKILL.md 6.11). |
 | `previous_session_ids[]` | Session ids (conversation uuids) of earlier managers of this project. Their turns and reports are ignored. A replacement sets the handle `p-NNNN` and otherwise reuses it. |
 | `replacements` | Integer >= 0: how many times the manager was replaced (SKILL.md 6.12). |
+| `resumed_at` | Optional string or null: when the supervisor resumed this session after its terminal was gone (SKILL.md 6.12, Resume). Removed once the manager is live again or replaced; while it is set, a gone terminal is a failed resume (`missing`) instead of another `resume`. Resumes do not count in `replacements`. |
 
 ### tasks[]
 

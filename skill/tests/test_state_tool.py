@@ -6740,6 +6740,36 @@ class ManagerHcRowsTest(unittest.TestCase):
         self.assertEqual(st.manager_reconcile(self.manager(), st.manager_rows_from_hc(self.manager(), "p-0001", [])),
                          [{"decision": "missing", "session_id": SID}])
 
+    def test_gone_manager_is_resumed_once(self):
+        m = self.manager(runtime="herdr")
+        self.assertEqual(st.manager_reconcile(m, st.manager_rows_from_hc(m, "p-0001", [])),
+                         [{"decision": "resume", "session_id": SID}])
+        m["resumed_at"] = "2026-12-10T09:00:00+09:00"
+        self.assertEqual(st.manager_reconcile(m, st.manager_rows_from_hc(m, "p-0001", [])),
+                         [{"decision": "missing", "session_id": SID}])
+        live = [{"address": "t5", "name": "p-0001", "state": "live", "status": "idle"}]
+        self.assertEqual([d["decision"] for d in st.manager_reconcile(m, st.manager_rows_from_hc(m, "p-0001", live))],
+                         ["resumed", "update"])
+        finished = [{"address": "t5", "name": "p-0001", "state": "finished"}]
+        self.assertEqual(st.manager_reconcile(m, st.manager_rows_from_hc(m, "p-0001", finished)),
+                         [{"decision": "external_archive", "session_id": SID}])
+        not_uuid = self.manager(runtime="herdr", session_id="sess_x")
+        self.assertEqual(st.manager_reconcile(not_uuid, st.manager_rows_from_hc(not_uuid, "p-0001", [])),
+                         [{"decision": "missing", "session_id": "sess_x"}])
+
+    def test_vanished_managers(self):
+        state = fixture_state()
+        add_project(state)
+        add_project(state, "P-0002", "Other", PROJECT_DIR + "-2")
+        add_project(state, "P-0003", "Third", PROJECT_DIR + "-3")
+        for p, handle in zip(state["projects"], ("p-0001", "p-0002", "p-0003")):
+            p["manager"].update(runtime="herdr", session_id=SID, handle=handle, intended_state="running")
+        self.assertEqual(st.vanished_managers(state, []), ["p-0001", "p-0002", "p-0003"])
+        state["projects"][1]["manager"]["resumed_at"] = "2026-12-10T09:00:00+09:00"
+        state["projects"][2]["manager"]["intended_state"] = "terminated"
+        self.assertEqual(st.vanished_managers(state, [{"name": "p-0001", "state": "finished"}]), [])
+        self.assertEqual(st.vanished_managers(state, []), ["p-0001"])
+
 
 class ObserveHcTest(unittest.TestCase):
     def test_mapping(self):
@@ -7230,7 +7260,7 @@ class ChatSessionTest(unittest.TestCase):
         self.assertTrue(calls[4].startswith(f"hc run --bg --no-parent --name sv --cwd {target} env PATH="))
         self.assertTrue(calls[5].startswith("hc run --bg --name sv-watch --parent sv"))
         keep = "herdr-app do terminal.keep --terminal t9"
-        self.assertEqual(calls[6:], ["hc get sv --json", keep, keep, "hc ls --json", "hc get p-0001 --json", keep,
+        self.assertEqual(calls[6:], ["hc get sv --json", keep, keep, "hc ls --all --json", "hc ls --json", "hc get p-0001 --json", keep,
                                      "hc ls"])
         self.assertNotIn("warning", proc.stderr)
         self.assertFalse(any("sv-chat" in c for c in calls))
@@ -8171,7 +8201,7 @@ class LauncherPrefixTest(unittest.TestCase):
         terminals = terminals or '{"terminals": [{"address": "t1", "name": "p-0001"}, {"address": "t2", "name": "work-p-0002"}, ' \
                     '{"address": "t3", "name": "work-w-0003"}]}'
         hc = (f'case "$1" in\n  get) [ "$3" = --json ] && {{ echo \'{{"address": "t9", "state": "live", "foreground": {{"argv": ["{program}"]}}, "labels": {{"herdr.tab": "tb9"}}}}\'; exit 0; }}; exit 1 ;;\n'
-              f'  ls) [ "$2" = --json ] && echo \'{terminals}\' ;;\n  send) exit {send_exit} ;;\nesac')
+              f'  ls) {{ [ "$2" = --json ] || [ "$2 $3" = "--all --json" ]; }} && echo \'{terminals}\' ;;\n  send) exit {send_exit} ;;\nesac')
         herdr = (f'case "$1 $2" in\n'
                  f'  "ls ") if [ -e "{self.flag}" ]; then echo \'{{"spaces": [{after}]}}\'; else echo \'{{"spaces": [{before}]}}\'; fi ;;\n'
                  f'  "do space.new") touch "{self.flag}"; echo \'{{"space": "s9", "tab": "tb1", "terminal": "t5"}}\' ;;\n  "do space.select") exit {select_exit} ;;\nesac')
@@ -8203,7 +8233,8 @@ class LauncherPrefixTest(unittest.TestCase):
         # With herdr_space each keep waits for the pane (hc get --json) before leave_space closes or selects anything.
         self.assertEqual(calls[9:13], ["hc get work-sv --json", keep, "hc get work-sv --json", "hc get work-sv-chat"])
         self.assertTrue(calls[13].startswith(f"hc run --bg --no-parent --name work-sv-chat --cwd {self.target / 'chat'} "))
-        self.assertEqual(calls[14:], ["hc get work-sv-chat --json", keep, "hc get work-sv-chat --json", "hc ls --json",
+        self.assertEqual(calls[14:], ["hc get work-sv-chat --json", keep, "hc get work-sv-chat --json", "hc ls --all --json",
+                                      "hc ls --json",
                                       "hc get work-p-0002 --json", keep, "hc get work-p-0002 --json",
                                       'herdr-app do tab.close {"id": "tb1", "confirmed": true}',
                                       'herdr-app do space.select {"id": "s0"}', "hc ls"])
@@ -8290,6 +8321,26 @@ class LauncherPrefixTest(unittest.TestCase):
             run = after_ls[kill_at + 2]
             self.assertTrue(run.startswith(f"hc run --bg --json --name p-0001 --cwd {PROJECT_DIR} "), run)
             self.assertIn(f"--parent sv claude --resume {SID} ", run)
+
+    def test_a_manager_whose_terminal_is_gone_is_resumed_under_sv(self):
+        # A machine restart removes the terminal altogether: the manager is resumed in a new one, before the panes.
+        self.fakes(terminals='{"terminals": [{"address": "t2", "name": "p-0002", "agent": "claude-code"}]}')
+        state = fixture_state()
+        add_project(state)
+        state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
+        (self.target / "state.json").write_text(st.serialize(state), encoding="utf-8")
+        proc, calls = self.run_sh("restart")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        runs = [c for c in calls if c.startswith("hc run --bg --json --name p-0001 ")]
+        self.assertEqual(len(runs), 1, calls)
+        self.assertIn(f"--parent sv claude --resume {SID} ", runs[0])
+        self.assertLess(calls.index(runs[0]), calls.index("hc ls --json"))
+        # One already resumed by the supervisor (resumed_at) is left to it.
+        state["projects"][0]["manager"]["resumed_at"] = NOW
+        (self.target / "state.json").write_text(st.serialize(state), encoding="utf-8")
+        proc, calls = self.run_sh("restart")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(any(c.startswith("hc run --bg --json") for c in calls), calls)
 
     def test_the_resume_line_is_sent_without_the_terminal_identity(self):
         # hc tags a message from a terminal with <hc from="...">, which a shell cannot run.

@@ -13,9 +13,9 @@ usage() {
   cat >&2 <<'EOF'
 usage: sv.sh start|restart|stop|chat
   start    start sv, sv-watch, and sv-chat (sv must not exist; sv-chat only when it does not exist),
-           resume the project managers a Herdr restart left as a shell, and give the live ones a pane
+           resume the project managers a restart left as a shell or removed, and give the live ones a pane
   restart  end sv-watch and sv, then start them again (sv-chat is left as it is),
-           resume the project managers a Herdr restart left as a shell, and give the live ones a pane
+           resume the project managers a restart left as a shell or removed, and give the live ones a pane
   stop     end sv-watch, sv, and sv-chat (workers and managers keep running)
   chat     end sv-chat, then start it again
 EOF
@@ -83,9 +83,14 @@ sys.exit(t.get("state") != "live" or not (os.path.basename(argv[0]) == "claude"
 # <hc from="..."> tag that the shell cannot run, so it is sent without this terminal's identity (HC_TERMINAL_ID,
 # HC_SCOPE). When the terminal does not switch to the manager, end it and resume the manager in a new one under sv.
 # Only a login shell counts: a running manager shows claude-code, or env while hc has not recognized it yet, and must
-# not be ended.
+# not be ended. A manager whose terminal is gone altogether (a machine restart, for example) is resumed in a new one
+# under sv first (vanished-managers); one whose resume does not come up is left to the supervisor (SKILL.md 6.12).
 keep_managers() {
   py=$(command -v python3)
+  for t in $(python3 "$dir/.supervisor/state_tool.py" vanished-managers --state "$dir/state.json"); do
+    python3 "$dir/.supervisor/state_tool.py" launch-plan --state "$dir/state.json" --claude-md "$dir/CLAUDE.md" \
+      --worker "$t" --resume --run >/dev/null || echo "warning: could not resume the project manager $p$t" >&2
+  done
   for t in $(hc ls --json | python3 -c 'import json, os, re, sys
 shells = {"sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh", "csh", "elvish", "xonsh", os.path.basename(os.environ.get("SHELL", "sh"))}
 for t in json.load(sys.stdin)["terminals"]:
