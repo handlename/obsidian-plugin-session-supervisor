@@ -4953,6 +4953,16 @@ def cmd_setup(args):
     shims = os.path.expanduser(MISE_SHIMS)
     new_md = add_missing_herdr(add_missing_locations(CLAUDE_MD if old_md is None else old_md, str(target)),
                                os.environ.get("PATH", ""), shims if os.path.isdir(shims) else None)
+    vault_report = []
+    if args.vault:
+        vault = os.path.expanduser(args.vault)
+        if not os.path.isabs(vault):
+            raise StateError(f"--vault must be an absolute path or start with ~, got {args.vault!r}")
+        current = parse_locations(new_md)[0].get("vault")
+        if current is None:
+            new_md = _add_section_lines(new_md, LOCATIONS_HEADING, LOCATIONS_NOTE, [f"- vault: {vault}\n"])
+        elif _real(current) != _real(vault):
+            vault_report.append(("kept", f"vault {current} (not {vault}; change it in CLAUDE.md)"))
     settings_path = target / ".claude" / "settings.json"
     settings = _read_settings(settings_path, ("SessionStart", "PreToolUse"), "setup")
 
@@ -4982,18 +4992,20 @@ def cmd_setup(args):
         _write_atomic(str(state_path), serialize(empty_state(str(target))))
         report.append(("created", state_path))
 
+    # CLAUDE.md goes first: _setup_vault reads its vault, which --vault may have just added.
+    if old_md is None:
+        claude_md.write_text(new_md, encoding="utf-8")
+        md_report = ("created", claude_md)
+    elif new_md != old_md:
+        _write_atomic(str(claude_md), new_md)
+        md_report = ("updated", claude_md)
+    else:
+        md_report = ("exists", claude_md)
+
     report += _setup_vault(target)
     report += _setup_chat(target, script)
     report.append(_setup_launcher(target))
-
-    if old_md is None:
-        claude_md.write_text(new_md, encoding="utf-8")
-        report.append(("created", claude_md))
-    elif new_md != old_md:
-        _write_atomic(str(claude_md), new_md)
-        report.append(("updated", claude_md))
-    else:
-        report.append(("exists", claude_md))
+    report += [md_report] + vault_report
 
     for status, path in report:
         print(f"{status}: {path}")
@@ -6626,6 +6638,7 @@ def build_parser():
 
     p = sub.add_parser("setup", help="install the supervisor directory (idempotent)")
     p.add_argument("--dir", required=True)
+    p.add_argument("--vault", help="the vault to write as `vault` in ## Locations when it has none")
     p.set_defaults(func=cmd_setup)
 
     p = sub.add_parser("version", help="print the sha256 prefix of this script")

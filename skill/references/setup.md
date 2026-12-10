@@ -10,6 +10,8 @@ Run from the Entry (section 0) for a new directory, and again whenever the versi
 python3 "<skill-dir>/scripts/state_tool.py" setup --dir "$HOME/supervisor"
 ```
 
+With `--vault <path>` (absolute or starting with `~`), `setup` writes `vault: <path>` into `## Locations` when the key is missing, before it creates the dashboard, so the first run needs no second pass and leaves no `<dir>/vault/`. An existing `vault` is never changed: a different path is reported as `kept: vault <current> (not <path>; ...)`. The plugin's settings tab (**Supervisor directory → Run setup**) runs `setup --dir <dir> --vault <its vault>`.
+
 `setup` is idempotent. It creates the directory (aborts inside a git repository), copies `state_tool.py` to `<dir>/.supervisor/`, adds a SessionStart hook (matcher `startup|resume|clear|compact`) and a PreToolUse guard to `<dir>/.claude/settings.json` unless already present (aborts on invalid JSON or a malformed `hooks.SessionStart` / `hooks.PreToolUse`, before writing `state.json`; existing entries are kept), sets `"model": "opus"` there when the file has no `model` key (an existing value is kept; the Capability check ([capability-check.md](capability-check.md)) reports a supervisor that is not on opus), creates `state.json` and `CLAUDE.md` if missing, and prints what it created, kept, or updated. The created `CLAUDE.md` contains a commented-out `## Follow-ups` example; the user enables follow-ups by writing that section ([references/follow-ups-format.md](references/follow-ups-format.md)).
 
 ## Locations
@@ -27,7 +29,7 @@ python3 "<skill-dir>/scripts/state_tool.py" setup --dir "$HOME/supervisor"
 - `name_prefix` (optional, not a path): the prefix of every Herdr terminal name of this supervisor, for running several supervisors in one Herdr (Terminal names and spaces, below). 2 to 24 characters of `a-z`, `0-9`, `-`, and `_`, starting with a letter or digit, ending in `-` or `_`, for example `work-`. Without it the names are as before (`sv`, `w-NNNN`, ...).
 - `herdr_space` (optional, not a path, one non-empty line): the Herdr space in which `sv.sh` gives `sv`, `sv-chat`, and the live project managers their panes (Starting the supervisor, below). Without it the panes go to the space Herdr shows.
 
-`setup` never adds `vault`, `root`, `reference`, `dashboard`, `templates`, `attachments`, `name_prefix`, or `herdr_space`; the Vault interview (below) writes the first six, and the user adds the last two for a second supervisor (Terminal names and spaces, below).
+`setup` never adds `vault` (except the one given with `--vault`, above), `root`, `reference`, `dashboard`, `templates`, `attachments`, `name_prefix`, or `herdr_space`; the Vault interview (below) writes the first six, and the user adds the last two for a second supervisor (Terminal names and spaces, below).
 
 Values are absolute paths or start with `~`. `setup` writes the section when it creates `CLAUDE.md`; on an existing file it adds only the missing keys (appending the section when absent), never changes a value, and prints `updated:`. A key that is still missing falls back to the same default, so `prepare-dir` behaves as after a re-run of `setup`. A value that is not such a path, or an unknown key, makes `setup` and `prepare-dir` print `error: CLAUDE.md:<line>: ...` and exit 1 without writing anything; fix the line and run it again. The roots must not be nested in each other or lie inside `<dir>`.
 
