@@ -28,17 +28,21 @@ function sectionLines(text: string, name: string): [string, number][] {
 
 const LINK_RE = /\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)/;
 
+/** Kinds of rows that older versions wrote for work branches; they are not artifacts and are not shown. */
+const LEGACY_KINDS = ["branch", "commit"];
+
 /** The rows of `## 成果物`: shown text, the url (the sv-art data's, else the row's link), and the child lines. */
 export function noteArtifacts(text: string): ArtifactItem[] {
 	const items: ArtifactItem[] = [];
+	let skipping = false;
 	for (const [line] of sectionLines(text, "成果物")) {
 		if (!line.trim()) continue;
 		const child = line.match(/^\s+(?:[-*] )?(.*)$/);
 		if (child) {
-			items.at(-1)?.desc.push((child[1] ?? "").trim());
+			if (!skipping) items.at(-1)?.desc.push((child[1] ?? "").trim());
 			continue;
 		}
-		let data: { url?: unknown } = {};
+		let data: { url?: unknown; kind?: unknown } = {};
 		const comment = line.match(/<!--\s*sv-art\s+(.*?)\s*-->/);
 		if (comment) {
 			try {
@@ -47,6 +51,8 @@ export function noteArtifacts(text: string): ArtifactItem[] {
 				// A broken comment still shows the row; its link, if any, comes from the text.
 			}
 		}
+		skipping = LEGACY_KINDS.includes(data.kind as string);
+		if (skipping) continue;
 		let shown = line
 			.replace(/<!--.*?-->/g, "")
 			.replace(/\^sv-art-\d+\s*$/, "")

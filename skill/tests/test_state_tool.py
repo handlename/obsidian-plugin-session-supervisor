@@ -63,7 +63,13 @@ def git_task(state, task_id, worker_id, delivery="commit", intended="running", o
     })
 
 
-def commit_artifacts(state, task_id):
+def commit_artifacts(state, task_id, pushed=False):
+    """Records the verified work branch of w-0020-like workers (task.branches; no artifact rows)."""
+    find(state["tasks"], task_id)["branches"] = [{"ref": "/repo/a#claude/license-x1", "head": "abc1234", "pushed": pushed}]
+
+
+def legacy_commit_artifacts(state, task_id):
+    """The same record as rows of a note written before work branches left ## 成果物."""
     find(state["tasks"], task_id)["artifacts"] = [
         {"kind": "branch", "label": "a", "ref": "/repo/a#claude/license-x1"},
         {"kind": "commit", "label": "a", "ref": "abc123"},
@@ -233,7 +239,7 @@ class NextStateTest(unittest.TestCase):
         base = self.kept_candidate()
         push_decision(base, "T-0020")
         for change in (lambda c: find(c["workers"], "w-0020")["last_report"].update(status="needs_input"),
-                       lambda c: find(c["tasks"], "T-0020").update(artifacts=[]),
+                       lambda c: find(c["tasks"], "T-0020").update(branches=[]),
                        lambda c: find(c["workers"], "w-0020").update(observed_state="missing")):
             cand = copy.deepcopy(base)
             change(cand)
@@ -242,7 +248,7 @@ class NextStateTest(unittest.TestCase):
     def pushed_candidate(self):
         git_task(self.current, "T-0020", "w-0020")
         cand = self.candidate()
-        commit_artifacts(cand, "T-0020")
+        legacy_commit_artifacts(cand, "T-0020")
         find(cand["tasks"], "T-0020")["artifacts"][1]["url"] = COMMIT_URL
         find(cand["workers"], "w-0020")["intended_state"] = "terminated"
         return cand
@@ -283,7 +289,7 @@ class NextStateTest(unittest.TestCase):
     def test_commit_delivery_pr_between_branch_and_commit_fails_closed(self):
         cand = self.pushed_candidate()
         find(cand["tasks"], "T-0020")["artifacts"].insert(1, {"kind": "pr", "url": PR43})
-        self.assertRejected(cand, "push-decision")
+        self.assertRejected(cand, "push-decision|lacks commit artifacts")
 
     def test_commit_delivery_stays_needs_user_after_archive(self):
         git_task(self.current, "T-0020", "w-0020", intended="terminated", observed="idle")
@@ -558,7 +564,8 @@ class NextStateTest(unittest.TestCase):
         find(cand["tasks"], "T-0020").update(user_actions=[], confirmed={"at": NOW})
         done = st.next_state(verified, cand, NOW)
         self.assertEqual(done["history"][0]["id"], "T-0020")
-        self.assertEqual(len(done["history"][0]["artifacts"]), 2)
+        self.assertEqual(done["history"][0]["artifacts"], [])
+        self.assertEqual(done["history"][0]["branches"], [{"ref": "/repo/a#claude/license-x1", "head": "abc1234", "pushed": False}])
 
     def test_external_archive_of_pending_worker_is_not_done(self):
         nongit_task(self.current, "T-0030", "w-0030", "/data/x", "queued", "none", session_id=None)
@@ -2786,7 +2793,7 @@ class ProjectStateTest(unittest.TestCase):
         done = copy.deepcopy(reused)
         dw = find(done["workers"], "w-0020")
         dw["last_report"], dw["intended_state"] = rep("m3"), "terminated"
-        find(done["tasks"], "T-0020")["artifacts"][0]["url"] = "https://github.com/o/r/tree/claude/license-x1"
+        find(done["tasks"], "T-0020")["branches"][0]["pushed"] = True
         st.next_state(reused, done, NOW)
         kept = copy.deepcopy(done)
         find(kept["workers"], "w-0020")["review"] = review("R-0001", "approved")
@@ -2904,7 +2911,7 @@ class ProjectStateTest(unittest.TestCase):
         w["review"]["state"], w["observed_state"] = "approved", "terminated"
         t["user_actions"] = []
         t["confirmed"] = {"at": NOW}
-        t["artifacts"][1]["url"] = "https://github.com/o/r/commit/abc123"
+        t["branches"][0]["pushed"] = True
         new = st.next_state(self.current, cand, NOW)
         stub = find(new["history"], "T-0020")
         self.assertEqual(stub["project"], {"id": "P-0001", "name": "Work MCP"})
@@ -3539,7 +3546,7 @@ class InvestigationTest(unittest.TestCase):
             ctask = find(cand["tasks"], "T-0090")
             ctask["user_actions"] = []
             ctask["confirmed"] = {"at": NOW}
-            ctask["artifacts"][1]["url"] = "https://github.com/org/repo-a/commit/abc123"
+            ctask["branches"][0]["pushed"] = True
             new = st.next_state(current, cand, NOW)
             self.assertEqual(find(new["history"], "T-0090")["findings"], [finding("w-0090")])
 
@@ -4200,7 +4207,7 @@ class ArtifactSectionTest(unittest.TestCase):
 
     def test_art_add_is_idempotent_and_creates_the_section(self):
         text = note("task_obsidian")
-        items = [{"n": 1, "kind": "branch", "ref": BRANCH_REF}, {"n": 2, "kind": "commit", "ref": COMMIT_SHA}]
+        items = [{"n": 1, "kind": "pr", "url": "https://github.com/org/repo-a/pull/1"}, {"n": 2, "kind": "ci", "url": "https://ci/2"}]
         out, ids, _ = apply_twice(self, text, [{"op": "art_add", "items": items}])
         self.assertEqual(ids, ["sv-art-1", "sv-art-2"])
         self.assertEqual(list(st.parse_sections(st.parse_frontmatter(out)[1]))[-4:], ["成果物", "関連ノート", "関連資料", "ログ"])
@@ -4208,6 +4215,13 @@ class ArtifactSectionTest(unittest.TestCase):
         self.assertEqual([(i["n"], i["g"], i["r"]) for i in parsed], [(1, 1, 13), (2, 1, 13)])
         with self.assertRaises(st.StateError):
             st.apply_note_ops(text, [{"op": "art_add", "items": [{"n": 3, "kind": "pr"}]}], NOTE_NOW, 13)
+
+    def test_art_ops_refuse_work_branches_and_commits(self):
+        text = note("task_obsidian")
+        for op in ("art_add", "art_replace_group"):
+            for kind, extra in (("branch", {"ref": BRANCH_REF}), ("commit", {"ref": COMMIT_SHA})):
+                with self.subTest(op=op, kind=kind), self.assertRaisesRegex(st.StateError, "is no artifact"):
+                    st.apply_note_ops(text, [{"op": op, "g": 1, "items": [{"n": 1, "kind": kind, **extra}]}], NOTE_NOW, 13)
 
     def test_art_set_updates_data_and_keeps_user_link_text(self):
         text = note("task_managed").replace("[repo-a 0123456789](", "[直したコミット](")
@@ -4227,15 +4241,15 @@ class ArtifactSectionTest(unittest.TestCase):
 
     def test_art_replace_group_keeps_position_and_user_lines(self):
         text = note("task_managed")
-        items = [{"n": 4, "kind": "branch", "ref": BRANCH_REF, "url": "https://github.com/org/repo-a/tree/claude/t0120-fix-typo"},
-                 {"n": 5, "kind": "commit", "ref": "fedcba9876"}]
+        items = [{"n": 4, "kind": "pr", "url": "https://github.com/org/repo-a/pull/44"},
+                 {"n": 5, "kind": "ci", "url": "https://ci/5"}]
         out, ids, _ = apply_twice(self, text, [{"op": "art_replace_group", "g": 1, "items": items}])
         self.assertEqual(ids, ["sv-art-4", "sv-art-5"])
         section = self.section(out)
         self.assertIn("- 自分用のメモ(メタデータの無い行)", section)
         self.assertNotIn("^sv-art-1", section)
         parsed = st.parse_artifacts(section)[0]
-        self.assertEqual([(i["g"], i["n"], i["kind"]) for i in parsed], [(1, 4, "branch"), (1, 5, "commit"), (3, 3, "pr")])
+        self.assertEqual([(i["g"], i["n"], i["kind"]) for i in parsed], [(1, 4, "pr"), (1, 5, "ci"), (3, 3, "pr")])
         self.assertLess(section.index("^sv-art-5"), section.index("^sv-art-3"))
 
     def test_non_git_file_group_is_replaced_per_cwd(self):
@@ -4281,11 +4295,20 @@ def v2_state():
     return state, {}
 
 
+def legacy_rows(text, groups):
+    """A note written before work branches left ## 成果物: its rows (branch / commit included) as that version wrote them."""
+    lines = text.split("\n")
+    st._insert_in_section(lines, st.ART_SECTION, [st.render_artifact_line({**item, "g": items[0]["n"], "r": 1})
+                                                  for items in groups for item in items])
+    return "\n".join(lines)
+
+
 def v2_note(notes, uid, kind="task", uas=(), groups=(), request="fix the LICENSE year"):
     ops = [{"op": "ua_add", "ua": ua} for ua in uas]
-    ops += [{"op": "art_add", "g": items[0]["n"], "items": items} for items in groups]
+    legacy = [items for items in groups if any(i["kind"] in st.LEGACY_ARTIFACT_KINDS for i in items)]
+    ops += [{"op": "art_add", "g": items[0]["n"], "items": items} for items in groups if items not in legacy]
     text = st.new_note_text(uid, f"{kind} {uid}", kind, "in progress", "agent", NOTE_NOW, request)
-    notes[uid] = st.apply_note_ops(text, ops, NOTE_NOW, 1)[0]
+    notes[uid] = st.apply_note_ops(legacy_rows(text, legacy) if legacy else text, ops, NOTE_NOW, 1)[0]
 
 
 def to_v2(item, key, uid):
@@ -4329,7 +4352,9 @@ class ViewTest(unittest.TestCase):
         self.assertTrue(task["user_actions"][0]["needs_answer"])
         self.assertEqual(task["user_actions"][1]["follow_up"],
                          {"rule": "review-pr", "url": "https://github.com/org/repo-a/pull/42", "close_on": "pr_closed"})
-        self.assertEqual([a["kind"] for a in task["artifacts"]], ["branch", "commit", "pr"])
+        # The branch / commit rows of an older note read as the task's work branch, not as artifacts.
+        self.assertEqual([a["kind"] for a in task["artifacts"]], ["pr"])
+        self.assertEqual(task["branches"], [{"ref": "/repo/a#claude/license-x1", "head": "abc123", "pushed": False}])
         self.assertEqual((task["status"], task["last_artifact_number"]), ("needs_user", 3))
         self.assertEqual(view["supervisor"]["last_action_number"], 3)
         self.assertEqual(st._next_ua_number(view), 4)
@@ -4347,7 +4372,7 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(ops, {})
         self.assertEqual(st._storage_errors(state, self.notes), [])
         self.assertEqual(dict(state, rev=0, updated_at=None),
-                         dict(self.state, tasks=[dict(self.task, last_artifact_number=3)],
+                         dict(self.state, tasks=[dict(self.task, last_artifact_number=3, branches=[{"ref": "/repo/a#claude/license-x1", "head": "abc123", "pushed": False}])],
                               supervisor=dict(self.state["supervisor"], last_action_number=3)))
         self.assertEqual(state["supervisor"]["last_action_number"], 3)
 
@@ -4713,9 +4738,9 @@ class ArtifactDependencyTest(unittest.TestCase):
         text = self.notes[self.UID]
         # (1) the commit of the push decision's group, (2) the branch an archived worker delivered, (3) the follow-up PR.
         cases = {
-            "sv-art-2": ["w-0020 の完了の記録(commit の成果物)", "UA-0001 の対象 w-0020 の branch claude/license-x1 と直後の commit",
+            "sv-art-2": ["w-0020 の完了の記録(commit の成果物)", "UA-0001 の対象 w-0020 の branch claude/license-x1 の記録",
                          "グループ 1 の branch の直後の commit"],
-            "sv-art-1": ["w-0020 の完了の記録(commit の成果物)", "UA-0001 の対象 w-0020 の branch claude/license-x1 と直後の commit"],
+            "sv-art-1": ["w-0020 の完了の記録(commit の成果物)", "UA-0001 の対象 w-0020 の branch claude/license-x1 の記録"],
             "sv-art-3": ["UA-0002 の PR https://github.com/org/repo-a/pull/42"],
         }
         for block, expected in cases.items():
@@ -4783,8 +4808,9 @@ class ArtifactDependencyTest(unittest.TestCase):
         state["history"].append({"id": "T-0019", "uid": "u19", "archived_at": NOW, "last_artifact_number": 2})
         self.assertEqual(st._storage_errors(state, notes), [])
         view = st.join_view(state, notes)
-        self.assertEqual([a["ref"] for a in view["history"][0]["artifacts"]], ["/repo/a#claude/license-x1", "abc123"])
-        self.assertEqual([a["ref"] for a in find(view["tasks"], "T-0019")["artifacts"]], ["/repo/a#claude/license-x1", "def456"])
+        self.assertEqual([b["head"] for b in view["history"][0]["branches"]], ["abc123"])
+        self.assertEqual([b["head"] for b in find(view["tasks"], "T-0019")["branches"]], ["def456"])
+        self.assertEqual(find(view["tasks"], "T-0019")["artifacts"], [])
         self.assertEqual(find(view["tasks"], "T-0019")["last_artifact_number"], 4)
         self.assertEqual(st.validate(view), [])
 
@@ -4794,7 +4820,10 @@ class ArtifactDependencyTest(unittest.TestCase):
         state["history"].append({"id": "T-0019", "uid": "u19", "archived_at": NOW})
         notes["u19"] = drop_line(notes["u19"], "sv-art-4")
         stub = st.join_view(state, notes)["history"][0]
-        self.assertEqual([a["ref"] for a in stub["artifacts"]], ["/repo/a#claude/license-x1", "abc123"])
+        self.assertEqual([b["head"] for b in stub["branches"]], ["abc123"])
+        # Once a commit stored the folded entries, the rows no longer matter: the stored entry wins for its ref.
+        state["history"][0]["branches"] = [{"ref": "/repo/a#claude/license-x1", "head": "def456"}]
+        self.assertEqual(st.join_view(state, notes)["history"][0]["branches"], [{"ref": "/repo/a#claude/license-x1", "head": "def456"}])
         got = st.user_transition(nv("done", "user"), nv("done", "user", art="a1"), dict(STUB, artifacts_ok=False))
         self.assertEqual(got["event"], "artifacts_edit")
 
@@ -5281,7 +5310,7 @@ class NotesScanCliTest(unittest.TestCase):
         env.put(U1, drop_line(env.text(U1), "sv-art-2"))
         event = env.scan()["events"][0]
         self.assertEqual((event["event"], event["row"]), ("artifacts_broken", 23))
-        self.assertIn("UA-0001 の対象 w-0020 の branch claude/license-x1 と直後の commit", event["needs"])
+        self.assertIn("UA-0001 の対象 w-0020 の branch claude/license-x1 の記録", event["needs"])
 
     def test_answers_while_the_assignee_is_user_print_nothing(self):
         env = VaultEnv(self)
@@ -6060,8 +6089,9 @@ class VerifyFixesTest(unittest.TestCase):
     def finished_note_without_stub(self):
         cand = self.env.load()
         find(cand["workers"], "w-0020").update(intended_state="terminated", observed_state="terminated")
-        commit_ops = {U1: [{"op": "art_add", "items": [{"kind": "branch", "ref": "/repo/a#claude/license-x1"}, {"kind": "commit", "ref": "abc123",
-                                                                                                                  "url": "https://github.com/org/repo-a/commit/abc123"}]}, REPORT_OP]}
+        commit_artifacts(cand, "T-0020", pushed=True)
+        commit_ops = {U1: [{"op": "art_add", "items": [{"kind": "pr", "url": "https://github.com/org/repo-a/pull/42"},
+                                                       {"kind": "ci", "url": "https://ci.example.com/42"}]}, REPORT_OP]}
         self.assertEqual(self.env.commit(cand, commit_ops)[0], 0)
         confirm_finished(self, self.env, U1, "T-0020")
         state = self.env.load()
@@ -8328,3 +8358,84 @@ class GuardFixtureTest(unittest.TestCase):
             with self.subTest(name=name):
                 check_fixture(self, out / f"{name}.md", text)
         check_fixture(self, out / "expected.json", json.dumps(expected, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
+class WorkBranchTest(unittest.TestCase):
+    """Work branches and their verified heads live in task.branches, not in ## 成果物 (rows of older notes still read)."""
+
+    def setUp(self):
+        self.current = fixture_state()
+        git_task(self.current, "T-0020", "w-0020")
+
+    def finished(self, delivery="commit", **entry):
+        cand = copy.deepcopy(self.current)
+        find(cand["workers"], "w-0020").update(intended_state="terminated", delivery=delivery)
+        if delivery == "push_pr":
+            find(cand["tasks"], "T-0020")["push_consent"] = {"text": "push", "at": NOW, "message": "push して"}
+        commit_artifacts(cand, "T-0020")
+        find(cand["tasks"], "T-0020")["branches"][0].update(entry)
+        return cand
+
+    def test_branches_shape_is_checked(self):
+        for bad in ([{"ref": "repo#b", "head": "abc1234"}], [{"ref": "/repo/a#b", "head": ""}],
+                    [{"ref": "/repo/a", "head": "abc1234"}], [{"ref": "/repo/a#b", "head": "abc1234", "pushed": "yes"}],
+                    [{"ref": "/repo/a#b", "head": "abc1234", "url": "https://x"}], {"ref": "/repo/a#b"}):
+            with self.subTest(bad=bad):
+                cand = copy.deepcopy(self.current)
+                find(cand["tasks"], "T-0020")["branches"] = bad
+                self.assertRegex("; ".join(st.validate(cand)), "T-0020: branches")
+
+    def test_commit_delivery_needs_a_branch_and_a_push_decision_unless_pushed(self):
+        cand = self.finished()
+        find(cand["tasks"], "T-0020")["branches"] = []
+        self.assertIn("lacks commit artifacts", "; ".join(st.validate(cand)))
+        with self.assertRaisesRegex(st.StateError, "push-decision"):
+            st.next_state(self.current, self.finished(), NOW)
+        new = st.next_state(self.current, self.finished(pushed=True), NOW)
+        self.assertEqual(find(new["tasks"], "T-0020")["artifacts"], [])
+
+    def test_push_pr_delivery_is_a_pushed_branch_or_a_pr(self):
+        self.assertIn("lacks push_pr artifacts", "; ".join(st.validate(self.finished("push_pr"))))
+        self.assertNotIn("lacks", "; ".join(st.validate(self.finished("push_pr", pushed=True))))
+        cand = self.finished("push_pr")
+        find(cand["tasks"], "T-0020")["artifacts"] = [{"kind": "pr", "url": PR43}]
+        self.assertNotIn("lacks", "; ".join(st.validate(cand)))
+
+    def test_legacy_rows_come_before_branches_and_the_newest_entry_wins(self):
+        task = {"artifacts": [{"kind": "branch", "ref": "/repo/a#claude/license-x1"},
+                              {"kind": "commit", "ref": "abc123", "url": "https://github.com/o/r/commit/abc123"},
+                              {"kind": "pr", "url": PR43}],
+                "branches": [{"ref": "/repo/a#claude/license-x1", "head": "def4567"}]}
+        self.assertEqual(st.task_branches(task), [{"ref": "/repo/a#claude/license-x1", "head": "abc123", "pushed": True},
+                                                  {"ref": "/repo/a#claude/license-x1", "head": "def4567"}])
+        worker = {"cwd": "/repo/a", "branch": "claude/license-x1"}
+        self.assertFalse(st._pushed_at_head(task, worker))
+        self.assertTrue(st._pushed_at_head({"artifacts": task["artifacts"]}, worker))
+
+    def test_stub_carries_branches_across_a_revival(self):
+        cand = self.finished(pushed=True)
+        find(cand["tasks"], "T-0020")["confirmed"] = {"at": NOW}
+        find(cand["workers"], "w-0020")["observed_state"] = "terminated"
+        new = st.next_state(self.current, cand, NOW)
+        stub = find(new["history"], "T-0020")
+        self.assertEqual(stub["branches"], [{"ref": "/repo/a#claude/license-x1", "head": "abc1234", "pushed": True}])
+        git_task(new, "T-0020", "w-0021")
+        revived = copy.deepcopy(new)
+        find(revived["workers"], "w-0021").update(intended_state="terminated", branch="claude/license-x2")
+        find(revived["tasks"], "T-0020").update(branches=[{"ref": "/repo/a#claude/license-x2", "head": "def4567", "pushed": True}],
+                                                confirmed={"at": NOW})
+        find(revived["workers"], "w-0021")["observed_state"] = "terminated"
+        newer = st.next_state(new, revived, NOW)
+        self.assertEqual([b["head"] for b in find(newer["history"], "T-0020")["branches"]], ["abc1234", "def4567"])
+        git_task(newer, "T-0031", "w-0031", intended="queued", observed="none")
+        find(newer["tasks"], "T-0031")["after"] = "T-0020"
+        self.assertEqual(st.serial_status(newer, "T-0031", "/repo/a")["base"], "claude/license-x2")
+
+    def test_artifact_needs_read_branches_not_rows(self):
+        cand = self.finished()
+        push_decision(cand, "T-0020")
+        task = find(cand["tasks"], "T-0020")
+        self.assertEqual(st.artifact_needs(task, cand["workers"], []), [])
+        task["branches"] = []
+        self.assertEqual(st.artifact_needs(task, cand["workers"], []),
+                         ["w-0020 の完了の記録(commit の成果物)", "UA-0100 の対象 w-0020 の branch claude/license-x1 の記録"])
