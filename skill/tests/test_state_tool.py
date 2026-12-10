@@ -4418,6 +4418,37 @@ class ViewTest(unittest.TestCase):
             after = st.next_state(new, done, NOW)
             self.assertEqual(([t["id"] for t in after["tasks"]], after["history"][0]["id"]), ([], "T-0005"), key)
 
+    def test_a_finished_task_keeps_one_completion_ask(self):
+        state, notes = v2_state()
+        nongit_task(state, "T-0005", "w-0006", "/Users/example/notes", "terminated", "terminated")
+        asks = [ua(n, st.COMPLETION_ASK["ja"], "auto", detector="task_done") for n in (3, 4)]
+        v2_note(notes, "u5", uas=asks, groups=[[{"n": 1, "kind": "file", "path": "/Users/example/notes/a.txt"}]])
+        to_v2(find(state["tasks"], "T-0005"), "tasks", "u5")
+        view = st.join_view(state, notes)
+        cand = copy.deepcopy(view)
+        new = st.next_state(view, cand, NOW)
+        self.assertEqual([u["id"] for u in find(new["tasks"], "T-0005")["user_actions"]], ["UA-0003"])
+        self.assertEqual(st.split_view(cand, new)[1], {"u5": [{"op": "ua_ack", "id": "UA-0004"}]})
+
+    def test_text_typed_under_a_completion_ask_keeps_it_readable(self):
+        # The user types a request between the heading of the completion ask and its sv line: the ask stays an open
+        # task_done action, so it is acked when the work resumes instead of being left behind as plain text.
+        state, notes = v2_state()
+        v2_note(notes, "u5", uas=[ua(3, st.COMPLETION_ASK["ja"], "auto", detector="task_done")])
+        head = f"### [UA-0003] @user {st.COMPLETION_ASK['ja']}"
+        for typed in ("\n### @agent もう一つ直して\n\n詳しくはこう。\n", "\nこれも見て\n"):
+            text = notes["u5"].replace(head + "\n", head + "\n" + typed)
+            uas = st.parse_user_actions(note_section(text, "アクション"))
+            self.assertEqual([(u["id"], u["detector"]) for u in uas if st.ua_open(u)][:1], [("UA-0003", "task_done")])
+            if typed.startswith("\n###"):
+                self.assertEqual([(u["description"], u["body"]) for u in uas if u["id"] is None],
+                                 [("もう一つ直して", "詳しくはこう。")])
+                ops = [{"op": "ua_adopt", "ua": ua(4, "もう一つ直して", "req", since=NOW)}, {"op": "ua_ack", "id": "UA-0003"}]
+                done = st.parse_user_actions(note_section(st.apply_note_ops(text, ops, NOW, 2)[0], "アクション"))
+                self.assertEqual([(u["id"], u["detector"], st.ua_open(u)) for u in done],
+                                 [("AA-0004", None, True), ("UA-0003", "task_done", False)])
+                self.assertNotIn("<!--", done[0]["body"])
+
     def test_waiting_start_action_becomes_a_ua_add(self):
         state, notes = v2_state()
         nongit_task(state, "T-0005", "w-0006", "/Users/example/notes", "terminated", "idle")

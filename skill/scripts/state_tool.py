@@ -1665,17 +1665,21 @@ def _sync_waiting_start_actions(current, state, now):
 def _sync_completion_actions(state, now):
     # Completion is the user's to confirm: a task whose work is finished keeps an automatic completion ask
     # (auto=task_done), which makes it needs_user (the note in progress / user) until the user confirms it (confirmed)
-    # or more work starts.
+    # or more work starts. A task owns its note, so one open ask per task is one per note: extra asks (left by an
+    # older version, see _restore_displaced_meta) are acked.
     next_num = _next_ua_number(state)
     workers_by_id = {w["id"]: w for w in state["workers"]}
     for task in state["tasks"]:
         actions = task.setdefault("user_actions", [])
         rest = [ua for ua in actions if ua.get("detector") != "task_done"]
+        asks = [ua for ua in actions if ua.get("detector") == "task_done"]
         finished = (not task.get("cancel") and not task.get("confirmed")
                     and derive_status(dict(task, user_actions=rest), workers_by_id) == "done")
         if not finished:
             task["user_actions"] = rest
-        elif len(rest) == len(actions):
+        elif len(asks) > 1:
+            task["user_actions"] = [ua for ua in actions if ua not in asks[1:]]
+        elif not asks:
             lang = note_lang(task.get("request"))
             desc = BATCH_CONFIRM_ASK[lang].format(ids=", ".join(task["confirms"])) if task.get("confirms") else COMPLETION_ASK[lang]
             actions.append({"id": f"UA-{next_num:04d}", "description": desc,
@@ -2583,10 +2587,29 @@ def _ua_full(ua, ua_id, description, content):
             "done_marked": any(UA_DONE_MARK_RE.match(line) for line in answer.split("\n")), "thread": thread}
 
 
+def _restore_displaced_meta(lines, start, end):
+    """Move the `<!-- sv -->` line of an open item back under its heading when the user typed text (often a
+    `### @agent` request) between the blank line after the heading and the sv line: otherwise the item reads as the
+    user's text, is never acked, and adoption of the request carries the line away. Searches up to the next numbered
+    item or the 完了 callout; keeps the length of lines."""
+    stripped = [""] * start + _strip_ignored(lines[start:end])
+    heads = [k for k in range(start, end) if re.match(r"^#{1,3} ", stripped[k]) or UA_CALLOUT_RE.match(stripped[k])]
+    for n in reversed(range(len(heads))):
+        k = heads[n]
+        if not UA_HEAD_RE.match(stripped[k]) or k + 2 >= end or lines[k + 1].strip() or UA_META_RE.match(lines[k + 2]):
+            continue
+        limit = next((h for h in heads[n + 1:] if UA_HEAD_RE.match(stripped[h]) or UA_CALLOUT_RE.match(stripped[h])), end)
+        j = next((j for j in range(k + 2, limit) if UA_META_RE.match(lines[j])), None)
+        if j is not None:
+            lines.insert(k + 2, lines.pop(j))
+
+
 def _ua_layout(lines, start, end):
     """(entries, callout) of the action section lines[start:end]. An entry is {ua, at, first, stop, done}: at is the
     heading or callout item line, lines[first:stop] its content. callout is (head, end) of the 完了 callout or None.
-    An open item runs to the next H1-H3 heading or the callout; headings inside fenced blocks do not count."""
+    An open item runs to the next H1-H3 heading or the callout; headings inside fenced blocks do not count.
+    lines is repaired in place first (_restore_displaced_meta), so an op that writes it back keeps the repair."""
+    _restore_displaced_meta(lines, start, end)
     stripped = [""] * start + _strip_ignored(lines[start:end])
     # A quoted `[!done]- 完了 (N)` line of outside text is not the callout: the real one starts with an item.
     head = next((k for k in range(start, end - 1) if UA_CALLOUT_RE.match(stripped[k]) and UA_DONE_RE.match(lines[k + 1])), None)
