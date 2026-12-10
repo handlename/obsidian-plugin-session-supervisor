@@ -1116,7 +1116,7 @@ def _runtime_errors(prefix, obj, handle):
 
 def _manager_shape_errors(prefix, m, project_id=None):
     errors = _runtime_errors(f"{prefix}: manager", m, manager_handle({"id": project_id, "manager": m}))
-    for key in ("session_id", "started_by", "handle", "observed_at"):
+    for key in ("session_id", "started_by", "handle", "observed_at", "resumed_at"):
         if m.get(key) is not None and not isinstance(m[key], str):
             errors.append(f"{prefix}: manager.{key} must be a string or null")
     if not _str(m.get("title")):
@@ -4274,6 +4274,21 @@ def _row_is(row, flag):
     return bool(_row_value(row, *keys)) or row.get("status") == flag
 
 
+def _resumable_manager(manager):
+    sid = manager.get("session_id")
+    return manager.get("runtime") == "herdr" and isinstance(sid, str) and bool(UUID_RE.match(sid))
+
+
+def vanished_managers(state, terminals):
+    """Handles of the running herdr managers whose terminal is gone from `hc ls --all` (own_terminals) and that can be
+    resumed: after a machine or Herdr restart sv.sh resumes them (launch-plan --resume --run). A manager with
+    `resumed_at` already had its resume and is left to the supervisor (SKILL.md 6.12)."""
+    names = {t.get("name") for t in terminals}
+    return [manager_handle(p) for p in _projects(state)
+            if (p.get("manager") or {}).get("intended_state") == "running" and _resumable_manager(p["manager"])
+            and not p["manager"].get("resumed_at") and manager_handle(p) not in names]
+
+
 def manager_reconcile(manager, rows, events=None):
     """Decisions for one manager session from rows (manager_rows_from_hc) and an optional summary of its latest message.
     rows: objects with session_id, started_by, and running / archived flags.
@@ -4298,6 +4313,9 @@ def manager_reconcile(manager, rows, events=None):
         if manager.get("intended_state") == "terminated":
             if manager.get("observed_state") not in ("terminated", "missing"):
                 decisions.append({"decision": "update", "observed_state": "missing"})
+        elif _resumable_manager(manager) and not manager.get("resumed_at"):
+            # A machine or Herdr restart removes the terminal; the conversation is resumed, not replaced (SKILL.md 6.12).
+            decisions.append({"decision": "resume", "session_id": sid})
         else:
             decisions.append({"decision": "missing", "session_id": sid})
         return decisions
@@ -4307,6 +4325,8 @@ def manager_reconcile(manager, rows, events=None):
         else:
             decisions.append({"decision": "external_archive", "session_id": sid})
         return decisions
+    if manager.get("resumed_at"):
+        decisions.append({"decision": "resumed", "session_id": sid})
     running = _row_is(row, "running")
     observed = "running" if running else "idle"
     if not running and events and events.get("pending_approval"):
@@ -5832,6 +5852,16 @@ def cmd_waits(args):
     return 0
 
 
+def cmd_vanished_managers(args):
+    state = _read_json(args.state)
+    _require_v3(state, args.state)
+    data = _read_json(args.from_file) if args.from_file else _hc_json(_run_hc, ["hc", "ls", "--all", "--json"])
+    terminals = own_terminals(data.get("terminals", []), dir_name_prefix(os.path.dirname(os.path.abspath(args.state))))
+    for handle in vanished_managers(state, terminals):
+        print(handle)
+    return 0
+
+
 def cmd_manager_reconcile(args):
     view = _load_view(args.state)
     project = _project(view, args.project)
@@ -6675,6 +6705,12 @@ def build_parser():
     p.add_argument("--from", dest="from_file", help="read `hc ls --all --json` output from this file instead of running hc")
     p.add_argument("--last-message-ref", help="message_ref printed by last-message for the manager; omit while it is running")
     p.set_defaults(func=cmd_manager_reconcile)
+
+    p = sub.add_parser("vanished-managers", help="print the handles of running herdr managers whose terminal is gone "
+                       "and that sv.sh resumes (one per line)")
+    p.add_argument("--state", required=True)
+    p.add_argument("--from", dest="from_file", help="read `hc ls --all --json` output from this file instead of running hc")
+    p.set_defaults(func=cmd_vanished_managers)
 
     p = sub.add_parser("guard", help="PreToolUse hook: exit 3 with a reason on stderr when the call is blocked, else 0")
     p.add_argument("--dir", required=True)

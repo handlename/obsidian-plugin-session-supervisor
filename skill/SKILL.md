@@ -571,7 +571,9 @@ It prints one row per herdr worker and manager, matched by its terminal name (`<
   - `update`: record the manager's `observed_state` and `observed_at`.
   - `handle_turn`: handle the manager's turn with 6.11.
   - `pending_approval`: add "Approve the pending tool request of the P-xxxx project manager in its session"; remove it once this decision is no longer printed.
-  - `missing` (call `hc get` for its handle first; act only if it is still not found) / `external_archive`: replace the manager with 6.12 (for a closed project, record the observed state only).
+  - `resume` (call `hc get` for its handle first; act only if it is still not found): the manager's terminal is gone (a machine or Herdr restart) and its conversation can be resumed; resume it with 6.12 "Resume", which does not count as a replacement.
+  - `resumed`: the resumed manager came up; remove `resumed_at` in the candidate that records its `update`, then send it a Roster update.
+  - `missing` (call `hc get` for its handle first; act only if it is still not found) / `external_archive`: replace the manager with 6.12 (for a closed project, record the observed state only). After a resume (`resumed_at` set) this means the resume did not come up.
   - `stale_previous`: an id in `previous_session_ids` is still active; add "Please terminate the previous P-xxxx manager session in Herdr".
   - `foreign_session`: the manager started a terminal (the project's workers, which `launch-plan` starts under it, never count); add "Session `<name>` was started by the P-xxxx project manager; check it in Herdr".
   - Never process a turn or a report of a session in `previous_session_ids`.
@@ -734,9 +736,10 @@ Called from 6.4 (`handle_turn`) for a project's current manager; never for a ses
 
 #### 6.12 Manager replacement
 
-Called from 6.4 when a manager of an open project is `missing` or terminated outside the supervisor.
+Called from 6.4 when a manager of an open project is gone (`resume`), `missing`, or terminated outside the supervisor.
 
-- `replacements` below 3: in one candidate append the old `session_id` to `previous_session_ids`, set `manager.session_id: null`, `intended_state: queued`, `observed_state: none`, and raise `replacements` by 1, and set `handle` to `p-NNNN`. Run `hc rm <name_prefix><old handle>` when its finished terminal is still listed (the new one takes the name `<name_prefix>p-NNNN`). Start it in the same turn, as in 6.10 step 3, with the current `roster` output (open reviews included). The project's live workers keep running (`--outlive-parent`) but, with the old terminal removed, Herdr no longer shows them under a manager; workers started after the replacement go under the new one. After the start, send every live worker of the project the Manager changed message; the open reviews are in the roster, so send no Review request for them.
+- **Resume** (`resume`): a machine or Herdr restart removes the manager's terminal while its conversation remains, so the same session continues instead of a new one. In one candidate set `resumed_at` to now (the session, handle, and `replacements` stay). Then run `launch-plan --worker <handle> --resume --run` (`claude --resume <session_id>` in a new terminal under `sv`, no new prompt). When `launch-plan` exits non-zero, replace the manager as below in the same turn. A resume that does not come up shows as `external_archive` (its terminal finished) or `missing` (`resumed_at` set) at the next reconciliation and is replaced as below; `manager-reconcile` prints `resumed` once it is live. `sv.sh start` / `restart` resume such managers before the supervisor sees them ([README.md](README.md)), without `resumed_at`.
+- `replacements` below 3: in one candidate append the old `session_id` to `previous_session_ids`, set `manager.session_id: null`, `intended_state: queued`, `observed_state: none`, remove `resumed_at`, and raise `replacements` by 1, and set `handle` to `p-NNNN`. Run `hc rm <name_prefix><old handle>` when its finished terminal is still listed (the new one takes the name `<name_prefix>p-NNNN`). Start it in the same turn, as in 6.10 step 3, with the current `roster` output (open reviews included). The project's live workers keep running (`--outlive-parent`) but, with the old terminal removed, Herdr no longer shows them under a manager; workers started after the replacement go under the new one. After the start, send every live worker of the project the Manager changed message; the open reviews are in the roster, so send no Review request for them.
 - `replacements` 3 or more: add "Project manager of P-xxxx disappeared 3 times: start another one or close the project?".
 
 #### 6.13 Note events
