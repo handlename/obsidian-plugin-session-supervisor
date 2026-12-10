@@ -4177,6 +4177,8 @@ class ArtifactSectionTest(unittest.TestCase):
             st.render_artifact_line({"n": 2, "g": 2, "kind": "tag", "ref": "v1"}): "unknown kind",
             "- x <!-- sv-art {\"n\":2,\"g\":2,\"kind\":\"pr\"} --> ^sv-art-2": "pr requires an http(s) url",
             st.render_artifact_line({"n": 2, "g": 2, "kind": "file", "path": "rel/path"}): "absolute path",
+            st.render_artifact_line({"n": 2, "g": 2, "kind": "doc"}): "doc requires an http(s) url",
+            st.render_artifact_line({"n": 2, "g": 2, "kind": "doc", "url": "https://claude.ai/artifact/abc", "path": "/a"}): "doc must not have path",
             st.render_artifact_line({"n": 0, "g": 2, "kind": "ci", "url": "https://ci"}): "n must be a positive integer",
             "- x <!-- sv-art [1] -->": "must be an object",
         }
@@ -4188,6 +4190,13 @@ class ArtifactSectionTest(unittest.TestCase):
         items, problems = st.parse_artifacts(f"{good}\n{good}\n" + st.render_artifact_line({"n": 2, "g": 2, "kind": "ci", "url": "https://ci"}))
         self.assertEqual([i["n"] for i in items], [2])
         self.assertEqual(problems, ["lines 1, 2: duplicate n 1"])
+
+    def test_doc_row_round_trips_as_a_link(self):
+        item = {"n": 5, "g": 5, "kind": "doc", "url": "https://claude.ai/artifact/abc", "r": 1}
+        line = st.render_artifact_line(item)
+        self.assertTrue(line.startswith("- [doc https://claude.ai/artifact/abc](https://claude.ai/artifact/abc) "), line)
+        self.assertEqual(st.parse_artifacts(line), ([item], []))
+        self.assertTrue(st._delivery_artifacts_ok("files", {"artifacts": [item]}))
 
     def test_render_escapes_comment_breakers_and_round_trips(self):
         item = {"n": 4, "g": 4, "kind": "pr", "url": "https://github.com/org/repo-a/pull/43?a=1&b=2",
@@ -5685,6 +5694,15 @@ class AttachCliTest(unittest.TestCase):
             self.assertEqual(st.parse_report(block({**base, "figures": bad}))["error"], "figures must be a list of absolute paths")
         self.assertTrue(st.parse_report(block({**base, "explainers": ["/tmp/a.html"]}))["ok"])
         self.assertEqual(st.parse_report(block({**base, "explainers": ["a.html"]}))["error"], "explainers must be a list of absolute paths")
+
+    def test_parse_report_checks_docs(self):
+        base = {"task_id": "T-1", "worker_id": "w-1", "status": "done", "summary": "", "blockers": [], "next_action": ""}
+        block = lambda r: f"```supervisor-report\n{json.dumps(r)}\n```"
+        ok = st.parse_report(block({**base, "artifacts": {"docs": ["https://claude.ai/artifact/abc"]}}))
+        self.assertEqual(ok["report"]["artifacts"]["docs"], ["https://claude.ai/artifact/abc"])
+        for bad in ("https://claude.ai/artifact/abc", ["claude.ai/artifact/abc"], [1]):
+            self.assertEqual(st.parse_report(block({**base, "artifacts": {"docs": bad}}))["error"],
+                             "artifacts.docs must be a list of http(s) urls")
 
     def test_parse_report_checks_result(self):
         base = {"task_id": "T-1", "worker_id": "w-1", "status": "done", "summary": "", "artifacts": {}, "blockers": [],

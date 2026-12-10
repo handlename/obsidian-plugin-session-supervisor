@@ -35,6 +35,8 @@ task_id: T-0001
 - \`out/report.md\` <!-- sv-art {"n":4,"g":2,"kind":"file","path":"out/report.md"} --> ^sv-art-4
 - [pr \\[draft\\]](https://example.com/x) 手で書いた行
 - 説明 https://example.com/y
+- [doc https://claude.ai/artifact/abc](https://claude.ai/artifact/abc) <!-- sv-art {"n":5,"g":3,"kind":"doc","url":"https://claude.ai/artifact/abc"} --> ^sv-art-5
+  - w-0002 の調査レポート
 
 ## 完了報告
 
@@ -59,6 +61,11 @@ describe("noteArtifacts", () => {
 				text: "説明 https://example.com/y",
 				url: "https://example.com/y",
 				desc: [],
+			},
+			{
+				text: "doc https://claude.ai/artifact/abc",
+				url: "https://claude.ai/artifact/abc",
+				desc: ["w-0002 の調査レポート"],
 			},
 		]);
 	});

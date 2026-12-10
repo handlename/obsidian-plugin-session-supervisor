@@ -106,12 +106,13 @@ Rules:
 Report format: end the last message of every turn with one fenced block whose language tag is `supervisor-report`, containing a single JSON object:
 
 ```supervisor-report
-{"task_id": "{task.id}", "worker_id": "{worker.id}", "status": "done", "summary": "...", "artifacts": {"branch": "", "commit": "", "pr": "", "ci": "", "files": []}, "blockers": [], "next_action": ""}
+{"task_id": "{task.id}", "worker_id": "{worker.id}", "status": "done", "summary": "...", "artifacts": {"branch": "", "commit": "", "pr": "", "ci": "", "files": [], "docs": []}, "blockers": [], "next_action": ""}
 ```
 
 - `status`: `done` | `in_progress` | `needs_input` | `blocked` | `failed`{project only: | `awaiting_manager`}
 - `needs_input` and `blocked` require at least one entry in `blockers`{project only: , and so does `awaiting_manager`}.
 - Leave unused artifact fields as empty strings or an empty list.
+- `artifacts.docs`: the URL of each document you published that has only a URL, such as a Claude Artifact on claude.ai.
 - `answered` (optional, any status): when the user answered in this session a question from your earlier `blockers`, add `"answered": [{"question": "...", "answer": "..."}]` to your next report. Copy `question` exactly from that earlier `blockers` entry and put the user's answer in `answer`. Omit it otherwise.
 - `subtasks_plan` (optional): the steps of your work, `[{"text": "...", "done": true}, {"text": "..."}]` (`done` omitted for an open step). Omit it for a work of one step.
 {subtasks only: - `subtasks_done` (optional): the `ST-NNNN` ids of the subtasks this report finishes. Omit it otherwise.}
@@ -282,7 +283,8 @@ The worker places one fenced JSON block tagged `supervisor-report` at the end of
     "commit": "3f2a9c1e0d",
     "pr": "https://github.com/org/repo-a/pull/42",
     "ci": "https://github.com/org/repo-a/actions/runs/123",
-    "files": []
+    "files": [],
+    "docs": []
   },
   "blockers": [],
   "next_action": "Review PR #42"
@@ -293,5 +295,5 @@ Rules:
 
 - `status` values and the `blockers` requirement are the ones listed in the background template. `awaiting_manager` is only for workers of a project task.
 - The supervisor reads the block from the full latest message obtained with the event-reading capability, never from the turn-end note (the note is cut at about 400 characters and replaces `"` with `'`).
-- `state_tool.py parse-report --file <message.txt> --expect-task T-0003 --expect-worker w-0004` prints `{"ok": true, "report": {...}}` or `{"ok": false, "error": "..."}`. For a worker of a project task add `--allow-awaiting-manager`; without it `awaiting_manager` is an invalid status. Pass only the worker's last assistant message. Besides the required fields and `status`, it type-checks the fields: `summary` and `next_action` are strings, `blockers` is a list of strings, `artifacts` is an object whose `files` is a list of strings. The optional `result` must be a string (`result must be a string`). The optional `read_confirmed` (written by earlier investigation briefs; the supervisor ignores it) must be a boolean (`read_confirmed must be a boolean`), and `true` only with status `done` (`read_confirmed is allowed only with status done`). The optional `subtasks_done` must be a list of `ST-NNNN` ids (`subtasks_done must be a list of ST-NNNN ids`). The optional `answered`, with any status, must be a list of objects whose `question` and `answer` are non-empty strings (`answered must be a list of {question, answer} with non-empty strings`); the supervisor matches each `question` with a guidance (SKILL.md 6.3 step 1). The optional `figures`, with any status, must be a list of absolute paths (`figures must be a list of absolute paths`): images the supervisor embeds in the note (SKILL.md section 4, Figures). The optional `explainers`, with any status, must be a list of absolute paths too (`explainers must be a list of absolute paths`): HTML pages the supervisor links in the note (SKILL.md section 4, Explainer pages). The template JSON includes none of these.
+- `state_tool.py parse-report --file <message.txt> --expect-task T-0003 --expect-worker w-0004` prints `{"ok": true, "report": {...}}` or `{"ok": false, "error": "..."}`. For a worker of a project task add `--allow-awaiting-manager`; without it `awaiting_manager` is an invalid status. Pass only the worker's last assistant message. Besides the required fields and `status`, it type-checks the fields: `summary` and `next_action` are strings, `blockers` is a list of strings, `artifacts` is an object whose `files` is a list of strings and whose optional `docs` is a list of http(s) urls (`artifacts.docs must be a list of http(s) urls`). The optional `result` must be a string (`result must be a string`). The optional `read_confirmed` (written by earlier investigation briefs; the supervisor ignores it) must be a boolean (`read_confirmed must be a boolean`), and `true` only with status `done` (`read_confirmed is allowed only with status done`). The optional `subtasks_done` must be a list of `ST-NNNN` ids (`subtasks_done must be a list of ST-NNNN ids`). The optional `answered`, with any status, must be a list of objects whose `question` and `answer` are non-empty strings (`answered must be a list of {question, answer} with non-empty strings`); the supervisor matches each `question` with a guidance (SKILL.md 6.3 step 1). The optional `figures`, with any status, must be a list of absolute paths (`figures must be a list of absolute paths`): images the supervisor embeds in the note (SKILL.md section 4, Figures). The optional `explainers`, with any status, must be a list of absolute paths too (`explainers must be a list of absolute paths`): HTML pages the supervisor links in the note (SKILL.md section 4, Explainer pages). The template JSON includes none of these.
 - If the multi-line block arrives mangled, ask the worker to resend it as a single-line JSON object inside the same `supervisor-report` fence (the form used in the background template).
