@@ -3,7 +3,7 @@
 ## Conventions
 
 - **Language:** Canonical terms and identifiers are English. Plain English words and UI labels currently in English (`Setup`, `Root`, `Templates`, `Dashboard`, settings tab) remain English; Japanese labels are recorded only for UI and vault note elements currently expressed in Japanese (with `note_lang` noted where bilingual).
-- **Scope:** This glossary covers core domain concepts, lifecycle states, and disambiguated terms (48 entries). Low-level JSON field shapes remain in [skill/references/state-schema.md](../skill/references/state-schema.md).
+- **Scope:** This glossary covers core domain concepts, lifecycle states, and disambiguated terms (49 entries). Low-level JSON field shapes remain in [skill/references/state-schema.md](../skill/references/state-schema.md).
 - **ADRs:** Accepted ADRs (`doc/adr/0001`–`0008`) are immutable; new and superseding ADRs follow this glossary.
 
 ---
@@ -18,6 +18,7 @@
 | **Observer** | Skill / Runtime | `Agent` (model `haiku`), `<purpose>-<id>.json` | Read-only subagent that inspects external repos, files, and PRs (`kind`, `locate`, `base`, `verify-git`, `verify-files`, `repo-side`, `pr-state`, `question`) and writes facts to `.supervisor/observations/`. | — | `observer subagent`, `observer` |
 | **Vault Watcher** | Skill / Runtime | `sv-watch` (`--label sv=watch`) | Background Python process polling `notes-scan` every 10s, waking `sv` on note changes, forwarding blocked/exited child notifications, and renaming Herdr panes. | — | `watch-vault` |
 | **Chat Front End** | Skill / Runtime | `sv-chat`, `C-NNNN` | Read-only conversational Claude Code session in `<dir>/chat` that interviews the user and forwards verbatim requests to `sv` via `chat-send`, avoiding `sv` input-box typing collisions. | — | `chat-send` / `chat-wait` / `chat-inbox` / `chat-reply` |
+| **Advisor** | Skill / Runtime | `sv-advisor` (terminal: `<name_prefix>sv-advisor`), `advisor` (`## Locations`) | Optional per-supervisor Claude Code session started by `sv.sh` in the `advisor` directory, not tracked in `state.json`; holds knowledge across projects (its directory, every project's `## 知見`) and answers project managers' questions with `hc send`. Does no work unless its directory's `AGENTS.md` / `CLAUDE.md` says so; workers never ask it directly. | `ご意見番` | — |
 | **Herdr Runtime** | Skill / Runtime | `runtime: "herdr"` | Terminal multiplexer and orchestrator (`hc` CLI + `herdr-app`) hosting `sv`, `sv-watch`, `sv-chat`, workers, and managers. | — | `herdr`, `hc` (herdr-core), `herdr-app` |
 | **Item ID, Session Handle, and Herdr Terminal Name** | Skill / Runtime | `id` (`T-NNNN`/`P-NNNN`/`w-NNNN`), `handle` (`w-NNNN`/`p-NNNN`), `terminal` (`<name_prefix><handle>`) | Three distinct identifiers that must not be mixed: **Item ID** identifies a state object; **Session Handle** is the unprefixed `hc` session name stored in `state.json` and passed to `state_tool.py --id`; **Herdr Terminal Name** is the `name_prefix`-qualified name passed to `hc` commands. | — | — |
 

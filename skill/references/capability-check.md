@@ -31,6 +31,7 @@ Run at the start of every supervisor session and after every recovery (section 7
    Check `## Merge-ready` the same way with `validate-merge-ready` (`ok: N repositories`). With an invalid section `sv-watch` judges every PR by the defaults (SKILL.md 6.18).
 
 8. When a task has `pr_comment_watch` (SKILL.md 6.17), check that `gh api user --jq .login` prints the user's login: `sv-watch` needs it to tell the user's comments apart. When it fails, tell the user once that `gh` is not authenticated and that PR comments are not watched until it is.
+9. When `python3 "<dir>/.supervisor/state_tool.py" locations --dir "<dir>" --key advisor` prints a path, check `hc get <name_prefix>sv-advisor --json`. When it is missing or finished, tell the user once per supervisor session to start it with `<dir>/sv.sh advisor` (`sv` never starts it). Manager briefs name the advisor all the same ([manager-prompt.md](manager-prompt.md)); a manager's `hc send` to it fails until it runs.
 
 ## Facts
 
