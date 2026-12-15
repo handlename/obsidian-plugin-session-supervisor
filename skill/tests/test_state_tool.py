@@ -2330,11 +2330,18 @@ class FollowUpStateTest(unittest.TestCase):
         self.assertNotIn("T-0040", [t["id"] for t in state["tasks"]])
         self.assertEqual(state["history"][0]["id"], "T-0040")
 
-    def test_follow_up_makes_idle_worker_task_needs_user(self):
+    def test_pr_waits_do_not_stop_a_worker_sent_work(self):
+        # A kept worker sent a follow-up leaves kept but is still observed idle: the note stays with the agent.
         task = pr_task(self.current, intended="running", observed="idle")
-        task["user_actions"].append(follow_up_ua("UA-0040", PR43))
+        task["user_actions"] += [follow_up_ua("UA-0040", PR43),
+                                 {"id": "UA-0041", "description": "Merge #43", "since": NOW, "detector": "pr_closed"}]
         state = st.next_state(self.current, copy.deepcopy(self.current), NOW)
-        self.assertEqual(find(state["tasks"], "T-0040")["status"], "needs_user")
+        self.assertEqual(find(state["tasks"], "T-0040")["status"], "running")
+        workers = {w["id"]: w for w in state["workers"]}
+        self.assertEqual(st.note_props("task", task, workers), ("in progress", "agent"))
+        # Once its work is verified (kept again) the PR waits are the user's turn.
+        kept = dict(task, kept=["w-0040"])
+        self.assertEqual(st.note_props("task", kept, workers), ("in progress", "user"))
 
     def test_pr_waits_do_not_stop_a_working_worker(self):
         task = pr_task(self.current, intended="running", observed="running")
