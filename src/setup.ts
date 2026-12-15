@@ -16,7 +16,7 @@ import {
 	rootEntries,
 } from "./dashboard";
 import { trackedRoots } from "./project";
-import { runSetup } from "./run-setup";
+import { runSetup, runSv, type SvCommand } from "./run-setup";
 import { type FolderKey, type SupervisorSettings, setFolder } from "./settings";
 
 /**
@@ -220,6 +220,44 @@ export class SetupSettingTab extends PluginSettingTab {
 					output.toggleClass("mod-warning", !result.ok);
 				}),
 			);
+		const sv = new Setting(el)
+			.setName("Supervisor sessions")
+			.setDesc(
+				"Run sv.sh of the supervisor directory. start: start sv, sv-watch, and sv-chat. restart: start sv and sv-watch again. stop: end all three. chat: start sv-chat again. Run setup first to place sv.sh.",
+			);
+		const commands: SvCommand[] = ["start", "restart", "stop", "chat"];
+		const buttons: { setDisabled(disabled: boolean): unknown }[] = [];
+		for (const command of commands)
+			sv.addButton((b) => {
+				buttons.push(b);
+				b.setButtonText(command).onClick(async () => {
+					const dir = this.host.settings.supervisorDir.trim();
+					if (!output) return;
+					output.setText("");
+					if (!dir) {
+						new Notice("Enter the supervisor directory.");
+						return;
+					}
+					if (
+						(command === "restart" || command === "stop") &&
+						!window.confirm(`sv.sh ${command}: end the running sv session?`)
+					)
+						return;
+					// One run at a time: start and stop racing would leave the sessions half started.
+					for (const x of buttons) x.setDisabled(true);
+					let result: Awaited<ReturnType<typeof runSv>>;
+					try {
+						result = await runSv(dir, command);
+					} finally {
+						for (const x of buttons) x.setDisabled(false);
+					}
+					new Notice(
+						result.ok ? `sv.sh ${command} done.` : `sv.sh ${command} failed.`,
+					);
+					output.setText(result.output);
+					output.toggleClass("mod-warning", !result.ok);
+				});
+			});
 		output = el.createEl("pre", { cls: "sv-setup-output" });
 	}
 
