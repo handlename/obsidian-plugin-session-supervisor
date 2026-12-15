@@ -206,17 +206,6 @@ export async function setTitleAndProject(app: App): Promise<void> {
 	await app.fileManager.renameFile(file, dest);
 }
 
-/** Marks every open Markdown view of a supervised note with `sv-supervised`, which styles.css scopes its property rules to. */
-export function markSupervisedViews(app: App): void {
-	for (const leaf of app.workspace.getLeavesOfType("markdown")) {
-		const view = leaf.view as MarkdownView;
-		view.containerEl.toggleClass(
-			"sv-supervised",
-			Boolean(view.file && tagsOf(fmOf(app, view.file)).includes("supervised")),
-		);
-	}
-}
-
 /**
  * Asks a root (the active note's first; not asked when there is one), then opens the tracked project or task note of
  * that root the user picks by its ID, narrowed as they type. Each candidate shows its ID, title, status, and assignee.
