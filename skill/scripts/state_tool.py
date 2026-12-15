@@ -644,8 +644,9 @@ def derive_status(task, workers_by_id):
     if task.get("cancel") and not any(_occupies(w) for w in workers):
         return "done"
     kept = set(task.get("kept", []))
-    # While a worker is at work (hc `working`), a follow-up or PR-close wait is the user's to do later, not a stop.
-    working = any(w.get("observed_state") == "running" and w["id"] not in kept for w in workers)
+    # While a worker has work it has not finished (intended running, not kept), a follow-up or PR-close wait is the
+    # user's to do later, not a stop: a worker just sent a follow-up is still observed idle.
+    working = any(w.get("intended_state") == "running" and w["id"] not in kept for w in workers)
     blocking = [ua for ua in task.get("user_actions", []) if not (working and _waits_on_pr(ua))]
     # A termination the supervisor did not request must be verified before the task can finish.
     if blocking or any(_archived_externally(w) for w in workers):
