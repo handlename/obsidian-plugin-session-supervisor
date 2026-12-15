@@ -1,6 +1,6 @@
 # Maintenance
 
-Section numbers (`section N`, `6.x`) refer to [SKILL.md](../SKILL.md).
+Section numbers (`section N`, `6.x`) refer to [SKILL.md](../SKILL.md), which names the reference that holds each section's full text.
 
 ## Dashboard and kanbans from earlier versions
 
