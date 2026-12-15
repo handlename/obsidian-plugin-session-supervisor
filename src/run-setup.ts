@@ -85,7 +85,7 @@ export function workerPath(claudeMd: string): string | undefined {
 }
 
 /**
- * Runs `<dir>/sv.sh <command>`. bash runs it, so a copy that lost its executable bit still works. Its PATH is
+ * Runs `<dir>/sv.sh <command>`. /bin/bash runs it (worker_path may lack /bin), so a copy that lost its executable bit still works. Its PATH is
  * `worker_path` of CLAUDE.md when set, else the login shell's: sv.sh needs hc and herdr-app, which an interactive shell
  * profile may be the only one to add, and passes this PATH on to the sessions it starts, like workers get worker_path.
  */
@@ -108,7 +108,8 @@ export async function runSv(
 		// sv.sh reports a missing CLAUDE.md itself.
 	}
 	return svResult(
-		await runWithLoginPath("bash", [script, command], 120000, path),
+		// ponytail: fixed 10-minute cap; sv.sh waits about 20 s for each project manager it resumes.
+		await runWithLoginPath("/bin/bash", [script, command], 600000, path),
 	);
 }
 
