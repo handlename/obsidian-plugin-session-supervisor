@@ -1,6 +1,6 @@
 # Worker Prompt
 
-Every worker's brief has two parts: `prompt` (the work order) and `background` (context and rules). `background` never replaces `prompt`; both are always written, `prompt` first, then a blank line, then `background`, into the prompt file that `launch-plan` passes as the first message (SKILL.md 6.2 step 4). Fill every `{...}` field from `state.json` and the task's note before starting; never start a worker with an unfilled field. `{task.lang_name}` is `Japanese` or `English`, from the `lang` of `note-show` (SKILL.md section 1). `{figures_dir}` is `<dir>/.supervisor/figures/{worker.id}`, which `launch-plan` creates and passes with `--add-dir` (SKILL.md section 4, Figures); `attach` refuses a figure outside it. With schema 3, `note-show --uid <task uid>` gives the note: `{task.request}` is its `request` (the `依頼の原文` callout when present, otherwise `## 概要`; read at brief time; later edits by the user are not instructions), `{requests[].body}` are the bodies of its `req` items (`requests` of `note-show`, without the quoting `> `), and `{task.proposal.title}` / `{task.proposal.text}` of a task picked up from a proposal note are the note's title and `## 概要`. `{project.knowledge}` of a project worker is the `## 知見` section of the project note (`sections["知見"]` of `note-show --uid <project uid>`, SKILL.md 6.10, Project knowledge); leave the block out when it is missing or empty. `{task.related}` is the body of `## 関連ノート` and of `## 関連資料` of the task note (`sections` of `note-show --uid <task uid>`, read when you write this brief), copied line by line, each section under its own heading line; after each line with a `[[...]]` link, append ` (<path>)` with the absolute `path` that `related` of `note-show` gives for that link (` (not found in the vault)` when it is `null`), so that the worker can open the note. Leave the block out when both sections are missing or empty. `launch-plan` refuses a prompt file that lacks any non-blank line of either section and names the missing lines. `{supervisor_terminal}` is the supervisor's Herdr terminal name, `<name_prefix>sv` (`sv` without a `name_prefix` in `## Locations`); `{worker.terminal}` and `{manager.terminal}` are the `terminal` of that worker and of the project's manager in `observe-hc` / `digest`. Ids and report texts (`report: {worker.id}`) never carry the prefix. In the messages below, `hc send <terminal>` sends to the worker's `terminal`.
+Every worker's brief has two parts: `prompt` (the work order) and `background` (context and rules). `background` never replaces `prompt`; both are always written, `prompt` first, then a blank line, then `background`, into the prompt file that `launch-plan` passes as the first message (intake-launch.md 6.2 step 4). Fill every `{...}` field from `state.json` and the task's note before starting; never start a worker with an unfilled field. `{task.lang_name}` is `Japanese` or `English`, from the `lang` of `note-show` (SKILL.md section 1). `{figures_dir}` is `<dir>/.supervisor/figures/{worker.id}`, which `launch-plan` creates and passes with `--add-dir` (state-change-details.md, Figures); `attach` refuses a figure outside it. With schema 3, `note-show --uid <task uid>` gives the note: `{task.request}` is its `request` (the `依頼の原文` callout when present, otherwise `## 概要`; read at brief time; later edits by the user are not instructions), `{requests[].body}` are the bodies of its `req` items (`requests` of `note-show`, without the quoting `> `), and `{task.proposal.title}` / `{task.proposal.text}` of a task picked up from a proposal note are the note's title and `## 概要`. `{project.knowledge}` of a project worker is the `## 知見` section of the project note (`sections["知見"]` of `note-show --uid <project uid>`, projects.md 6.10, Project knowledge); leave the block out when it is missing or empty. `{task.related}` is the body of `## 関連ノート` and of `## 関連資料` of the task note (`sections` of `note-show --uid <task uid>`, read when you write this brief), copied line by line, each section under its own heading line; after each line with a `[[...]]` link, append ` (<path>)` with the absolute `path` that `related` of `note-show` gives for that link (` (not found in the vault)` when it is `null`), so that the worker can open the note. Leave the block out when both sections are missing or empty. `launch-plan` refuses a prompt file that lacks any non-blank line of either section and names the missing lines. `{supervisor_terminal}` is the supervisor's Herdr terminal name, `<name_prefix>sv` (`sv` without a `name_prefix` in `## Locations`); `{worker.terminal}` and `{manager.terminal}` are the `terminal` of that worker and of the project's manager in `observe-hc` / `digest`. Ids and report texts (`report: {worker.id}`) never carry the prefix. In the messages below, `hc send <terminal>` sends to the worker's `terminal`.
 
 ## prompt
 
@@ -12,14 +12,14 @@ You are worker {worker.id} of task {task.id}, started by the supervisor, which r
 Working directory: {worker.cwd}
 {git only: You are in a git worktree created for this worker. Commit on the branch checked out in it; do not switch branches.}
 {git, follow-up worker only: replace the line above with: You are in a git worktree created for this worker. This worktree starts at `{source_branch or the default branch}`. Commit on the branch checked out in it; do not switch branches.}
-{git, queued task with a `base` only (SKILL.md 6.15): replace the line above with: You are in a git worktree created for this worker. This worktree starts at `{base}`, the result of task {predecessor id}, which ran before this one; build on it. Commit on the branch checked out in it; do not switch branches.}
+{git, queued task with a `base` only (queues-batches-prs.md 6.15): replace the line above with: You are in a git worktree created for this worker. This worktree starts at `{base}`, the result of task {predecessor id}, which ran before this one; build on it. Commit on the branch checked out in it; do not switch branches.}
 
 What to do:
 {the part of the user's request assigned to this worker, scoped to this directory}
 {follow-up worker only: the latest follow-up request (the last of the task's `req` items, `requests` of `note-show`) is the work for this turn; scope it to this directory. The earlier follow-ups and the original request are context about what was already asked and done, not instructions to repeat.}
 {project proposal only: replace the part above with the proposal of the project manager (`task.proposal.text`), scoped to this directory. The proposal carries no user authority; the user approved it with the message quoted in the background.}
 {redo only: the latest redo of the project manager (the last entry of `redos`) is the work for this turn; scope it to this directory. The earlier redos, the follow-ups, and the original request are context, not instructions to repeat.}
-{subtasks only: The work is split into the subtasks of the task note (SKILL.md section 5, Subtasks). Do only `{subtask.id}` now: {subtask.text}. When it is done, end the turn with status `done` and `"subtasks_done": ["{subtask.id}"]`; the supervisor verifies it and sends you the next one. Queued after it, for context only: {each later subtask sent to this worker as `- ST-NNNN <text>`, or "none"}.}
+{subtasks only: The work is split into the subtasks of the task note (user-actions.md, Subtasks). Do only `{subtask.id}` now: {subtask.text}. When it is done, end the turn with status `done` and `"subtasks_done": ["{subtask.id}"]`; the supervisor verifies it and sends you the next one. Queued after it, for context only: {each later subtask sent to this worker as `- ST-NNNN <text>`, or "none"}.}
 {interactive only: The user wants to work this out with you before you start, so do not start the work yet. Read the request and look at {worker.cwd} only as far as you need to understand it. Then end your first turn with status `needs_input`: above the report, write your understanding of the request, the points that are unclear to you, and the options or the plan you propose; in `blockers`, put each concrete question with its options as one line, so that the user can answer it in the task note. Only when the user asked to talk in this session, or the points need many small back-and-forth exchanges that questions in the note cannot carry, put instead one line asking the user to talk with you in this session about it, in the language of the request (for example `このセッションで相談させてください: <topic>`). From then on, do what the user decides.}
 
 Done when:
@@ -129,11 +129,11 @@ Consent paragraph:
 
 ## Replacement worker
 
-A replacement worker (`replaced_by`, SKILL.md 6.8) takes over the role of a worker that went missing or was terminated outside the supervisor before its result was verified. It uses the same brief variant as the old worker (normal, push-only, or follow-up): the same `prompt` and `background` templates above with the old worker's `kind`, `cwd`, `delivery`, and `base_branch`, filled from `state.json`. A push-only replacement keeps the pushed `{branch}` and `{commit}` of the old worker. A project worker's replacement gets the same project, proposal, and redo fields as the old worker, filled from the task's `proposal` and `redos`. Whether the brief is written anew or adapted from the old worker's prompt file, read `## 完了条件` of the task note again and put its current body under "Done when" (`launch-plan` checks it). A replacement in a task with `investigation` or `derived_from` gets the `{investigation only: ...}` rules or the `{derived from an investigation only: ...}` block, filled from the task, and a replacement of an `interactive` worker gets the `{interactive only: ...}` parts.
+A replacement worker (`replaced_by`, task-changes.md 6.8) takes over the role of a worker that went missing or was terminated outside the supervisor before its result was verified. It uses the same brief variant as the old worker (normal, push-only, or follow-up): the same `prompt` and `background` templates above with the old worker's `kind`, `cwd`, `delivery`, and `base_branch`, filled from `state.json`. A push-only replacement keeps the pushed `{branch}` and `{commit}` of the old worker. A project worker's replacement gets the same project, proposal, and redo fields as the old worker, filled from the task's `proposal` and `redos`. Whether the brief is written anew or adapted from the old worker's prompt file, read `## 完了条件` of the task note again and put its current body under "Done when" (`launch-plan` checks it). A replacement in a task with `investigation` or `derived_from` gets the `{investigation only: ...}` rules or the `{derived from an investigation only: ...}` block, filled from the task, and a replacement of an `interactive` worker gets the `{interactive only: ...}` parts.
 
 ## Follow-up message
 
-Sent with `hc send <terminal>` to a running worker of the task (SKILL.md 6.7 (a), 6.13 `resume` and `request`) when the user adds a follow-up request: in the supervisor session, or as a `### @agent` request in the task note. `{followup.text}` is the body of that `req` item (several requests are joined, oldest first). The worker keeps its branch and, if a pull request exists, that pull request is updated.
+Sent with `hc send <terminal>` to a running worker of the task (task-changes.md 6.7 (a), 6.13 `resume` and `request`) when the user adds a follow-up request: in the supervisor session, or as a `### @agent` request in the task note. `{followup.text}` is the body of that `req` item (several requests are joined, oldest first). The worker keeps its branch and, if a pull request exists, that pull request is updated.
 
 ````markdown
 The user sent a follow-up request in the {supervisor session | task note (Obsidian)}. Verbatim:
@@ -144,7 +144,7 @@ Treat this as the work for your next turns, scoped to {worker.cwd}. Your earlier
 
 ## PR comments message
 
-Sent with `hc send <terminal>` to the worker that handles the new comments of a watched pull request (SKILL.md 6.17 step 4), or used as the `{followup.text}` of a follow-up worker started for them. `{own}` and `{others}` are the `kind:id` lists of the `pr-comments:` message (`inline`: a review comment on a line, `GET repos/{owner}/{repo}/pulls/comments/{id}`; `issue`: a conversation comment, `GET repos/{owner}/{repo}/issues/comments/{id}`; `review`: a review body, `GET repos/{owner}/{repo}/pulls/{n}/reviews/{id}`).
+Sent with `hc send <terminal>` to the worker that handles the new comments of a watched pull request (queues-batches-prs.md 6.17 step 4), or used as the `{followup.text}` of a follow-up worker started for them. `{own}` and `{others}` are the `kind:id` lists of the `pr-comments:` message (`inline`: a review comment on a line, `GET repos/{owner}/{repo}/pulls/comments/{id}`; `issue`: a conversation comment, `GET repos/{owner}/{repo}/issues/comments/{id}`; `review`: a review body, `GET repos/{owner}/{repo}/pulls/{n}/reviews/{id}`).
 
 ````markdown
 From the supervisor: the user asked in {aa.id} to respond to the review comments on {pr.url}. New comments:
@@ -160,7 +160,7 @@ When the supervisor relays the user's approval, make the approved changes, commi
 
 ## Subtask message
 
-Sent with `hc send <terminal>` to the worker that holds the task's subtasks (SKILL.md section 5, Subtasks): the next queued subtask after a verified one, a subtask the user added or reopened, or the first one for a running worker. `{subtask.reopened}` is filled only for a reopened subtask.
+Sent with `hc send <terminal>` to the worker that holds the task's subtasks (user-actions.md, Subtasks): the next queued subtask after a verified one, a subtask the user added or reopened, or the first one for a running worker. `{subtask.reopened}` is filled only for a reopened subtask.
 
 ````markdown
 From the supervisor: do subtask `{subtask.id}` of the task note next: {subtask.text}
@@ -172,7 +172,7 @@ Scope it to {worker.cwd} and keep committing on your current branch. When it is 
 
 ## Interactive message
 
-Sent with `hc send <terminal>` instead of the Follow-up message when a follow-up for a running worker is interactive (SKILL.md 6.7 (a)): the user asks to talk it over with the worker, or the request plainly needs many small exchanges. `{followup.text}` is as for the Follow-up message.
+Sent with `hc send <terminal>` instead of the Follow-up message when a follow-up for a running worker is interactive (task-changes.md 6.7 (a)): the user asks to talk it over with the worker, or the request plainly needs many small exchanges. `{followup.text}` is as for the Follow-up message.
 
 ````markdown
 The user wants to work out the next request with you before you start it. It came from the {supervisor session | task note (Obsidian)}. Verbatim:
@@ -183,19 +183,19 @@ Do not start it yet. Finish or undo your current step so the work is in a consis
 
 ## Answer message
 
-Sent with `hc send <terminal>` when the user answers the worker's question (its guidance, SKILL.md 6.3 step 4) in the task note or in the supervisor session. One message carries every answer of that turn.
+Sent with `hc send <terminal>` when the user answers the worker's question (its guidance, turn-end.md 6.3 step 4) in the task note or in the supervisor session. One message carries every answer of that turn.
 
 ````markdown
 The user answered your questions in the {task note (Obsidian) | supervisor session}. Verbatim:
 > {question 1}: {answer 1}
 > {question 2}: {answer 2}
 
-Continue with these answers. {approval of a PR comments proposal only (SKILL.md 6.17 step 5): The user approved your proposal for the review comments: make the changes, push your branch, and reply to each comment as the PR comments message says.} Your earlier instructions and the rules of your background still apply. End the turn with a `supervisor-report` block as before.
+Continue with these answers. {approval of a PR comments proposal only (queues-batches-prs.md 6.17 step 5): The user approved your proposal for the review comments: make the changes, push your branch, and reply to each comment as the PR comments message says.} Your earlier instructions and the rules of your background still apply. End the turn with a `supervisor-report` block as before.
 ````
 
 ## Verification failed message
 
-Sent with `hc send <terminal>` when a `done` report fails verification (SKILL.md 6.3 step 5) while the worker's session is live and its `continues` is below 3. `{failures}` lists each failed check as one line `- <check>: <observed values>` (for example `- uncommitted changes remain: src/a.py, notes.txt`, `- no commit on base_branch..HEAD (origin/main)`, `- the PR head 1a2b3c4 differs from HEAD 5d6e7f8`).
+Sent with `hc send <terminal>` when a `done` report fails verification (turn-end.md 6.3 step 5) while the worker's session is live and its `continues` is below 3. `{failures}` lists each failed check as one line `- <check>: <observed values>` (for example `- uncommitted changes remain: src/a.py, notes.txt`, `- no commit on base_branch..HEAD (origin/main)`, `- the PR head 1a2b3c4 differs from HEAD 5d6e7f8`).
 
 ````markdown
 From the supervisor: your `done` report did not pass verification:
@@ -206,7 +206,7 @@ Fix it within your assignment and report `done` again. When you cannot fix it yo
 
 ## Pause message
 
-Sent to a running worker when the user pauses its task from the note (SKILL.md 6.13 `pause`). The worker resumes on the Follow-up message, which carries the user's resume instructions (the `### @agent` requests written in the note while paused) or 「続けてください」.
+Sent to a running worker when the user pauses its task from the note (note-events.md 6.13 `pause`). The worker resumes on the Follow-up message, which carries the user's resume instructions (the `### @agent` requests written in the note while paused) or 「続けてください」.
 
 ````markdown
 From the supervisor: The user paused this task. Finish or undo your current step so the work is in a consistent state, make no further changes, and wait until a later message from the supervisor tells you to continue. End the turn with a `supervisor-report` block with status `in_progress`.
@@ -214,18 +214,18 @@ From the supervisor: The user paused this task. Finish or undo your current step
 
 ## Redo message
 
-Sent to a live project worker when the project manager returns a redo (SKILL.md 6.11). Its template is in [manager-prompt.md](manager-prompt.md#redo-message): it quotes the manager's words and states that they carry no user authority.
+Sent to a live project worker when the project manager returns a redo (projects.md 6.11). Its template is in [manager-prompt.md](manager-prompt.md#redo-message): it quotes the manager's words and states that they carry no user authority.
 
 ## Push-only worker
 
-A `push_pr` worker added after the task's commit was verified (SKILL.md 6.3 step 7) only pushes an existing branch. It is started from the original branch (`source_branch`) with a worktree, and gets the normal `prompt` and `background` with these changes:
+A `push_pr` worker added after the task's commit was verified (turn-end.md 6.3 step 7) only pushes an existing branch. It is started from the original branch (`source_branch`) with a worktree, and gets the normal `prompt` and `background` with these changes:
 
 - The `{git only: ...}` line of `prompt` is replaced by: `You are in a git worktree started from branch {branch}. Do not commit, do not edit files, and do not switch branches.` (The normal line asks for a commit, which a push-only worker must not make.)
 - "What to do" and "Delivery" both hold the push-only order below; "Done when" is `The remote branch {branch} on origin points at {commit}.` plus, when a PR is allowed, `A pull request with head {branch} exists.`
 - For a task with `## 完了条件`, "Done when" ends with `The task's done criteria, already met by {commit} (context, not work for you):` followed by the body of that section, because `launch-plan` requires every line of it in every worker's prompt.
 - `background` uses the `push_pr` consent paragraph.
 
-Fields: `{pr_base_flag}` is ` --base <bare branch name>` (with a leading space, without `origin/`) only when the pull request must be stacked on the original branch, and empty otherwise; the supervisor decides it from the pull request state (SKILL.md 6.3 step 7), the worker never does. `{branch}` is `worker.branch` (the pushed branch, not the new branch of this worktree), `{repo}` is `worker.cwd`, `{commit}` is the expected sha of SKILL.md 6.3 step 7. A PR is allowed when `push_consent.text` grants one; otherwise drop the PR step.
+Fields: `{pr_base_flag}` is ` --base <bare branch name>` (with a leading space, without `origin/`) only when the pull request must be stacked on the original branch, and empty otherwise; the supervisor decides it from the pull request state (turn-end.md 6.3 step 7), the worker never does. `{branch}` is `worker.branch` (the pushed branch, not the new branch of this worktree), `{repo}` is `worker.cwd`, `{commit}` is the expected sha of turn-end.md 6.3 step 7. A PR is allowed when `push_consent.text` grants one; otherwise drop the PR step.
 
 ````markdown
 Push branch `{branch}` of `{repo}` to `origin` from this worktree. Branch refs are shared between worktrees, so do not check the branch out.
@@ -251,7 +251,7 @@ Make no commits and do not switch branches. Report `branch` = `{branch}`, `commi
 
 ## Push follow-up
 
-Sent with `hc send <terminal>` to a reused worker (SKILL.md 6.3 step 7, Reuse), which is still on `{branch}` in its own worktree. It replaces the `commit` consent paragraph of that worker's background.
+Sent with `hc send <terminal>` to a reused worker (turn-end.md 6.3 step 7, Reuse), which is still on `{branch}` in its own worktree. It replaces the `commit` consent paragraph of that worker's background.
 
 ````markdown
 The user allowed the push in the supervisor session (or in advance in the `## 概要` of the task's or its project's note): `> {task.push_consent.text}`. This replaces the "Do not push" rule of your background for this branch only.
@@ -295,5 +295,5 @@ Rules:
 
 - `status` values and the `blockers` requirement are the ones listed in the background template. `awaiting_manager` is only for workers of a project task.
 - The supervisor reads the block from the full latest message obtained with the event-reading capability, never from the turn-end note (the note is cut at about 400 characters and replaces `"` with `'`).
-- `state_tool.py parse-report --file <message.txt> --expect-task T-0003 --expect-worker w-0004` prints `{"ok": true, "report": {...}}` or `{"ok": false, "error": "..."}`. For a worker of a project task add `--allow-awaiting-manager`; without it `awaiting_manager` is an invalid status. Pass only the worker's last assistant message. Besides the required fields and `status`, it type-checks the fields: `summary` and `next_action` are strings, `blockers` is a list of strings, `artifacts` is an object whose `files` is a list of strings and whose optional `docs` is a list of http(s) urls (`artifacts.docs must be a list of http(s) urls`). The optional `result` must be a string (`result must be a string`). The optional `read_confirmed` (written by earlier investigation briefs; the supervisor ignores it) must be a boolean (`read_confirmed must be a boolean`), and `true` only with status `done` (`read_confirmed is allowed only with status done`). The optional `subtasks_done` must be a list of `ST-NNNN` ids (`subtasks_done must be a list of ST-NNNN ids`). The optional `answered`, with any status, must be a list of objects whose `question` and `answer` are non-empty strings (`answered must be a list of {question, answer} with non-empty strings`); the supervisor matches each `question` with a guidance (SKILL.md 6.3 step 1). The optional `figures`, with any status, must be a list of absolute paths (`figures must be a list of absolute paths`): images the supervisor embeds in the note (SKILL.md section 4, Figures). The optional `explainers`, with any status, must be a list of absolute paths too (`explainers must be a list of absolute paths`): HTML pages the supervisor links in the note (SKILL.md section 4, Explainer pages). The template JSON includes none of these.
+- `state_tool.py parse-report --file <message.txt> --expect-task T-0003 --expect-worker w-0004` prints `{"ok": true, "report": {...}}` or `{"ok": false, "error": "..."}`. For a worker of a project task add `--allow-awaiting-manager`; without it `awaiting_manager` is an invalid status. Pass only the worker's last assistant message. Besides the required fields and `status`, it type-checks the fields: `summary` and `next_action` are strings, `blockers` is a list of strings, `artifacts` is an object whose `files` is a list of strings and whose optional `docs` is a list of http(s) urls (`artifacts.docs must be a list of http(s) urls`). The optional `result` must be a string (`result must be a string`). The optional `read_confirmed` (written by earlier investigation briefs; the supervisor ignores it) must be a boolean (`read_confirmed must be a boolean`), and `true` only with status `done` (`read_confirmed is allowed only with status done`). The optional `subtasks_done` must be a list of `ST-NNNN` ids (`subtasks_done must be a list of ST-NNNN ids`). The optional `answered`, with any status, must be a list of objects whose `question` and `answer` are non-empty strings (`answered must be a list of {question, answer} with non-empty strings`); the supervisor matches each `question` with a guidance (turn-end.md 6.3 step 1). The optional `figures`, with any status, must be a list of absolute paths (`figures must be a list of absolute paths`): images the supervisor embeds in the note (state-change-details.md, Figures). The optional `explainers`, with any status, must be a list of absolute paths too (`explainers must be a list of absolute paths`): HTML pages the supervisor links in the note (state-change-details.md, Explainer pages). The template JSON includes none of these.
 - If the multi-line block arrives mangled, ask the worker to resend it as a single-line JSON object inside the same `supervisor-report` fence (the form used in the background template).

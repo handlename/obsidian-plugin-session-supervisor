@@ -6207,7 +6207,7 @@ class VerifyFixesTest(unittest.TestCase):
 
 
 class BatchReviewTest(unittest.TestCase):
-    """Tasks delegated together are confirmed through one review task (`batch` / `reviews`, SKILL.md 6.16)."""
+    """Tasks delegated together are confirmed through one review task (`batch` / `reviews`, references/queues-batches-prs.md 6.16)."""
 
     def setUp(self):
         self.env = VaultEnv(self)
@@ -6311,7 +6311,7 @@ def herdr_worker(state, task_id="T-0030", worker_id="w-0030", **kw):
 
 
 class SerialQueueTest(unittest.TestCase):
-    """Tasks the user asked to run one after another (`after`, SKILL.md 6.15)."""
+    """Tasks the user asked to run one after another (`after`, references/queues-batches-prs.md 6.15)."""
 
     def queue(self, observed="idle"):
         state = fixture_state()
@@ -6930,7 +6930,7 @@ class FakeGh(FakeHc):
 
 
 class PrCommentWatchTest(unittest.TestCase):
-    """PR comment watch (SKILL.md 6.17)."""
+    """PR comment watch (references/queues-batches-prs.md 6.17)."""
 
     def view(self, seen=None, watch=True):
         task = {"id": "T-0030", "artifacts": [{"kind": "pr", "url": PRW}]}
@@ -7027,7 +7027,7 @@ def check(conclusion=None, status="COMPLETED"):
 
 
 class PrStatusTest(unittest.TestCase):
-    """PR status tracking (SKILL.md 6.18)."""
+    """PR status tracking (references/queues-batches-prs.md 6.18)."""
 
     def test_status_and_merge_ready_rules(self):
         default = st.MERGE_READY_DEFAULT

@@ -84,7 +84,7 @@ sys.exit(t.get("state") != "live" or not (os.path.basename(argv[0]) == "claude"
 # HC_SCOPE). When the terminal does not switch to the manager, end it and resume the manager in a new one under sv.
 # Only a login shell counts: a running manager shows claude-code, or env while hc has not recognized it yet, and must
 # not be ended. A manager whose terminal is gone altogether (a machine restart, for example) is resumed in a new one
-# under sv first (vanished-managers); one whose resume does not come up is left to the supervisor (SKILL.md 6.12).
+# under sv first (vanished-managers); one whose resume does not come up is left to the supervisor (references/projects.md 6.12).
 keep_managers() {
   py=$(command -v python3)
   for t in $(python3 "$dir/.supervisor/state_tool.py" vanished-managers --state "$dir/state.json"); do
