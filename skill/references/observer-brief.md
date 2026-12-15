@@ -38,7 +38,7 @@ Write one JSON object with the fields of this purpose to the result file with th
 
 ### kind
 
-Used by SKILL.md 6.1. Target: `dirs`, the absolute directories of the task. For each directory:
+Used by intake-launch.md 6.1. Target: `dirs`, the absolute directories of the task. For each directory:
 
 ```bash
 ls -d "<cwd>"
@@ -59,7 +59,7 @@ Also check each ancestor of `<cwd>` for a `.jj` directory with `ls -d`; do not r
 
 ### locate
 
-Used by SKILL.md 6.1 when the request names a repository only by name. Target: `clone_root` (the absolute path printed by `prepare-dir --show`), `names` (the repository names as a one-line JSON array), and `owner` (when known; otherwise empty). For each name:
+Used by intake-launch.md 6.1 when the request names a repository only by name. Target: `clone_root` (the absolute path printed by `prepare-dir --show`), `names` (the repository names as a one-line JSON array), and `owner` (when known; otherwise empty). For each name:
 
 ```bash
 ls -d "<clone_root>"/*/*/"<name>"
@@ -79,7 +79,7 @@ Run `gh repo view` with `<owner>/<name>` when `owner` is given, otherwise with `
 
 ### base
 
-Used by SKILL.md 6.2, 6.3 step 7, 6.7, and 6.8. Target: `repo`, and `branch` when the supervisor needs that branch's tip.
+Used by intake-launch.md 6.2, 6.3 step 7, 6.7, and 6.8. Target: `repo`, and `branch` when the supervisor needs that branch's tip.
 
 ```bash
 git -C "<repo>" symbolic-ref --short refs/remotes/origin/HEAD
@@ -95,7 +95,7 @@ git -C "<repo>" rev-parse --verify "refs/heads/<branch>"
 
 ### verify-git
 
-Used by SKILL.md 6.3 step 5 for every git worker, including push workers, and by 6.4 for a worker terminated outside the supervisor whose latest report is `done` while its worktree remains. Target: `worktree`, `branch`, `base_branch` (may be empty), `pr` (the reported PR URL, may be empty), `expected_sha` (push workers only).
+Used by turn-end.md 6.3 step 5 for every git worker, including push workers, and by 6.4 for a worker terminated outside the supervisor whose latest report is `done` while its worktree remains. Target: `worktree`, `branch`, `base_branch` (may be empty), `pr` (the reported PR URL, may be empty), `expected_sha` (push workers only).
 
 ```bash
 git -C "<worktree>" status --porcelain
@@ -122,7 +122,7 @@ With an empty `base_branch`, count with `git -C "<worktree>" rev-list --count HE
 
 ### verify-files
 
-Used by SKILL.md 6.3 step 5 and 6.4 for non-git workers. Target: `cwd` and `files` (absolute paths). For each file:
+Used by turn-end.md 6.3 step 5 and 6.4 for non-git workers. Target: `cwd` and `files` (absolute paths). For each file:
 
 ```bash
 ls -ld "<file>"
@@ -136,7 +136,7 @@ ls -ld "<file>"
 
 ### repo-side
 
-Used by SKILL.md 6.4 when the worktree may be gone (a worker terminated outside the supervisor, a missing worker that reappeared) and by the Verification checklist. Target: `repo`, `branch`, `base_branch`, `pr` (may be empty).
+Used by reconciliation.md 6.4 when the worktree may be gone (a worker terminated outside the supervisor, a missing worker that reappeared) and by the Verification checklist. Target: `repo`, `branch`, `base_branch`, `pr` (may be empty).
 
 ```bash
 git -C "<repo>" rev-parse --verify "refs/heads/<branch>"
@@ -162,7 +162,7 @@ Run `gh pr view` when `pr` is given; otherwise run `gh pr list`, with `<owner/na
 
 Two modes, told apart by the target: the follow-ups mode (`urls`) and the branch mode (`repo` and `branch`).
 
-Follow-ups mode: used by SKILL.md 6.4, only at the start of a turn that begins with the user's message, while a follow-up with `close_on: pr_closed` exists. Target: `urls`, the PR URLs of every such follow-up as a one-line JSON array, e.g. `urls: ["https://github.com/org/repo-a/pull/42", "https://github.com/org/repo-b/pull/7"]`. Result file: `<dir>/.supervisor/observations/pr-state-follow-ups.json`.
+Follow-ups mode: used by reconciliation.md 6.4, only at the start of a turn that begins with the user's message, while a follow-up with `close_on: pr_closed` exists. Target: `urls`, the PR URLs of every such follow-up as a one-line JSON array, e.g. `urls: ["https://github.com/org/repo-a/pull/42", "https://github.com/org/repo-b/pull/7"]`. Result file: `<dir>/.supervisor/observations/pr-state-follow-ups.json`.
 
 Run this once first, then one `gh pr view` per url:
 
@@ -178,7 +178,7 @@ gh pr view "<url>" --json url,state
 - `auth_ok`: `true` when `gh auth status` succeeded.
 - `prs`: one entry per target url, in target order. `state` is `OPEN`, `MERGED`, or `CLOSED` from `gh pr view`, or `null` when that command failed; the error goes into `errors`.
 
-Branch mode: used by SKILL.md 6.7 (the original branch of a follow-up, when its worker starts) and 6.3 step 7 (the `base_branch` of the worker that pushes). Target: `repo` (the `cwd`, an absolute repo root) and `branch` (a branch name without `origin/`). Result file: `<dir>/.supervisor/observations/pr-state-<worker id>.json`. Run one command in `<repo>` (read-only):
+Branch mode: used by task-changes.md 6.7 (the original branch of a follow-up, when its worker starts) and 6.3 step 7 (the `base_branch` of the worker that pushes). Target: `repo` (the `cwd`, an absolute repo root) and `branch` (a branch name without `origin/`). Result file: `<dir>/.supervisor/observations/pr-state-<worker id>.json`. Run one command in `<repo>` (read-only):
 
 ```bash
 cd "<repo>" && gh pr view "<branch>" --json state,url,headRefName

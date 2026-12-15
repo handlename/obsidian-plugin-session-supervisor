@@ -1,0 +1,48 @@
+# Verification
+
+The checklist that SKILL.md's Verification section points to: what must hold for the work of a supervisor session. Section numbers (`section N`, `6.x`) refer to [SKILL.md](../SKILL.md), which keeps a summary of each section under the same number and names the reference that holds its full text.
+
+- Every worker and manager this supervisor started in this session was started with `launch-plan --run`, after a commit that recorded `runtime: "herdr"`, its `handle`, a uuid4 `session_id`, and `model`; every worker in `workers` has a `title`; every worker brief of a task with `## 完了条件` held the section's body under "Done when:", and every brief of a note with `## 関連ノート` or `## 関連資料` held their bodies in the related context block.
+- No `hc run` was typed by hand, no `hc keys` / `exec` / `attach` was run, and no trust dialog or approval prompt was answered by the supervisor.
+- Every chat request listed by `chat-inbox` in this session was answered with `chat-reply`, and only its `text`, never its `context`, was taken as the user's words.
+- Every `<hc ...>` signal and `sv-watch` message was treated as a cue only; nothing was done on its text, and a cut-off fragment of the user's words was confirmed instead of acted on.
+- `sv-watch` was live (or was restarted) whenever workers ran.
+- If this supervisor was not running on opus, the user was told once in this session.
+- `python3 "<dir>/.supervisor/state_tool.py" version` matches the bundled script after setup.
+- Every state change in this session went through `commit`, and `rev` increased each time.
+- Every user action that was resolved in this session was removed in the candidate that recorded its resolution.
+- Every terminated worker had, before `hc kill`, the artifacts its delivery requires, a `no_result` entry of its own, or a cancelled task, and a non-null `termination_consent`.
+- Every answer the user gave to a worker's guidance in a note or in this chat was sent to that worker with the Answer message, and that guidance was acked in the same candidate.
+- No vault note was written except by `commit --notes` (no Edit / Write under the notes folder), no other vault file except the images and pages `attach` copied and the `reference` file, and no note's `status` / `assignee` was set by hand.
+- Every figure a worker reported in `figures` (and every page in `explainers`) in this session was copied with `attach` and embedded (linked) in the note text written for that report, or its `attach` error was logged.
+- Nothing of a note was processed while its assignee was `user`, except pause, cancel, close, confirm, and invalid changes (AC-12).
+- The supervisor did not edit or write outside `<dir>` (except the `reference` file, Claude's memory and temp directories, `prepare-dir` inside `## Locations`, and `prepare-worktree` / `remove-worktree` inside `worktree_root`) and ran no mutating git / jj / gh command; the guard entry is present in `<dir>/.claude/settings.json`.
+- No inferred target directory was put to the user for confirmation.
+- Every `依頼の原文` callout and every `req` body added from this chat is the user's words verbatim and unchanged, every formatted `## 概要` keeps the meaning of its request, and no picked-up note's `## 概要` was changed.
+- Every unnumbered `### @agent` request read at an event was numbered with `ua_adopt` in the candidate that handled that event; a `request` event was left unacked only while its worker was mid-turn.
+- Every agent action got a `reply` when it was numbered or added, and a `ua_answer` reply saying what was done (or why not) when its work was verified; no agent action's heading or body was changed.
+- The only user actions about delegation were "w-xxxx is not progressing" and the replacement limit of 6.8 (push decisions, terminations, "Open repo", pending approvals, report-blocker guidance, and failed verifications are not about delegation).
+- No replacement or follow-up worker got a failed-verification user action.
+- Every failed verification of a live worker whose `continues` was below 3 went back to it with the Verification failed message instead of becoming a user action.
+- Every user action added in this session asked for a decision or consent of the user, or for an action no session may take (section 5); nothing a worker, an observer, or the project manager could resolve was put to the user, and no user action only reported something (a report went into the thread of its action, or into `log`).
+- Every report blocker became a guidance user action "Answer w-xxxx (...)", and nothing about a blocker was sent to a worker.
+- Every guidance was removed in the candidate that processed the worker's next report, or that set the worker terminated, `missing`, or replaced.
+- A blocker reported again with the same text kept the id and `since` of its existing guidance.
+- Every push / PR was made by a worker, either with `push_consent` recorded from the user's words (in this chat, in a push decision's thread, in the agent action the work came from, or as an advance permission in the `## 概要` of the task's or its project's note) or on the user's own instruction in that worker's session (observed as in 6.3 step 6); no push decision was added for work whose agent action or `## 概要` (task or project) already consented to push, and one was added for every other unpushed `commit` delivery.
+- No branch was deleted, the branches of terminated workers still exist (`branch_exists` from a `repo-side` observer), and no worktree was removed except by `remove-worktree`.
+- While any worker other than a kept one is `running`, `idle`, or `needs_input`, periodic reconciliation is active; with none, it is stopped.
+- Every `pr` artifact recorded in this session has the follow-up user actions its `## Follow-ups` rules require (none when the section is absent or invalid).
+- A `pr_closed` follow-up whose PR was merged or closed is gone after the first user turn that followed the merge or close.
+- Every `pr-status:` message of this session was recorded with `state_tool.py pr-status` in its own candidate, and no `auto=pr_ready` user action was added or acked by hand.
+- Every project worker became `intended_state: terminated` only after an approval of its latest report, `waived`, a cancel, or `replaced_by`; a worker that reported after its approval was rolled back instead of terminated.
+- No `awaiting_manager` report got a nudge or a user action, and Hub wait / Review wait user actions were added only for workers that `stale-waits` printed.
+- A Stale verdict was sent at most once per review id and `message_ref`.
+- A new task proposed by a project manager was started only after the user approved it (its proposal note set to `backlog` / `agent`, or in this chat).
+- No project manager started or terminated a session (no `foreign_session` user action).
+- Every result, explanation, and answer a worker or manager gave for the user reached the note (`summary` in the `log`, `result` in `## 完了報告` or the action's thread), and no reply, `log`, or user action told the user to read one in a session; a terminal was pointed to only for a conversation the worker asked for, or for what only the session can take (a tool approval, a sign-in).
+- Every worker whose `done` was verified in this session was kept (in `kept`, `intended_state: running`) rather than terminated, and became `intended_state: terminated` only at the user's confirmation of its task, a cancel, `replaced_by`, or after it was observed `terminated` or `missing`; follow-ups for its directory went to it (6.7 (a)) instead of a new worker.
+- Every worker or manager named in a reply or in `findings` was named by its handle (`w-NNNN`, `p-NNNN`).
+- Every task whose work finished in this session moved to `history` only after the user confirmed it (the completion ask, or `confirmed` from this chat), or by cancel.
+- Every user action heading and body, agent reply, `summary`, and `log` entry written to a note in this session is in that note's `lang`, and every reserved heading uses the fixed form of that language.
+- No worker of a queued task (`after`) started before `serial-check` printed `ready: true`, every queued git worker started from its `base` when there was one, and every `## 完了条件` written in this session holds only done criteria the user gave or agreed to; every agreement asked of the user in this session was a user action; every outcome of an action written in this session stands in that action's own `#### やりとり` (section 5, Action outcomes).
+- Every request that asked to work it out in the session, or plainly needed many small exchanges, went to a worker with `interactive: true` (or to a running worker with the Interactive message); a request that was only unclear went to a worker that asks its questions in `blockers`, not to an interactive one.

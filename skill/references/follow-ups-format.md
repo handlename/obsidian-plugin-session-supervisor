@@ -50,7 +50,7 @@ It prints `ok: N rules` and exits 0, or prints one `error:` line per problem on 
 
 ## Creating follow-ups
 
-The supervisor runs `follow-ups` once in every candidate that records a newly verified `pr` artifact, after all edits and right before `commit` (SKILL.md section 4):
+The supervisor runs `follow-ups` once in every candidate that records a newly verified `pr` artifact, after all edits and right before `commit` (SKILL.md section 4 step 6; state-change-details.md, Follow-ups):
 
 ```bash
 python3 "<dir>/.supervisor/state_tool.py" follow-ups --state "<dir>/state.json" --candidate "<dir>/state.next.json"
@@ -77,7 +77,7 @@ This mode does not compare with `state.json`, so it also re-adds follow-ups the 
 
 ## Merge-ready
 
-`sv-watch` reads the status of every `pr` row of a live task and tells whether the PR is ready to merge (SKILL.md 6.18). A PR is ready when it is open, not a draft, has no merge conflict, and meets the `review` and `ci` of its repository's rule under `## Merge-ready` in `<dir>/CLAUDE.md`. The script parses the section with `parse_merge_ready(text)`.
+`sv-watch` reads the status of every `pr` row of a live task and tells whether the PR is ready to merge (queues-batches-prs.md 6.18). A PR is ready when it is open, not a draft, has no merge conflict, and meets the `review` and `ci` of its repository's rule under `## Merge-ready` in `<dir>/CLAUDE.md`. The script parses the section with `parse_merge_ready(text)`.
 
 ```markdown
 ## Merge-ready

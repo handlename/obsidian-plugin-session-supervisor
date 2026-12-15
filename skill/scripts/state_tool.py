@@ -74,10 +74,10 @@ FOLLOW_UP_CLOSE_ON = ("pr_closed", "manual")
 FOLLOW_UP_PLACEHOLDERS = ("{label}", "{url}")
 FOLLOW_UP_TEXT_MAX = 200
 PR_URL_RE = re.compile(r"^https?://[^/]+/([^/]+)/([^/]+)/pull/(\d+)/?$", re.I)
-# PR comment watch (SKILL.md 6.17): the three kinds of GitHub comments, and the mark the worker's own replies start with.
+# PR comment watch (references/queues-batches-prs.md 6.17): the three kinds of GitHub comments, and the mark the worker's own replies start with.
 PR_COMMENT_KINDS = ("inline", "issue", "review")
 WORKER_MARK = "<sub>🤖 by session-supervisor worker</sub>"
-# PR status tracking (SKILL.md 6.18): the status sv-watch reads with `gh pr view`, kept on the pr row as `status`.
+# PR status tracking (references/queues-batches-prs.md 6.18): the status sv-watch reads with `gh pr view`, kept on the pr row as `status`.
 PR_STATUS_FIELDS = ("state", "review", "ci")
 PR_STATUS_VALUES = {"state": ("draft", "open", "merged", "closed"),
                     "review": ("approved", "changes_requested", "review_required", "none"),
@@ -646,8 +646,9 @@ def derive_status(task, workers_by_id):
     if task.get("cancel") and not any(_occupies(w) for w in workers):
         return "done"
     kept = set(task.get("kept", []))
-    # While a worker is at work (hc `working`), a follow-up or PR-close wait is the user's to do later, not a stop.
-    working = any(w.get("observed_state") == "running" and w["id"] not in kept for w in workers)
+    # While a worker has work it has not finished (intended running, not kept), a follow-up or PR-close wait is the
+    # user's to do later, not a stop: a worker just sent a follow-up is still observed idle.
+    working = any(w.get("intended_state") == "running" and w["id"] not in kept for w in workers)
     blocking = [ua for ua in task.get("user_actions", []) if not (working and _waits_on_pr(ua))]
     # A termination the supervisor did not request must be verified before the task can finish.
     if blocking or any(_archived_externally(w) for w in workers):
@@ -662,7 +663,7 @@ def derive_status(task, workers_by_id):
     # turn: the user checks it, or hands the note back to the agent with it unchecked to have it done.
     if any(not st.get("done") for st in task.get("subtasks", [])):
         return "needs_user"
-    # A batch confirmation task (SKILL.md 6.16) has no work of its own: it only waits for the user's confirmation.
+    # A batch confirmation task (references/queues-batches-prs.md 6.16) has no work of its own: it only waits for the user's confirmation.
     if not workers and task.get("confirms"):
         return "done"
     # Workers given up as missing deliver nothing, and a replaced worker was never verified;
@@ -684,7 +685,7 @@ def _work_finished(task, workers_by_id):
 
 
 def serial_status(state, task_id, cwd=None):
-    """{task, ready, waiting_for, base} of a task of a serial queue (`after`, SKILL.md 6.15). It is ready once its
+    """{task, ready, waiting_for, base} of a task of a serial queue (`after`, references/queues-batches-prs.md 6.15). It is ready once its
     nearest predecessor that is not cancelled has finished its work (or is in history or gone); `base` is the branch of
     the nearest finished predecessor with a work branch (task_branches) in the repository cwd, from which its git worker starts."""
     tasks = {t.get("id"): t for t in state.get("tasks", [])}
@@ -714,7 +715,7 @@ def serial_status(state, task_id, cwd=None):
 
 
 def _awaiting_review(task):
-    """A batch member (SKILL.md 6.16) whose only open user action is its completion ask: its work is finished and
+    """A batch member (references/queues-batches-prs.md 6.16) whose only open user action is its completion ask: its work is finished and
     waits for the user's confirmation through the batch's review task."""
     actions = task.get("user_actions", [])
     return bool(task.get("batch") and actions) and all(ua.get("detector") == "task_done" for ua in actions)
@@ -865,7 +866,7 @@ def _held_ids(task):
 
 def _kept_errors(prefix, task, workers_by_id, held):
     """A kept worker is a live session whose latest done is verified and recorded, kept for follow-ups until the
-    task is confirmed (SKILL.md 6.3 step 6)."""
+    task is confirmed (references/turn-end.md 6.3 step 6)."""
     kept = task.get("kept", [])
     if not isinstance(kept, list):
         return [f"{prefix}: kept must be a list of worker ids"]
@@ -1615,7 +1616,7 @@ WAITING_START = {"en": "Waiting task {task_id} can start now: send any message t
 
 COMPLETION_ASK = {"en": "The work is done: check the grounds in 完了報告 and the results, then set this note to done / user",
                   "ja": "作業が完了しました。完了報告の根拠と結果を確認して done / user にしてください"}
-# The completion ask of a batch confirmation task (SKILL.md 6.16); {ids} are the batch members it covers.
+# The completion ask of a batch confirmation task (references/queues-batches-prs.md 6.16); {ids} are the batch members it covers.
 BATCH_CONFIRM_ASK = {"en": "Check the results of {ids} in 完了報告, then set this note to done / user: those tasks become done / user with it",
                      "ja": "{ids} の成果を完了報告で確認して done / user にしてください。これらのタスクもまとめて done / user になります"}
 
@@ -3736,7 +3737,7 @@ def note_props(kind, item, workers_by_id):
     status = derive_status(item, workers_by_id)
     # Completion is the user's to confirm: a finished task is done/user only once confirmed, and a task waiting only
     # for the user to read held results is in progress/user until the user sets done/user. A batch member waiting
-    # only for its confirmation is done/agent: the user confirms it with the batch's review task (SKILL.md 6.16).
+    # only for its confirmation is done/agent: the user confirms it with the batch's review task (references/queues-batches-prs.md 6.16).
     if status == "done":
         return ("done", "user")
     if _awaiting_review(item):
@@ -4290,7 +4291,7 @@ def _resumable_manager(manager):
 def vanished_managers(state, terminals):
     """Handles of the running herdr managers whose terminal is gone from `hc ls --all` (own_terminals) and that can be
     resumed: after a machine or Herdr restart sv.sh resumes them (launch-plan --resume --run). A manager with
-    `resumed_at` already had its resume and is left to the supervisor (SKILL.md 6.12)."""
+    `resumed_at` already had its resume and is left to the supervisor (references/projects.md 6.12)."""
     names = {t.get("name") for t in terminals}
     return [manager_handle(p) for p in _projects(state)
             if (p.get("manager") or {}).get("intended_state") == "running" and _resumable_manager(p["manager"])
@@ -4322,7 +4323,7 @@ def manager_reconcile(manager, rows, events=None):
             if manager.get("observed_state") not in ("terminated", "missing"):
                 decisions.append({"decision": "update", "observed_state": "missing"})
         elif _resumable_manager(manager) and not manager.get("resumed_at"):
-            # A machine or Herdr restart removes the terminal; the conversation is resumed, not replaced (SKILL.md 6.12).
+            # A machine or Herdr restart removes the terminal; the conversation is resumed, not replaced (references/projects.md 6.12).
             decisions.append({"decision": "resume", "session_id": sid})
         else:
             decisions.append({"decision": "missing", "session_id": sid})
@@ -4777,13 +4778,13 @@ def _commit_v3(args, current):
             except StateError as e:
                 problems.append(f"{paths[uid]}: props not written ({e})")
     task_uids = {t.get("uid") for key in ("tasks", "history") for t in view_new.get(key, [])}
-    # A task note created without a task waits for the user to delegate it (a chat request or a proposal, SKILL.md 6.1).
+    # A task note created without a task waits for the user to delegate it (a chat request or a proposal, references/intake-launch.md 6.1).
     loose = sorted(uid for uid, items in ops.items() for o in items
                    if o.get("op") == "create" and o.get("kind") == "task" and uid not in task_uids
                    and (o.get("status"), o.get("assignee")) != ("backlog", "user"))
     if loose:
         raise StateError(f"note {', '.join(loose)}: a task note created without a task must be backlog / user "
-                         "(SKILL.md 6.1, From this chat)")
+                         "(references/intake-launch.md 6.1, From this chat)")
     for uid, ids in id_props(view_new).items():
         if uid in task_uids and after.get(uid):
             ids = dict(ids, subtasks=subtask_progress(after[uid]))
@@ -4804,7 +4805,7 @@ def _commit_v3(args, current):
                   and not any(o.get("op") == "report_set" for o in ops.get(uid, []))]
     if unreported:
         raise StateError(f"the work of {', '.join(sorted(unreported))} is finished: add report_set {{text}} with the grounds "
-                         "for completion to the ops of its note (SKILL.md section 4, Completion report)")
+                         "for completion to the ops of its note (references/state-change-details.md, Completion report)")
     for uid, items in ops_all.items():
         extra = items[len(ops.get(uid, [])):]
         if extra and after.get(uid):
@@ -4817,7 +4818,7 @@ def _commit_v3(args, current):
               if ua_open(ua) and ua["done_marked"] and ua["id"]]
     if marked:
         raise StateError(f"the user checked {UA_DONE_OPTION} on {', '.join(marked)}: ack them (ua_ack) in this candidate "
-                         "(SKILL.md section 5, Done mark)")
+                         "(references/user-actions.md, Done mark)")
     new_seen = {}
     for uid in written:
         values, old, seen = note_values(after[uid]), note_values(base[uid]) if base.get(uid) else None, seen_cmp.get(uid)
@@ -5485,7 +5486,7 @@ def _herdr_target(state, ident):
 
 
 def figures_dir(supervisor_dir, worker_id):
-    """The only folder outside its cwd a worker writes: the images it reports in `figures` (SKILL.md section 4)."""
+    """The only folder outside its cwd a worker writes: the images it reports in `figures` (references/state-change-details.md, Figures)."""
     return os.path.join(os.path.abspath(supervisor_dir), ".supervisor", "figures", worker_id)
 
 
@@ -6168,7 +6169,7 @@ def watch_messages(scan, terminals, notify_address, memo):
 
 
 def pr_comment_targets(view):
-    """(task id, pr url, seen) for each open pr artifact of a task with pr_comment_watch (SKILL.md 6.17)."""
+    """(task id, pr url, seen) for each open pr artifact of a task with pr_comment_watch (references/queues-batches-prs.md 6.17)."""
     out = []
     for task in view.get("tasks", []):
         if not task.get("pr_comment_watch"):

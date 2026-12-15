@@ -10,9 +10,21 @@ THIN = SKILL.parent / "skills" / "session-supervisor" / "SKILL.md"
 # 70,989 characters, were 25,955 tokens), so 40,000 characters stay near
 # 15,000 tokens with a margin for denser text.
 MAX_PART_CHARS = 40_000
+# The whole SKILL.md is read with one Read: 60,000 characters stay near 22,000
+# tokens. Move situational procedures to references/ rather than raising this.
+MAX_SKILL_CHARS = 60_000
 
 
 class SkillMdPartsTest(unittest.TestCase):
+    def test_whole_skill_md_fits_one_read(self):
+        chars = len((SKILL / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertLessEqual(chars, MAX_SKILL_CHARS, f"SKILL.md has {chars} characters")
+
+    def test_every_reference_skill_md_names_exists(self):
+        text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        for name in sorted(set(re.findall(r"\(references/([\w.-]+\.md)\)", text))):
+            self.assertTrue((SKILL / "references" / name).is_file(), f"references/{name} is missing")
+
     def test_every_part_the_thin_skill_allows_fits_one_read(self):
         m = re.search(r"parts of at most (\d+) lines \(`limit: (\d+)`", THIN.read_text(encoding="utf-8"))
         self.assertIsNotNone(m, "the thin skill must state the part size in lines")

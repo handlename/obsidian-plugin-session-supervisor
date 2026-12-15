@@ -1,10 +1,5 @@
 import { Plugin } from "obsidian";
-import {
-	changeStatus,
-	markSupervisedViews,
-	openNote,
-	setTitleAndProject,
-} from "./commands";
+import { changeStatus, openNote, setTitleAndProject } from "./commands";
 import { ExternalFileView, FILE_VIEW } from "./file-view";
 import { HTML_VIEW, HtmlView } from "./html-view";
 import { INFO_VIEW, InfoView } from "./info-view";
@@ -47,14 +42,7 @@ export default class SessionSupervisorPlugin extends Plugin {
 			// Another plugin already opens .html files; explainer links open with it.
 			console.warn("session-supervisor: .html is taken by another plugin", e);
 		}
-		const mark = () => markSupervisedViews(this.app);
-		this.registerEvent(this.app.workspace.on("layout-change", mark));
-		this.registerEvent(this.app.workspace.on("file-open", mark));
-		this.registerEvent(this.app.metadataCache.on("changed", mark));
-		this.app.workspace.onLayoutReady(() => {
-			mark();
-			extractSkill(this);
-		});
+		this.app.workspace.onLayoutReady(() => extractSkill(this));
 	}
 
 	async showInfo() {

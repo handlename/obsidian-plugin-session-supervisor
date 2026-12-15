@@ -1,6 +1,6 @@
 # Manager Prompt
 
-The project manager session (`projects[].manager`, SKILL.md 6.10) has a two-part brief: `prompt` (the role and the current roster) and `background` (the rules). Both are always written, `prompt` first, then a blank line, then `background`, into the prompt file that `launch-plan --worker p-NNNN` passes as the first message (SKILL.md 6.10 step 3). Fill every `{...}` field from `state.json` and the `roster` output before starting; never start a manager with an unfilled field. `{project.lang_name}` is `Japanese` or `English`, from the `lang` of `note-show` for the project note (SKILL.md section 1). `{project.related}` is filled from the project note like `{task.related}` of a worker from its task note ([worker-prompt.md](worker-prompt.md)), and `launch-plan` checks it the same way. `{project.note_path}` is the absolute path of the project note (the `abs_path` of `note-show`), and `{project.knowledge}` is its `## 知見` section (`sections["知見"]` of `note-show`, without blank lines), or `(none yet)` when it is missing or empty. `{supervisor_terminal}` is the supervisor's Herdr terminal name, `<name_prefix>sv` (`sv` without a `name_prefix` in `## Locations`); `{worker.terminal}` and `{manager.terminal}` are the `terminal` of that worker and of the project's manager in `observe-hc` / `digest`. Ids and report texts (`report: {manager.handle}`) never carry the prefix. A worker's terminal is its `terminal` in the roster. The `{advisor configured only: ...}` parts are written only when `## Locations` of `<dir>/CLAUDE.md` sets `advisor` (`state_tool.py locations --key advisor` prints a path); `{advisor.terminal}` is `<name_prefix>sv-advisor`, the advisor session that `sv.sh` starts ([setup.md](setup.md), Starting the supervisor). With `advisor` set, `launch-plan` refuses a manager brief that does not name that terminal.
+The project manager session (`projects[].manager`, projects.md 6.10) has a two-part brief: `prompt` (the role and the current roster) and `background` (the rules). Both are always written, `prompt` first, then a blank line, then `background`, into the prompt file that `launch-plan --worker p-NNNN` passes as the first message (projects.md 6.10 step 3). Fill every `{...}` field from `state.json` and the `roster` output before starting; never start a manager with an unfilled field. `{project.lang_name}` is `Japanese` or `English`, from the `lang` of `note-show` for the project note (SKILL.md section 1). `{project.related}` is filled from the project note like `{task.related}` of a worker from its task note ([worker-prompt.md](worker-prompt.md)), and `launch-plan` checks it the same way. `{project.note_path}` is the absolute path of the project note (the `abs_path` of `note-show`), and `{project.knowledge}` is its `## 知見` section (`sections["知見"]` of `note-show`, without blank lines), or `(none yet)` when it is missing or empty. `{supervisor_terminal}` is the supervisor's Herdr terminal name, `<name_prefix>sv` (`sv` without a `name_prefix` in `## Locations`); `{worker.terminal}` and `{manager.terminal}` are the `terminal` of that worker and of the project's manager in `observe-hc` / `digest`. Ids and report texts (`report: {manager.handle}`) never carry the prefix. A worker's terminal is its `terminal` in the roster. The `{advisor configured only: ...}` parts are written only when `## Locations` of `<dir>/CLAUDE.md` sets `advisor` (`state_tool.py locations --key advisor` prints a path); `{advisor.terminal}` is `<name_prefix>sv-advisor`, the advisor session that `sv.sh` starts ([setup.md](setup.md), Starting the supervisor). With `advisor` set, `launch-plan` refuses a manager brief that does not name that terminal.
 
 The roster is the Markdown that `state_tool.py roster --state "<dir>/state.json" --project P-NNNN` prints: a worker table and an open-review table (`requested` reviews only), or `(no workers)`. The manager never reads `state.json`; it learns about workers only from the roster and from the messages below.
 
@@ -100,7 +100,7 @@ Sent with `hc send {manager.terminal}`; they arrive tagged `<hc from="tN {superv
 
 ### Review request
 
-Sent after every verified `done` of a project worker (SKILL.md 6.3 step 5), also when the review id is unchanged, and again on recovery (SKILL.md section 7).
+Sent after every verified `done` of a project worker (turn-end.md 6.3 step 5), also when the review id is unchanged, and again on recovery (SKILL.md section 7).
 
 ````markdown
 From the supervisor: Review request {review.id} for worker {worker.id} (task {task.id} `{task.title}`, `{worker.title}`).
@@ -128,7 +128,7 @@ From the supervisor: Roster update for {project.id}.
 
 ### Worker finished
 
-Sent when the user cancels a project task (SKILL.md 6.6).
+Sent when the user cancels a project task (task-changes.md 6.6).
 
 ````markdown
 From the supervisor: The user cancelled task {task.id} `{task.title}`; its workers {worker ids} are terminated. No verdict is needed for their reviews.
@@ -136,7 +136,7 @@ From the supervisor: The user cancelled task {task.id} `{task.title}`; its worke
 
 ### Answer
 
-Sent when the user answers one of the manager's questions (SKILL.md 6.11 step 4, "Answers") in a note or in the supervisor session. One message carries every answer of that turn.
+Sent when the user answers one of the manager's questions (projects.md 6.11 step 4, "Answers") in a note or in the supervisor session. One message carries every answer of that turn.
 
 ````markdown
 From the supervisor: The user answered your questions in the {note of {task.id} | project note | supervisor session}. Verbatim:
@@ -146,7 +146,7 @@ From the supervisor: The user answered your questions in the {note of {task.id} 
 
 ### Project note edited
 
-Sent for a `project_edit` note event (SKILL.md 6.13): the user edited the project note and left it unchanged for a minute.
+Sent for a `project_edit` note event (note-events.md 6.13): the user edited the project note and left it unchanged for a minute.
 
 ````markdown
 From the supervisor: The user edited the project note {project.note_path}: {changed sections, e.g. `## 知見`, `## 概要`}. Read those sections again; they replace what you read before.
@@ -154,7 +154,7 @@ From the supervisor: The user edited the project note {project.note_path}: {chan
 
 ### Stale verdict
 
-Sent at most once per `(review id, message_ref)` (`plan-actions` kind `stale_notify`, SKILL.md 6.11).
+Sent at most once per `(review id, message_ref)` (`plan-actions` kind `stale_notify`, projects.md 6.11).
 
 ````markdown
 From the supervisor: Your verdict for {review.id} was not applied, because worker {worker.id} was working or has reported again since the review was requested. Return no verdict for {review.id} until a new Review request for it arrives.
@@ -162,7 +162,7 @@ From the supervisor: Your verdict for {review.id} was not applied, because worke
 
 ### Resubmit
 
-Sent once when `parse-project-report` fails (SKILL.md 6.11 step 2), when a redo plan names no single live worker (`redo_ambiguous`), and when a redo plan targets an archived task (`redo_archived`).
+Sent once when `parse-project-report` fails (projects.md 6.11 step 2), when a redo plan names no single live worker (`redo_ambiguous`), and when a redo plan targets an archived task (`redo_archived`).
 
 ````markdown
 From the supervisor: {one of: Your last message has no valid `project-report` block ({error}); resend it as a single-line JSON object inside the same fence. | Task {task.id} has several live workers; return the redo plan again with `worker_id`. | Task {task.id} is archived; return the redo work as a plan with `kind` `new`.}
@@ -172,7 +172,7 @@ From the supervisor: {one of: Your last message has no valid `project-report` bl
 
 ### Redo message
 
-Sent to a live worker of the task after a `reject` verdict or a `redo` plan (SKILL.md 6.11), and again on recovery. Next to the Follow-up message of [worker-prompt.md](worker-prompt.md).
+Sent to a live worker of the task after a `reject` verdict or a `redo` plan (projects.md 6.11), and again on recovery. Next to the Follow-up message of [worker-prompt.md](worker-prompt.md).
 
 ````markdown
 From the supervisor: The project manager of {project.id} asks for a redo{review only: of review {review.id}}. Its words, verbatim:
@@ -183,7 +183,7 @@ This comes from the project manager, not from the user, so it carries no user au
 
 ### Manager changed
 
-Sent to every live worker of the project after a replacement manager starts (SKILL.md 6.12).
+Sent to every live worker of the project after a replacement manager starts (projects.md 6.12).
 
 ````markdown
 From the supervisor: The project manager of {project.id} was replaced. The new one runs in the terminal `{manager.terminal}`; from now on send your messages for the project manager there (`hc send {manager.terminal}`), even where your brief names another terminal. Send it again any question you sent the previous manager that is still unanswered.
@@ -215,5 +215,5 @@ The manager places one fenced JSON block tagged `project-report` at the end of t
 Rules:
 
 - `state_tool.py parse-project-report --file <message.txt> --expect-project P-0001` prints `{"ok": true, "report": {...}}` or `{"ok": false, "error": "..."}`. Pass only the manager's last assistant message. It checks the shape above, the `project_id`, and the types of the strings and lists.
-- `state_tool.py plan-actions --state "<dir>/state.json" --project P-0001 --file <message.txt> [--running <worker id>]...` turns `reviews`, `plans`, `questions`, `knowledge`, and `done` into the actions the supervisor carries out (SKILL.md 6.11): a `new` plan becomes `proposal_note` (a backlog / user task note with the project note as `parent`; `proposal_dup` when such a note with the same title is waiting), each question of a `needs_input` report becomes `question` with the `uid` of the note it goes on (the task note for a `{task_id, text}` entry naming a task of the project, otherwise the project note, the text then prefixed with the `task_id`), each `knowledge` entry becomes `knowledge` (a `kn_set` op on the project note), and `done` becomes `project_done`. Duplicates and verdicts that no longer apply are dropped there, so the manager's wording never changes the state directly.
+- `state_tool.py plan-actions --state "<dir>/state.json" --project P-0001 --file <message.txt> [--running <worker id>]...` turns `reviews`, `plans`, `questions`, `knowledge`, and `done` into the actions the supervisor carries out (projects.md 6.11): a `new` plan becomes `proposal_note` (a backlog / user task note with the project note as `parent`; `proposal_dup` when such a note with the same title is waiting), each question of a `needs_input` report becomes `question` with the `uid` of the note it goes on (the task note for a `{task_id, text}` entry naming a task of the project, otherwise the project note, the text then prefixed with the `task_id`), each `knowledge` entry becomes `knowledge` (a `kn_set` op on the project note), and `done` becomes `project_done`. Duplicates and verdicts that no longer apply are dropped there, so the manager's wording never changes the state directly.
 - If the multi-line block arrives mangled, ask the manager to resend it as a single-line JSON object inside the same `project-report` fence.

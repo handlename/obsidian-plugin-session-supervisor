@@ -1,6 +1,6 @@
 # Capability check
 
-Section numbers (`section N`, `6.x`) refer to [SKILL.md](../SKILL.md).
+Section numbers (`section N`, `6.x`) refer to [SKILL.md](../SKILL.md), which names the reference that holds each section's full text.
 
 Run at the start of every supervisor session and after every recovery (section 7). The capabilities it checks are the commands in the table of SKILL.md section 2.
 
@@ -28,9 +28,9 @@ Run at the start of every supervisor session and after every recovery (section 7
 
    `ok: N rules` means the rules are usable (`ok: 0 rules` when there is no `## Follow-ups`). On exit 1, tell the user the `error: CLAUDE.md:<line>: ...` lines once and continue: with an invalid section no follow-up is created, and everything else works as usual.
 
-   Check `## Merge-ready` the same way with `validate-merge-ready` (`ok: N repositories`). With an invalid section `sv-watch` judges every PR by the defaults (SKILL.md 6.18).
+   Check `## Merge-ready` the same way with `validate-merge-ready` (`ok: N repositories`). With an invalid section `sv-watch` judges every PR by the defaults (queues-batches-prs.md 6.18).
 
-8. When a task has `pr_comment_watch` (SKILL.md 6.17), check that `gh api user --jq .login` prints the user's login: `sv-watch` needs it to tell the user's comments apart. When it fails, tell the user once that `gh` is not authenticated and that PR comments are not watched until it is.
+8. When a task has `pr_comment_watch` (queues-batches-prs.md 6.17), check that `gh api user --jq .login` prints the user's login: `sv-watch` needs it to tell the user's comments apart. When it fails, tell the user once that `gh` is not authenticated and that PR comments are not watched until it is.
 9. When `python3 "<dir>/.supervisor/state_tool.py" locations --dir "<dir>" --key advisor` prints a path, check `hc get <name_prefix>sv-advisor --json`. When it is missing or finished, tell the user once per supervisor session to start it with `<dir>/sv.sh advisor` (`sv` never starts it). Manager briefs name the advisor all the same ([manager-prompt.md](manager-prompt.md)); a manager's `hc send` to it fails until it runs.
 
 ## Facts

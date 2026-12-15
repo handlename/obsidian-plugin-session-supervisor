@@ -61,7 +61,7 @@ From any Herdr terminal other than `sv`:
 | `chat` | Restarts `sv-chat`. |
 | `advisor` | Restarts `sv-advisor`. |
 
-After Herdr restarts (a machine restart, for example), every terminal with a pane is kept, but its program is replaced by a login shell. `start` and `restart` end such a project manager terminal and resume the manager's conversation in a new one under `sv` (`launch-plan --resume`: `claude --resume <session_id>`, no new prompt). When a manager's terminal is gone altogether (Herdr did not keep it), `start` and `restart` resume its conversation in a new terminal under `sv` the same way; the supervisor does so too when it finds such a manager while running (SKILL.md 6.12). These resumes do not count toward the limit of three replacements. Workers are not resumed: they end, and the supervisor replaces them as usual.
+After Herdr restarts (a machine restart, for example), every terminal with a pane is kept, but its program is replaced by a login shell. `start` and `restart` end such a project manager terminal and resume the manager's conversation in a new one under `sv` (`launch-plan --resume`: `claude --resume <session_id>`, no new prompt). When a manager's terminal is gone altogether (Herdr did not keep it), `start` and `restart` resume its conversation in a new terminal under `sv` the same way; the supervisor does so too when it finds such a manager while running (references/projects.md 6.12). These resumes do not count toward the limit of three replacements. Workers are not resumed: they end, and the supervisor replaces them as usual.
 
 The sessions it starts:
 
@@ -115,4 +115,4 @@ The deterministic parts (validated atomic commits, status derivation, note writi
 python3 -m pytest skill/tests -q  # from the repository root
 ```
 
-See [SKILL.md](SKILL.md) for the full procedure and [references/](references/) for the state schema and the worker, manager, and observer briefs.
+See [SKILL.md](SKILL.md) for the core procedure and [references/](references/) for the detailed procedures it points to (intake, turn-end handling, reconciliation, projects, note events, and the rest of its sections 4 to 8), the state schema, and the worker, manager, and observer briefs.
