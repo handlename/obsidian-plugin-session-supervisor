@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
-# Start, restart, or stop the sessions of this supervisor directory: sv, sv-watch, and sv-chat (each named with the
-# name_prefix of ## Locations in CLAUDE.md, and given a pane in its herdr_space when set).
+# Start, restart, or stop the sessions of this supervisor directory: sv, sv-watch, sv-chat, and sv-advisor when
+# ## Locations sets advisor (each named with the name_prefix of ## Locations in CLAUDE.md, and given a pane in its
+# herdr_space when set).
 # Placed by `state_tool.py setup`, which overwrites a changed copy. Run it from a Herdr terminal other than sv.
 set -eu
 dir=$(cd "$(dirname "$0")" && pwd)
 # An invalid ## Locations stops here, before anything starts under a wrong name.
 p=$(python3 "$dir/.supervisor/state_tool.py" locations --dir "$dir" --key name_prefix)
 space=$(python3 "$dir/.supervisor/state_tool.py" locations --dir "$dir" --key herdr_space)
+advisor=$(python3 "$dir/.supervisor/state_tool.py" locations --dir "$dir" --key advisor)
 shown= first_tab= target=
 
 usage() {
   cat >&2 <<'EOF'
-usage: sv.sh start|restart|stop|chat
-  start    start sv, sv-watch, and sv-chat (sv must not exist; sv-chat only when it does not exist),
+usage: sv.sh start|restart|stop|chat|advisor
+  start    start sv, sv-watch, sv-chat, and sv-advisor (sv must not exist; sv-chat and sv-advisor only when they
+           do not exist, sv-advisor only with advisor in ## Locations),
            resume the project managers a restart left as a shell or removed, and give the live ones a pane
-  restart  end sv-watch and sv, then start them again (sv-chat is left as it is),
+  restart  end sv-watch and sv, then start them again (sv-chat and sv-advisor are left as they are),
            resume the project managers a restart left as a shell or removed, and give the live ones a pane
-  stop     end sv-watch, sv, and sv-chat (workers and managers keep running)
+  stop     end sv-watch, sv, sv-chat, and sv-advisor (workers and managers keep running)
   chat     end sv-chat, then start it again
+  advisor  end sv-advisor, then start it again (needs advisor in ## Locations)
 EOF
   exit 2
 }
@@ -194,6 +198,19 @@ start_chat() {
   keep "${p}sv-chat"
 }
 
+# The advisor session: a new conversation in the advisor directory, with its brief as an appended system prompt so
+# that it survives compaction. An invalid advisor only warns, so that the other sessions still start.
+start_advisor() {
+  [ -n "$advisor" ] || return 0
+  if ! brief=$(python3 "$dir/.supervisor/state_tool.py" advisor-brief --dir "$dir"); then
+    echo "warning: sv-advisor not started; fix advisor in the ## Locations of $dir/CLAUDE.md" >&2
+    return 0
+  fi
+  hc run --bg --no-parent --name "${p}sv-advisor" --cwd "$advisor" env PATH="$PATH" claude --model opus \
+    --permission-mode auto --append-system-prompt "$brief"
+  keep "${p}sv-advisor"
+}
+
 [ $# -eq 1 ] || usage
 case "$1" in
   start)
@@ -205,6 +222,7 @@ case "$1" in
     use_space
     start_sv
     hc get "${p}sv-chat" >/dev/null 2>&1 || start_chat
+    [ -z "$advisor" ] || hc get "${p}sv-advisor" >/dev/null 2>&1 || start_advisor
     keep_managers
     leave_space
     ;;
@@ -216,12 +234,22 @@ case "$1" in
     leave_space
     ;;
   stop)
-    end "${p}sv-watch" "${p}sv" "${p}sv-chat"
+    end "${p}sv-watch" "${p}sv" "${p}sv-chat" "${p}sv-advisor"
     ;;
   chat)
     end "${p}sv-chat"
     use_space
     start_chat
+    leave_space
+    ;;
+  advisor)
+    if [ -z "$advisor" ]; then
+      echo "error: no advisor in the ## Locations of $dir/CLAUDE.md" >&2
+      exit 1
+    fi
+    end "${p}sv-advisor"
+    use_space
+    start_advisor
     leave_space
     ;;
   *) usage ;;

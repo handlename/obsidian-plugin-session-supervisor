@@ -55,10 +55,11 @@ From any Herdr terminal other than `sv`:
 
 | Subcommand | What it does |
 | :--- | :--- |
-| `start` | Starts `sv`, `sv-watch`, and `sv-chat`, and gives each live project manager a pane. |
+| `start` | Starts `sv`, `sv-watch`, `sv-chat`, and `sv-advisor` (when `advisor` is set), and gives each live project manager a pane. |
 | `restart` | Restarts `sv` and `sv-watch` (for example after updating the skill and re-running `setup`, or after a machine restart), and gives each live project manager a pane. |
-| `stop` | Stops `sv`, `sv-watch`, and `sv-chat`. Workers and managers keep running; the next `sv` takes them over. |
+| `stop` | Stops `sv`, `sv-watch`, `sv-chat`, and `sv-advisor`. Workers and managers keep running; the next `sv` takes them over. |
 | `chat` | Restarts `sv-chat`. |
+| `advisor` | Restarts `sv-advisor`. |
 
 After Herdr restarts (a machine restart, for example), every terminal with a pane is kept, but its program is replaced by a login shell. `start` and `restart` end such a project manager terminal and resume the manager's conversation in a new one under `sv` (`launch-plan --resume`: `claude --resume <session_id>`, no new prompt). When a manager's terminal is gone altogether (Herdr did not keep it), `start` and `restart` resume its conversation in a new terminal under `sv` the same way; the supervisor does so too when it finds such a manager while running (references/projects.md 6.12). These resumes do not count toward the limit of three replacements. Workers are not resumed: they end, and the supervisor replaces them as usual.
 
@@ -67,6 +68,7 @@ The sessions it starts:
 *   **`sv`**: the supervisor. It is the single writer of `state.json` and the notes.
 *   **`sv-watch`**: scans the vault every 10 seconds and wakes `sv` when a note changes.
 *   **`sv-chat`**: where you talk in ordinary conversation. It hands your words verbatim to `sv` and shows its answer. Write long instructions here or in notes, not in `sv`, whose input box is shared with `hc` signals.
+*   **`sv-advisor`** (optional): the advisor (ご意見番), started only when `## Locations` sets `advisor: <directory>`. It runs in that directory, holds knowledge across projects, and answers the project managers' questions. It does no work unless the `AGENTS.md` / `CLAUDE.md` of its directory tells it to (for example to keep a wiki up to date from the questions).
 *   **`w-NNNN`** (workers) and **`p-NNNN`** (project managers): started by `sv`.
 
 To run a second supervisor in the same Herdr, set it up in another directory and give it a `name_prefix` in `## Locations` (for example `work-`): all of its terminal names then carry it (`work-sv`, `work-w-0001`, ...), and each supervisor sees and messages only its own terminals. With `herdr_space`, `sv.sh` gives `sv`, `sv-chat`, and the project managers their panes in that Herdr space; a terminal that already has a pane stays where it is until `sv.sh restart` or `sv.sh chat` starts it again.

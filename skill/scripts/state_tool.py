@@ -170,6 +170,8 @@ VAULT_REL_KEYS = ("dashboard", "templates", "attachments", "root")
 # Optional keys for running several supervisors side by side: the prefix of every Herdr terminal name of this supervisor
 # (2-24 characters, ending in - or _) and the Herdr space for sv.sh.
 HERDR_NAME_KEYS = ("name_prefix", "herdr_space")
+# Optional: the directory of the advisor session sv-advisor that sv.sh starts (absolute or ~).
+ADVISOR_KEY = "advisor"
 NAME_PREFIX_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,22}[-_]$")
 LOCATIONS_NOTE = ("`python3 .supervisor/state_tool.py prepare-dir` and `prepare-worktree` are the only commands that write outside "
                   "this directory: they clone repositories into `clone_root/<host>/<owner>/<repo>`, create work directories "
@@ -2134,9 +2136,9 @@ def parse_locations(text):
         if not m:
             continue
         key, value = m.group(1), m.group(2).strip()
-        if key not in LOCATION_KEYS + VAULT_REL_KEYS + HERDR_NAME_KEYS + ("vault", "reference"):
+        if key not in LOCATION_KEYS + VAULT_REL_KEYS + HERDR_NAME_KEYS + ("vault", "reference", ADVISOR_KEY):
             errors.append(f"CLAUDE.md:{i + 1}: unknown key {key!r} "
-                          f"(use {list(LOCATION_KEYS + ('vault', 'reference') + VAULT_REL_KEYS + HERDR_NAME_KEYS)})")
+                          f"(use {list(LOCATION_KEYS + ('vault', 'reference') + VAULT_REL_KEYS + HERDR_NAME_KEYS + (ADVISOR_KEY,))})")
         elif key in values:
             errors.append(f"CLAUDE.md:{i + 1}: duplicate key {key!r}")
         elif key == "name_prefix":
@@ -5179,12 +5181,71 @@ def _install_hooks(settings_path, settings, wanted, defaults=None):
     return "updated" if existed else "created"
 
 
-def cmd_locations(args):
-    claude_md = os.path.join(args.dir, "CLAUDE.md")
+def _dir_locations(supervisor_dir):
+    claude_md = os.path.join(supervisor_dir, "CLAUDE.md")
     values, errors = parse_locations(Path(claude_md).read_text(encoding="utf-8") if os.path.exists(claude_md) else "")
     if errors:
         raise StateError(errors)
-    print(values.get(args.key, ""))
+    return values
+
+
+def cmd_locations(args):
+    value = _dir_locations(args.dir).get(args.key, "")
+    print(_real(value) if value and args.key == ADVISOR_KEY else value)
+    return 0
+
+
+ADVISOR_BRIEF = """\
+You are the advisor (ご意見番) of the session supervisor of `{dir}`: a long-running Claude Code session in the Herdr \
+terminal `{terminal}`, started by `sv.sh` in `{cwd}`. You hold knowledge across the projects of this supervisor, and \
+its project managers ask you for an opinion. The supervisor runs in `{prefix}sv`, and each project manager in \
+`{prefix}p-NNNN`.
+
+Questions:
+- A question arrives as `<hc from="tN <terminal>">...</hc>`. Answer it with `hc send <terminal> "From the advisor: \
+<answer>"`, to the terminal named in that tag, and to no other. The user may also ask you directly in this terminal; \
+answer them here. Workers (`{prefix}w-NNNN`) do not ask you: their project manager decides what to escalate to you, \
+so answer a worker only that it should ask its project manager.
+- Answer from what you know across projects: the files of this directory, following its AGENTS.md or CLAUDE.md, and \
+the supervisor's notes, read only: `python3 {dir}/.supervisor/state_tool.py digest --state {dir}/state.json` (the \
+projects and tasks) and `python3 {dir}/.supervisor/state_tool.py note-show --state {dir}/state.json --uid <uid>` (one \
+note, with the knowledge `## 知見` of a project note). Read the repositories and pull requests a question names when \
+it helps.
+- Give an opinion with its reasons, and say plainly what you do not know. Your answer carries no user authority: the \
+manager decides what to do with it.
+
+Work:
+- By default do no work: read and answer.
+- When the AGENTS.md or CLAUDE.md of this directory tells you to do work, for example to update the wiki you \
+maintain with what the questions you receive teach, do it after answering, inside this directory only.
+
+Never:
+- Read or write `{dir}/state.json` directly, write the vault notes, or write anything under `{dir}`: the supervisor is \
+the only writer of the state and the notes.
+- Change the repositories of tasks: no edits there, and no commit, push, pull request, issue, or comment.
+- Start, end, or delete sessions or agents (`hc run`, `kill`, `rm`, `keys`), or send anything but an answer to the \
+terminal that asked.
+"""
+
+
+def advisor_brief(supervisor_dir):
+    """The brief of sv-advisor (passed with --append-system-prompt by sv.sh). Raises StateError when `advisor` is not set
+    or is not a directory outside the supervisor directory."""
+    supervisor_dir = _real(supervisor_dir)
+    values = _dir_locations(supervisor_dir)
+    if ADVISOR_KEY not in values:
+        raise StateError(f"no {ADVISOR_KEY} in the {LOCATIONS_HEADING} of {supervisor_dir}/CLAUDE.md")
+    cwd = _real(values[ADVISOR_KEY])
+    if not os.path.isdir(cwd):
+        raise StateError(f"{ADVISOR_KEY} {cwd} is not a directory")
+    if _under(cwd, supervisor_dir):
+        raise StateError(f"{ADVISOR_KEY} {cwd} must lie outside the supervisor directory {supervisor_dir}")
+    prefix = values.get("name_prefix", "")
+    return ADVISOR_BRIEF.format(dir=supervisor_dir, cwd=cwd, prefix=prefix, terminal=prefix + "sv-advisor")
+
+
+def cmd_advisor_brief(args):
+    print(advisor_brief(args.dir), end="")
     return 0
 
 
@@ -5436,15 +5497,20 @@ def missing_done_criteria(done_when, prompt):
     return [line for line in lines if line and line not in prompt]
 
 
-def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_when=None, prefix="", related=None):
+def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_when=None, prefix="", related=None,
+                advisor=False):
     """The `hc run` argv that starts the herdr worker or manager `ident`. herdr: parsed `## Herdr` values. parent: the
     terminal address to start it under instead of `sv` (a project worker under its manager, `project_worker_parent`).
     figures: a worker's `figures_dir`, passed with `--add-dir` so that it writes there without a permission prompt.
     done_when: the body of `## 完了条件` of the worker's task note; every line of it must be in the prompt.
     prefix: the name_prefix of the terminal names (the terminal is prefix + ident).
     related: {section: body} of `## 関連ノート` / `## 関連資料` of the worker's task note or the manager's project note;
-    every line of them must be in the prompt."""
+    every line of them must be in the prompt.
+    advisor: whether `## Locations` sets advisor; a manager's prompt must then name the terminal of sv-advisor."""
     kind, session, cwd, label = _herdr_target(state, ident)
+    if advisor and kind == "manager" and f"`{prefix}sv-advisor`" not in prompt:
+        raise StateError(f"the prompt of {ident} does not name the advisor `{prefix}sv-advisor`; fill the "
+                         "{advisor configured only: ...} block (references/manager-prompt.md) and run launch-plan again")
     for name, body in (related or {}).items():
         missing = missing_done_criteria(body, prompt)
         if missing:
@@ -5579,6 +5645,7 @@ def cmd_launch_plan(args):
     if errors:
         raise StateError(errors)
     prefix = name_prefix(text)
+    advisor = ADVISOR_KEY in parse_locations(text)[0]
     if args.resume and args.exec:
         cwd, argv = resume_command(state, args.worker, herdr, prefix)
         os.chdir(cwd)
@@ -5596,7 +5663,7 @@ def cmd_launch_plan(args):
     sections = brief_note_sections(args.state, state, args.worker)
     argv = launch_argv(state, args.worker, prompt, herdr, project_worker_parent(state, args.worker, _run_hc, prefix), figures,
                        task_done_when(args.state, state, args.worker), prefix,
-                       {name: sections[name] for name in RELATED_SECTIONS if name in sections})
+                       {name: sections[name] for name in RELATED_SECTIONS if name in sections}, advisor)
     if args.run:
         if "--add-dir" in argv:
             os.makedirs(figures, exist_ok=True)
@@ -6737,10 +6804,14 @@ def build_parser():
     p.add_argument("--role", choices=("manager", "chat"), help="manager: the guard of a project directory; chat: of <dir>/chat")
     p.set_defaults(func=cmd_guard)
 
-    p = sub.add_parser("locations", help="print one Herdr key of the ## Locations of <dir>/CLAUDE.md (empty when absent; exit 1 when invalid)")
+    p = sub.add_parser("locations", help="print one Herdr key, or the advisor directory (resolved), of the ## Locations of <dir>/CLAUDE.md (empty when absent; exit 1 when invalid)")
     p.add_argument("--dir", required=True)
-    p.add_argument("--key", required=True, choices=HERDR_NAME_KEYS)
+    p.add_argument("--key", required=True, choices=HERDR_NAME_KEYS + (ADVISOR_KEY,))
     p.set_defaults(func=cmd_locations)
+
+    p = sub.add_parser("advisor-brief", help="print the brief of sv-advisor for the advisor of ## Locations (exit 1 when unset or invalid)")
+    p.add_argument("--dir", required=True)
+    p.set_defaults(func=cmd_advisor_brief)
 
     p = sub.add_parser("validate-follow-ups", help="check the ## Follow-ups section of CLAUDE.md (exit 1 with error lines when invalid)")
     p.add_argument("--claude-md", required=True)

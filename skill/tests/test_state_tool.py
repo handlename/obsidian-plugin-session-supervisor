@@ -1875,6 +1875,43 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(bundled, copied)
 
 
+class AdvisorBriefTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.sup, self.adv = self.root / "sup", self.root / "adv"
+        self.sup.mkdir()
+        self.adv.mkdir()
+
+    def write(self, lines):
+        (self.sup / "CLAUDE.md").write_text("## Locations\n" + lines, encoding="utf-8")
+
+    def test_brief_names_the_terminals_and_the_read_commands(self):
+        self.write(f"- name_prefix: work-\n- advisor: {self.adv}\n")
+        brief = st.advisor_brief(str(self.sup))
+        self.assertIn(f"terminal `work-sv-advisor`, started by `sv.sh` in `{self.adv}`", brief)
+        self.assertIn(f"python3 {self.sup}/.supervisor/state_tool.py digest --state {self.sup}/state.json", brief)
+        self.assertIn("Workers (`work-w-NNNN`) do not ask you", brief)
+        self.assertNotRegex(brief, r"\{[a-z_.]+\}")
+
+    def test_advisor_errors(self):
+        self.write("")
+        self.assertRaisesRegex(st.StateError, "no advisor", st.advisor_brief, str(self.sup))
+        self.write(f"- advisor: {self.root / 'missing'}\n")
+        self.assertRaisesRegex(st.StateError, "is not a directory", st.advisor_brief, str(self.sup))
+        self.write(f"- advisor: {self.sup}\n")
+        self.assertRaisesRegex(st.StateError, "outside the supervisor directory", st.advisor_brief, str(self.sup))
+        self.write("- advisor: wiki\n")
+        self.assertRaisesRegex(st.StateError, "advisor must be an absolute path", st.advisor_brief, str(self.sup))
+
+    def test_locations_prints_the_resolved_advisor(self):
+        self.write("- advisor: ~/wiki\n")
+        out = subprocess.run([sys.executable, str(SCRIPT), "locations", "--dir", str(self.sup), "--key", "advisor"],
+                             capture_output=True, text=True, env=dict(os.environ, HOME=str(self.root)))
+        self.assertEqual(out.stdout, f"{self.root / 'wiki'}\n")
+
+
 class LocationsTest(unittest.TestCase):
     def test_parse(self):
         text = "# T\n\n## Locations\n\nprose line\n- clone_root: ~/code\n- work_root: /w <!-- x -->\n\n## Other\n- clone_root: x\n"
@@ -6508,6 +6545,14 @@ class LaunchPlanTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--cwd") + 1], PROJECT_DIR)
         self.assertNotIn("env", argv)
 
+    def test_manager_prompt_names_the_advisor_when_set(self):
+        state = fixture_state()
+        add_project(state)
+        state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
+        with self.assertRaisesRegex(st.StateError, "does not name the advisor `work-sv-advisor`"):
+            st.launch_argv(state, "p-0001", "Review.", {}, prefix="work-", advisor=True)
+        self.assertTrue(st.launch_argv(state, "p-0001", "Ask `work-sv-advisor`.", {}, prefix="work-", advisor=True))
+
     def test_resume_manager_argv(self):
         state = fixture_state()
         add_project(state)
@@ -8312,6 +8357,39 @@ class LauncherPrefixTest(unittest.TestCase):
         self.assertTrue(any(c.startswith("hc run --bg --no-parent --name sv-chat ") for c in calls))
         self.assertFalse(any("tab.close" in c for c in calls))
 
+    def test_advisor_starts_with_its_brief(self):
+        self.fakes()
+        adv = self.target.parent / "adv"
+        adv.mkdir()
+        proc, calls = self.run_sh("start", locations=f"- name_prefix: work-\n- advisor: {adv}\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        i = calls.index("hc get work-sv-advisor")
+        self.assertTrue(calls[i + 1].startswith(f"hc run --bg --no-parent --name work-sv-advisor --cwd {adv} env PATH="))
+        self.assertIn("claude --model opus --permission-mode auto --append-system-prompt You are the advisor", calls[i + 1])
+        self.assertIn("terminal `work-sv-advisor`", calls[i + 1])
+        proc, calls = self.run_sh("stop", locations=f"- advisor: {adv}\n")
+        self.assertEqual(calls[:8], ["hc kill sv-watch", "hc rm sv-watch", "hc kill sv", "hc rm sv", "hc kill sv-chat",
+                                     "hc rm sv-chat", "hc kill sv-advisor", "hc rm sv-advisor"])
+        proc, calls = self.run_sh("advisor", locations=f"- advisor: {adv}\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls[:2], ["hc kill sv-advisor", "hc rm sv-advisor"])
+        self.assertTrue(calls[2].startswith(f"hc run --bg --no-parent --name sv-advisor --cwd {adv} "))
+
+    def test_advisor_unset_or_invalid(self):
+        self.fakes()
+        proc, calls = self.run_sh("start")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(any("sv-advisor" in c for c in calls))
+        proc, calls = self.run_sh("advisor")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("error: no advisor", proc.stderr)
+        self.assertEqual(calls, [])
+        proc, calls = self.run_sh("start", locations=f"- advisor: {self.target / 'chat'}\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("must lie outside the supervisor directory", proc.stderr)
+        self.assertIn("warning: sv-advisor not started", proc.stderr)
+        self.assertFalse(any(c.startswith("hc run") and "sv-advisor" in c for c in calls))
+
     def test_invalid_locations_starts_nothing(self):
         self.fakes()
         proc, calls = self.run_sh("restart", locations="- name_prefix: Work-\n")
@@ -8407,7 +8485,8 @@ class LauncherPrefixTest(unittest.TestCase):
         proc, calls = self.run_sh("stop", locations="- name_prefix: work-\n")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(calls, ["hc kill work-sv-watch", "hc rm work-sv-watch", "hc kill work-sv", "hc rm work-sv",
-                                 "hc kill work-sv-chat", "hc rm work-sv-chat", "hc ls"])
+                                 "hc kill work-sv-chat", "hc rm work-sv-chat", "hc kill work-sv-advisor",
+                                 "hc rm work-sv-advisor", "hc ls"])
 
 if __name__ == "__main__":
     unittest.main()
