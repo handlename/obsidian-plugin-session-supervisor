@@ -1,5 +1,8 @@
 # Session Supervisor
 
+> [!WARNING]
+> This plugin is an alpha version. handlename builds it personally to meet their own needs, so using it as is is not recommended: its behavior, settings, and note format may change without notice.
+
 An Obsidian plugin for the session-supervisor skill, which runs one Claude Code supervisor session that delegates work to worker sessions and tracks every task as a note in the vault.
 
 The plugin:
