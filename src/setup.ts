@@ -1,7 +1,6 @@
 import {
 	type App,
 	FileSystemAdapter,
-	Modal,
 	Notice,
 	normalizePath,
 	Platform,
@@ -9,14 +8,15 @@ import {
 	PluginSettingTab,
 	Setting,
 } from "obsidian";
-import {
-	dashboardNote,
-	defaultDashboard,
-	type RootEntry,
-	rootEntries,
-} from "./dashboard";
+import { dashboardNote, type RootEntry, rootEntries } from "./dashboard";
 import { trackedRoots } from "./project";
-import { runSetup, runSv, type SvCommand } from "./run-setup";
+import {
+	locations,
+	readClaudeMd,
+	runSetup,
+	runSv,
+	type SvCommand,
+} from "./run-setup";
 import { type FolderKey, type SupervisorSettings, setFolder } from "./settings";
 
 /**
@@ -45,80 +45,6 @@ export async function setupRoot(
 		}),
 	);
 	return "created";
-}
-
-class SetupModal extends Modal {
-	private root = "";
-	private templates = "_templates";
-	private dashboard = defaultDashboard("");
-	private dashboardEdited = false;
-
-	onOpen(): void {
-		this.setTitle("Set up a supervisor root");
-		const { contentEl } = this;
-		contentEl.createEl("p", {
-			text: "Enter the values of ## Locations in the supervisor's CLAUDE.md. Run this once per root.",
-		});
-		let dashboardInput: { setValue(v: string): unknown } | undefined;
-		new Setting(contentEl)
-			.setName("Root")
-			.setDesc("Folder of the notes (root). Empty for the vault root.")
-			.addText((t) =>
-				t.setPlaceholder("supervisor/work").onChange((v) => {
-					this.root = v;
-					if (!this.dashboardEdited) {
-						this.dashboard = defaultDashboard(v);
-						dashboardInput?.setValue(this.dashboard);
-					}
-				}),
-			);
-		new Setting(contentEl)
-			.setName("Templates")
-			.setDesc(
-				"Template folder (templates). Its notes are left off the dashboard.",
-			)
-			.addText((t) =>
-				t.setValue(this.templates).onChange((v) => {
-					this.templates = v;
-				}),
-			);
-		new Setting(contentEl)
-			.setName("Dashboard")
-			.setDesc("Dashboard note (dashboard).")
-			.addText((t) => {
-				dashboardInput = t;
-				t.setValue(this.dashboard).onChange((v) => {
-					this.dashboard = v;
-					this.dashboardEdited = true;
-				});
-			});
-		new Setting(contentEl).addButton((b) =>
-			b
-				.setButtonText("Set up")
-				.setCta()
-				.onClick(async () => {
-					if (!this.dashboard.trim()) {
-						new Notice("Enter the dashboard note.");
-						return;
-					}
-					try {
-						const result = await setupRoot(this.app, {
-							root: this.root.trim(),
-							templates: this.templates,
-							dashboard: this.dashboard.trim(),
-						});
-						new Notice(`${result}: ${normalizePath(this.dashboard.trim())}`);
-						this.close();
-					} catch (e) {
-						new Notice(`Setup failed: ${e}`);
-					}
-				}),
-		);
-	}
-
-	onClose(): void {
-		this.contentEl.empty();
-	}
 }
 
 /** The roots of the vault: the dashboard notes it holds and the roots of its tracked notes. */
@@ -154,32 +80,24 @@ export class SetupSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 		containerEl.empty();
 		this.supervisorSetup(containerEl);
-		new Setting(containerEl)
-			.setName("Setup")
-			.setDesc(
-				"Create a root folder and its dashboard note when it is missing. An existing dashboard is left untouched.",
-			)
-			.addButton((b) =>
-				b
-					.setButtonText("Set up")
-					.onClick(() => new SetupModal(this.app).open()),
-			);
 		new Setting(containerEl).setName("Roots").setHeading();
 		const list = containerEl.createDiv();
 		void this.showRoots(list);
 	}
 
-	/** Runs state_tool.py setup of the extracted skill for the supervisor directory, with this vault as its vault. */
+	/** The supervisor directory (state_tool.py setup with this vault as vault) and its sessions (sv.sh); desktop only. */
 	private supervisorSetup(el: HTMLElement): void {
 		const adapter = this.app.vault.adapter;
 		if (!Platform.isDesktopApp || !(adapter instanceof FileSystemAdapter))
 			return;
 		const skill = `${this.host.manifest.dir}/skill/scripts/state_tool.py`;
+		const dir = () => this.host.settings.supervisorDir.trim();
 		let output: HTMLElement | undefined;
+		new Setting(el).setName("Supervisor directory").setHeading();
 		new Setting(el)
-			.setName("Supervisor directory")
+			.setName("Directory")
 			.setDesc(
-				"Run setup of the skill for this directory, with this vault as vault. Run it again after editing ## Locations of its CLAUDE.md: it only adds what is missing and keeps your values.",
+				"Run setup places CLAUDE.md, sv.sh, and the hooks in this directory, with this vault as vault, and creates the root folder and dashboard of its ## Locations. Run it first, and again after editing ## Locations or updating the plugin: it only adds what is missing and keeps your values.",
 			)
 			.addText((t) =>
 				t
@@ -187,6 +105,7 @@ export class SetupSettingTab extends PluginSettingTab {
 					.setValue(this.host.settings.supervisorDir)
 					.onChange(async (v) => {
 						this.host.settings = { ...this.host.settings, supervisorDir: v };
+						refresh();
 						await this.host.saveData({
 							...((await this.host.loadData()) ?? {}),
 							supervisorDir: v,
@@ -195,10 +114,9 @@ export class SetupSettingTab extends PluginSettingTab {
 			)
 			.addButton((b) =>
 				b.setButtonText("Run setup").onClick(async () => {
-					const dir = this.host.settings.supervisorDir.trim();
 					if (!output) return;
 					output.setText("");
-					if (!dir) {
+					if (!dir()) {
 						new Notice("Enter the supervisor directory.");
 						return;
 					}
@@ -211,54 +129,107 @@ export class SetupSettingTab extends PluginSettingTab {
 					b.setDisabled(true);
 					const result = await runSetup(
 						adapter.getFullPath(skill),
-						dir,
+						dir(),
 						adapter.getBasePath(),
 					);
 					b.setDisabled(false);
 					new Notice(result.ok ? "Setup done." : "Setup failed.");
 					output.setText(result.output);
 					output.toggleClass("mod-warning", !result.ok);
+					refresh();
 				}),
 			);
-		const sv = new Setting(el)
+		const info = el.createDiv({ cls: "setting-item-description" });
+
+		new Setting(el)
 			.setName("Supervisor sessions")
 			.setDesc(
-				"Run sv.sh of the supervisor directory. start: start sv, sv-watch, and sv-chat. restart: start sv and sv-watch again. stop: end all three. chat: start sv-chat again. Run setup first to place sv.sh.",
-			);
-		const commands: SvCommand[] = ["start", "restart", "stop", "chat"];
-		const buttons: { setDisabled(disabled: boolean): unknown }[] = [];
-		for (const command of commands)
-			sv.addButton((b) => {
-				buttons.push(b);
-				b.setButtonText(command).onClick(async () => {
-					const dir = this.host.settings.supervisorDir.trim();
-					if (!output) return;
-					output.setText("");
-					if (!dir) {
-						new Notice("Enter the supervisor directory.");
-						return;
-					}
-					if (
-						(command === "restart" || command === "stop") &&
-						!window.confirm(`sv.sh ${command}: end the running sv session?`)
-					)
-						return;
-					// One run at a time: start and stop racing would leave the sessions half started.
-					for (const x of buttons) x.setDisabled(true);
-					let result: Awaited<ReturnType<typeof runSv>>;
-					try {
-						result = await runSv(dir, command);
-					} finally {
-						for (const x of buttons) x.setDisabled(false);
-					}
-					new Notice(
-						result.ok ? `sv.sh ${command} done.` : `sv.sh ${command} failed.`,
-					);
-					output.setText(result.output);
-					output.toggleClass("mod-warning", !result.ok);
-				});
-			});
+				"Start and end the sessions of the directory above in Herdr, with its sv.sh. The Herdr app must be running.",
+			)
+			.setHeading();
+		const sessions = el.createDiv();
 		output = el.createEl("pre", { cls: "sv-setup-output" });
+
+		let busy = false;
+		let buttons: { setDisabled(disabled: boolean): unknown }[] = [];
+		const refresh = () => {
+			const md = dir() ? readClaudeMd(dir()) : undefined;
+			const loc = md === undefined ? undefined : locations(md);
+			info.setText(
+				loc
+					? `Root: ${loc.root || "(vault)"} · name_prefix: ${loc.namePrefix || "(none)"}`
+					: "No CLAUDE.md in this directory yet: run setup first.",
+			);
+			const n = (s: string) => `${loc?.namePrefix ?? ""}${s}`;
+			const rows: [SvCommand, string, string][] = [
+				[
+					"start",
+					"Start",
+					`Start ${n("sv")}, ${n("sv-watch")}, and ${n("sv-chat")}${loc?.advisor ? `, and ${n("sv-advisor")}` : ""}, and resume the project managers. Fails when ${n("sv")} already runs.`,
+				],
+				[
+					"restart",
+					"Restart",
+					`End ${n("sv")} and ${n("sv-watch")} and start them again; the other sessions keep running. Use it after a plugin update.`,
+				],
+				[
+					"stop",
+					"Stop",
+					`End ${n("sv")}, ${n("sv-watch")}, ${n("sv-chat")}, and ${n("sv-advisor")}. Workers and project managers keep running.`,
+				],
+				["chat", "Restart chat", `End ${n("sv-chat")} and start it again.`],
+			];
+			if (loc?.advisor)
+				rows.push([
+					"advisor",
+					"Restart advisor",
+					`End ${n("sv-advisor")} and start it again.`,
+				]);
+			sessions.empty();
+			buttons = [];
+			for (const [command, name, desc] of rows)
+				new Setting(sessions)
+					.setName(name)
+					.setDesc(desc)
+					.addButton((b) => {
+						buttons.push(b);
+						b.setButtonText(name)
+							.setDisabled(busy)
+							.onClick(async () => {
+								if (!output) return;
+								output.setText("");
+								if (!dir()) {
+									new Notice("Enter the supervisor directory.");
+									return;
+								}
+								if (
+									(command === "restart" || command === "stop") &&
+									!window.confirm(
+										`sv.sh ${command}: end the running sv session?`,
+									)
+								)
+									return;
+								// One run at a time: start and stop racing would leave the sessions half started.
+								busy = true;
+								for (const x of buttons) x.setDisabled(true);
+								let result: Awaited<ReturnType<typeof runSv>>;
+								try {
+									result = await runSv(dir(), command);
+								} finally {
+									busy = false;
+									for (const x of buttons) x.setDisabled(false);
+								}
+								new Notice(
+									result.ok
+										? `sv.sh ${command} done.`
+										: `sv.sh ${command} failed.`,
+								);
+								output.setText(result.output);
+								output.toggleClass("mod-warning", !result.ok);
+							});
+					});
+		};
+		refresh();
 	}
 
 	private async showRoots(el: HTMLElement): Promise<void> {

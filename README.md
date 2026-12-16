@@ -8,9 +8,9 @@ The plugin:
 - provides commands to change a note's status, to set its title and project, and to open a project or task note by its ID,
 - shows the active project or task note in a side panel view (command **ノートの情報をサイドパネルに表示**): its ID, title, summary, status, and assignee, and for a task the artifacts of `## 成果物` (selecting a row opens it: a URL in the browser, a Markdown or HTML file inside Obsidian (a file outside the vault in a read-only view, on desktop only), any other file with the system's default app; the work branch and commit rows of older notes are not shown) and the actions of `## アクション` (each showing its ID, assignee, and title; selecting one jumps to it in the note; done actions are collapsed under **完了**),
 - styles the kanban dashboard (`styles.css`),
-- runs `setup` of the skill for a supervisor directory from its settings tab (**Supervisor directory**, desktop only), with the current vault as `vault`,
-- runs `sv.sh start`, `restart`, `stop`, or `chat` of that supervisor directory from its settings tab (**Supervisor sessions**, desktop only; `restart` and `stop` ask first), with `worker_path` of its `CLAUDE.md` as PATH when set, else the login shell's,
-- creates the dashboard from its settings tab (**Setup**),
+- runs `setup` of the skill for a supervisor directory from its settings tab (**Supervisor directory**, desktop only), with the current vault as `vault`, and shows the `root` and `name_prefix` of its `CLAUDE.md`,
+- runs `sv.sh start`, `restart`, `stop`, `chat`, or `advisor` (only with `advisor` in `## Locations`) of that supervisor directory from its settings tab (**Supervisor sessions**, desktop only, with the Herdr app running; `restart` and `stop` ask first), with `worker_path` of its `CLAUDE.md` as PATH when set, else the login shell's,
+- creates the root folder and the dashboard again for each root it finds from its settings tab (**Roots → Re-run**),
 - sets the vault folder of the figures workers report, per root, in its settings tab (**Roots → Figures**; empty uses `attachments` of the supervisor's `CLAUDE.md`),
 - opens the explainer pages (`.html`) workers write inside Obsidian, in a sandboxed view without scripts or external resources, with their vault folder set per root like the figures (**Roots → Explainers**).
 
