@@ -4,7 +4,9 @@ Date: 2026-11-21
 
 ## Status
 
-Accepted
+Superseded
+
+Superseded by [18. Remove the setup modal and leave root setup to Run setup](0018-remove-the-setup-modal-and-leave-root-setup-to-run-setup.md)
 
 ## Context
 

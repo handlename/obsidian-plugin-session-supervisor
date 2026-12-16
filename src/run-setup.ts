@@ -76,12 +76,50 @@ export const runSetup = (script: string, dir: string, vault: string) =>
 		60000,
 	);
 
-export type SvCommand = "start" | "restart" | "stop" | "chat";
+export type SvCommand = "start" | "restart" | "stop" | "chat" | "advisor";
+
+/** `- <key>: <value>` of the section `## <heading>` in the supervisor's CLAUDE.md, when it is set. */
+function sectionValue(
+	claudeMd: string,
+	heading: string,
+	key: string,
+): string | undefined {
+	const section = claudeMd
+		.split(/^## /m)
+		.find((s) => new RegExp(`^${heading}\\s*\\n`).test(s));
+	return (
+		section?.match(new RegExp(`^- ${key}:(.*)$`, "m"))?.[1]?.trim() || undefined
+	);
+}
 
 /** `worker_path` of `## Herdr` in the supervisor's CLAUDE.md, when it is set. */
-export function workerPath(claudeMd: string): string | undefined {
-	const section = claudeMd.split(/^## /m).find((s) => /^Herdr\s*\n/.test(s));
-	return section?.match(/^- worker_path:(.*)$/m)?.[1]?.trim() || undefined;
+export const workerPath = (claudeMd: string) =>
+	sectionValue(claudeMd, "Herdr", "worker_path");
+
+/** The values of `## Locations` the settings tab shows: root ("" for the vault), name_prefix, and advisor. */
+export function locations(claudeMd: string): {
+	root: string;
+	namePrefix: string;
+	advisor?: string;
+} {
+	return {
+		root: sectionValue(claudeMd, "Locations", "root") ?? "",
+		namePrefix: sectionValue(claudeMd, "Locations", "name_prefix") ?? "",
+		advisor: sectionValue(claudeMd, "Locations", "advisor"),
+	};
+}
+
+/** The text of `<dir>/CLAUDE.md`, or undefined when it cannot be read. */
+export function readClaudeMd(dir: string): string | undefined {
+	// biome-ignore lint/style/useNodejsImportProtocol: esbuild keeps only the bare builtin names external
+	const { readFileSync } = require("fs") as typeof import("fs");
+	// biome-ignore lint/style/useNodejsImportProtocol: esbuild keeps only the bare builtin names external
+	const { homedir } = require("os") as typeof import("os");
+	try {
+		return readFileSync(`${expandHome(dir, homedir())}/CLAUDE.md`, "utf8");
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -94,19 +132,15 @@ export async function runSv(
 	command: SvCommand,
 ): Promise<SetupResult> {
 	// biome-ignore lint/style/useNodejsImportProtocol: esbuild keeps only the bare builtin names external
-	const { existsSync, readFileSync } = require("fs") as typeof import("fs");
+	const { existsSync } = require("fs") as typeof import("fs");
 	// biome-ignore lint/style/useNodejsImportProtocol: esbuild keeps only the bare builtin names external
 	const { homedir } = require("os") as typeof import("os");
-	const full = expandHome(dir, homedir());
-	const script = `${full}/sv.sh`;
+	const script = `${expandHome(dir, homedir())}/sv.sh`;
 	if (!existsSync(script))
 		return { ok: false, output: `${script} is missing. Run setup first.` };
-	let path: string | undefined;
-	try {
-		path = workerPath(readFileSync(`${full}/CLAUDE.md`, "utf8"));
-	} catch {
-		// sv.sh reports a missing CLAUDE.md itself.
-	}
+	// sv.sh reports a missing CLAUDE.md itself.
+	const md = readClaudeMd(dir);
+	const path = md === undefined ? undefined : workerPath(md);
 	return svResult(
 		// ponytail: fixed 10-minute cap; sv.sh waits about 20 s for each project manager it resumes.
 		await runWithLoginPath("/bin/bash", [script, command], 600000, path),

@@ -2,6 +2,7 @@ import type { ExecFileException } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
 	expandHome,
+	locations,
 	pathFromEnv,
 	setupResult,
 	svResult,
@@ -66,5 +67,20 @@ describe("run-setup", () => {
 		expect(workerPath(md)).toBe("/a:/b");
 		expect(workerPath("## Herdr\n\n- max_workers: 8\n")).toBeUndefined();
 		expect(workerPath("## Locations\n- worker_path: /x\n")).toBeUndefined();
+	});
+
+	it("reads root, name_prefix, and advisor of ## Locations only", () => {
+		const md =
+			"## Locations\n\n- vault: ~/v\n- root: supervisor/personal\n- name_prefix: personal-\n- advisor: ~/adv\n\n## Herdr\n\n- root: /wrong\n";
+		expect(locations(md)).toEqual({
+			root: "supervisor/personal",
+			namePrefix: "personal-",
+			advisor: "~/adv",
+		});
+		expect(locations("## Locations\n\n- vault: ~/v\n")).toEqual({
+			root: "",
+			namePrefix: "",
+			advisor: undefined,
+		});
 	});
 });
