@@ -43,6 +43,10 @@ Values are absolute paths or start with `~`. `setup` writes the section when it 
 
 `setup` adds missing `## Herdr` keys the same way it adds `## Locations` keys.
 
+## Cloud
+
+An optional `## Cloud` section (`mailbox`, `default_runtime`) lets git workers run as Claude Code cloud sessions. `setup` never writes it; see [cloud-workers.md](cloud-workers.md), Setup.
+
 ## Terminal names and spaces
 
 With a `name_prefix` (for example `work-`), every `hc` terminal of this supervisor carries it: `work-sv`, `work-sv-watch`, `work-sv-chat`, `work-sv-advisor`, workers `work-w-NNNN`, and managers `work-p-NNNN`. Only the Herdr names carry it. The ids and `handle`s in `state.json`, the report texts (`report: w-NNNN`, `report: p-NNNN`), the ids passed to `state_tool.py`, and the `worker: w-NNNN ...` messages of `sv-watch` stay unprefixed.

@@ -177,7 +177,14 @@ LOCATIONS_NOTE = ("`python3 .supervisor/state_tool.py prepare-dir` and `prepare-
                   "this directory: they clone repositories into `clone_root/<host>/<owner>/<repo>`, create work directories "
                   "and project directories (with a guard hook) under `work_root`, and add worker worktrees under "
                   "`worktree_root/<repo>/<slug>`. A missing key uses its default.")
-RUNTIMES = ("herdr",)
+RUNTIMES = ("herdr", "cloud")
+CLOUD_SESSION_RE = re.compile(r"^session_[A-Za-z0-9]+$")
+CLOUD_HEADING = "## Cloud"
+CLOUD_KEYS = ("default_runtime", "mailbox")
+WORKER_RUNTIMES = ("local", "cloud")
+WORKER_RUNTIME_PROP = "worker_runtime"
+MAILBOX_RE = re.compile(r"^https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9-]+$")
+CLOUD_VIEW_RE = re.compile(r"View: (https://claude\.ai/code/(session_[A-Za-z0-9]+))")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 HERDR_HEADING = "## Herdr"
 HERDR_KEYS = ("max_workers", "worker_path")
@@ -1113,15 +1120,20 @@ def _runtime_errors(prefix, obj, handle):
         return [f"{prefix}: runtime must be one of {list(RUNTIMES)}, got {runtime!r}"]
     errors = []
     sid = obj.get("session_id")
-    if sid is not None and not (isinstance(sid, str) and UUID_RE.match(sid)):
+    if runtime == "cloud":
+        if sid is not None and not (isinstance(sid, str) and CLOUD_SESSION_RE.match(sid)):
+            errors.append(f"{prefix}: a cloud session_id must be session_<id> or null, got {sid!r}")
+    elif sid is not None and not (isinstance(sid, str) and UUID_RE.match(sid)):
         errors.append(f"{prefix}: a herdr session_id must be a lowercase uuid or null, got {sid!r}")
     if obj.get("handle") != handle:
-        errors.append(f"{prefix}: a herdr handle must be {handle!r}, got {obj.get('handle')!r}")
+        errors.append(f"{prefix}: a {runtime} handle must be {handle!r}, got {obj.get('handle')!r}")
     return errors
 
 
 def _manager_shape_errors(prefix, m, project_id=None):
     errors = _runtime_errors(f"{prefix}: manager", m, manager_handle({"id": project_id, "manager": m}))
+    if m.get("runtime") == "cloud":
+        errors.append(f"{prefix}: manager: a manager runs only in Herdr (runtime 'herdr')")
     for key in ("session_id", "started_by", "handle", "observed_at", "resumed_at"):
         if m.get(key) is not None and not isinstance(m[key], str):
             errors.append(f"{prefix}: manager.{key} must be a string or null")
@@ -1353,6 +1365,8 @@ def validate(state, relief=None):
                 errors.append(f"{prefix}: invalid {key} {w.get(key)!r}")
         if "interactive" in w and w["interactive"] is not True:
             errors.append(f"{prefix}: interactive must be true when present")
+        if w.get("runtime") == "cloud" and (w.get("kind") != "git" or w.get("interactive")):
+            errors.append(f"{prefix}: a cloud worker must be a git worker and not interactive")
         if not w.get("cwd") or not os.path.isabs(os.path.expanduser(w["cwd"])):
             errors.append(f"{prefix}: cwd must be an absolute path")
             continue
@@ -1843,7 +1857,8 @@ def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
     for t in state.get("tasks", []):
         ws = "; ".join(
             f"{wid} {workers_by_id.get(wid, {}).get('session_id')} {workers_by_id.get(wid, {}).get('observed_state')}"
-            + (f" terminal {prefix}{workers_by_id[wid]['handle']}" if prefix is not None and workers_by_id.get(wid, {}).get("handle") else "")
+            + (f" terminal {prefix}{workers_by_id[wid]['handle']}" if prefix is not None and workers_by_id.get(wid, {}).get("handle")
+               and workers_by_id[wid].get("runtime") != "cloud" else "")
             for wid in t.get("worker_ids", [])
         )
         project = f"[{t['project_id']}] " if t.get("project_id") else ""
@@ -2238,6 +2253,64 @@ def parse_herdr(text):
         else:
             values[key] = int(value) if key == "max_workers" else value
     return ({}, errors) if errors else (values, [])
+
+
+def parse_cloud(text):
+    """Parse the `## Cloud` section of CLAUDE.md (references/cloud-workers.md). Returns (values, errors)."""
+    lines = _strip_ignored(text.splitlines())
+    heads = _section_heads(lines, CLOUD_HEADING)
+    if not heads:
+        return {}, []
+    if len(heads) > 1:
+        return {}, [f"CLAUDE.md:{i + 1}: duplicate '{CLOUD_HEADING}' heading" for i in heads[1:]]
+    values, errors = {}, []
+    for i in range(heads[0] + 1, _section_end(lines, heads[0])):
+        m = re.match(r"^- ([A-Za-z_]+):(.*)$", lines[i].rstrip())
+        if not m:
+            continue
+        key, value = m.group(1), m.group(2).strip()
+        if key not in CLOUD_KEYS:
+            errors.append(f"CLAUDE.md:{i + 1}: unknown key {key!r} (use {list(CLOUD_KEYS)})")
+        elif key in values:
+            errors.append(f"CLAUDE.md:{i + 1}: duplicate key {key!r}")
+        elif key == "default_runtime" and value not in WORKER_RUNTIMES:
+            errors.append(f"CLAUDE.md:{i + 1}: default_runtime must be one of {list(WORKER_RUNTIMES)}, got {value!r}")
+        elif key == "mailbox" and not MAILBOX_RE.match(value):
+            errors.append(f"CLAUDE.md:{i + 1}: mailbox must be an artifact URL https://claude.ai/artifact/<id>, got {value!r}")
+        else:
+            values[key] = value
+    return ({}, errors) if errors else (values, [])
+
+
+def _github_origin(cwd):
+    """Whether the git repository at cwd has its origin on github.com."""
+    proc = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True)
+    return proc.returncode == 0 and "github.com" in proc.stdout
+
+
+def worker_runtime(state, notes, task_id, cloud, cwd=None, github=_github_origin):
+    """{runtime, source} of a new worker of task_id: the `worker_runtime` property of the task note, else of its project
+    note, else `default_runtime` of `## Cloud`, else local. notes maps uid to note text. With cwd, a cloud answer
+    becomes local unless cwd is a git repository on github.com (cloud sessions clone from GitHub)."""
+    task = next((t for t in state.get("tasks", []) if t.get("id") == task_id), None)
+    if task is None:
+        raise StateError(f"{task_id} is not a live task")
+    project = next((p for p in _projects(state) if p.get("id") == task.get("project_id")), None)
+    runtime, source = "local", "default"
+    for item, name in ((task, "task"), (project, "project")):
+        value = parse_frontmatter(notes.get((item or {}).get("uid"), ""))[0].get(WORKER_RUNTIME_PROP)
+        if value is not None:
+            if value not in WORKER_RUNTIMES:
+                raise StateError(f"{WORKER_RUNTIME_PROP} of the {name} note of {task_id} must be one of "
+                                 f"{list(WORKER_RUNTIMES)}, got {value!r}")
+            runtime, source = value, name
+            break
+    else:
+        if cloud.get("default_runtime"):
+            runtime, source = cloud["default_runtime"], "supervisor"
+    if runtime == "cloud" and cwd is not None and not github(cwd):
+        return {"runtime": "local", "source": source, "reason": f"{cwd} is not a git repository with its origin on github.com"}
+    return {"runtime": runtime, "source": source}
 
 
 def default_herdr(env_path, shims_dir):
@@ -4224,7 +4297,7 @@ def roster(state, project_id, prefix=""):
             lines.append("| " + " | ".join(_cell(v) for v in (
                 w["id"], w["task_id"], tasks[w["task_id"]].get("title"), w.get("title"), w.get("cwd"), w.get("session_id"),
                 w.get("observed_state"), (w.get("last_report") or {}).get("status"), rv,
-                prefix + w["handle"] if w.get("handle") else "")) + " |")
+                prefix + w["handle"] if w.get("handle") and w.get("runtime") != "cloud" else "")) + " |")
     lines += ["", "### Open reviews", ""]
     open_reviews = [w for w in workers if (w.get("review") or {}).get("state") == "requested" and not w.get("replaced_by")
                     and not tasks[w["task_id"]].get("cancel")]
@@ -5511,12 +5584,7 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
     if advisor and kind == "manager" and f"`{prefix}sv-advisor`" not in prompt:
         raise StateError(f"the prompt of {ident} does not name the advisor `{prefix}sv-advisor`; fill the "
                          "{advisor configured only: ...} block (references/manager-prompt.md) and run launch-plan again")
-    for name, body in (related or {}).items():
-        missing = missing_done_criteria(body, prompt)
-        if missing:
-            raise StateError([f"the prompt of {ident} lacks these lines of `## {name}` of its note; put the section's body "
-                              "under the related context block (references/worker-prompt.md, manager-prompt.md) and run "
-                              "launch-plan again:"] + [f"  {line}" for line in missing])
+    _check_related(ident, prompt, related)
     if session.get("runtime") != "herdr" or session.get("handle") != ident:
         raise StateError(f"{ident} must have runtime 'herdr' and handle {ident!r} in the state before launch")
     sid = session.get("session_id")
@@ -5535,17 +5603,7 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
                    and w.get("observed_state") not in ("terminated", "missing") and w.get("id") not in kept]
         if len(running) >= limit:
             raise StateError(f"max_workers {limit} reached ({', '.join(running)}); start {ident} after one finishes")
-        task_id = session.get("task_id")
-        if any(t.get("id") == task_id and t.get("after") for t in state.get("tasks", [])):
-            serial = serial_status(state, task_id)
-            if not serial["ready"]:
-                raise StateError(f"{task_id} runs after {serial['waiting_for']} (serial queue); start {ident} once "
-                                 f"{serial['waiting_for']} has finished its work")
-        missing = missing_done_criteria(done_when, prompt)
-        if missing:
-            raise StateError([f"the prompt of {ident} lacks these lines of `## 完了条件` of the {task_id} note; put the "
-                              "section's body under \"Done when:\" (references/worker-prompt.md) and run launch-plan again:"]
-                             + [f"  {line}" for line in missing])
+        _check_worker_start(state, ident, session, prompt, done_when)
     argv = ["hc", "run", "--bg", "--json", "--name", prefix + ident, "--cwd", cwd, "--label", f"sv={kind}", "--label", label,
             "--outlive-parent"]
     if parent:
@@ -5562,6 +5620,112 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
     # The prompt goes last: a variadic option right before it would take it as a value.
     argv += ["--permission-mode", "auto", "-n", session.get("title") or ident, REPORT_TOOL.format(prefix), prompt]
     return argv
+
+
+def _check_related(ident, prompt, related):
+    for name, body in (related or {}).items():
+        missing = missing_done_criteria(body, prompt)
+        if missing:
+            raise StateError([f"the prompt of {ident} lacks these lines of `## {name}` of its note; put the section's body "
+                              "under the related context block (references/worker-prompt.md, manager-prompt.md) and run "
+                              "launch-plan again:"] + [f"  {line}" for line in missing])
+
+
+def _check_worker_start(state, ident, session, prompt, done_when):
+    """The serial queue and `## 完了条件` checks of a worker start, whatever its runtime."""
+    task_id = session.get("task_id")
+    if any(t.get("id") == task_id and t.get("after") for t in state.get("tasks", [])):
+        serial = serial_status(state, task_id)
+        if not serial["ready"]:
+            raise StateError(f"{task_id} runs after {serial['waiting_for']} (serial queue); start {ident} once "
+                             f"{serial['waiting_for']} has finished its work")
+    missing = missing_done_criteria(done_when, prompt)
+    if missing:
+        raise StateError([f"the prompt of {ident} lacks these lines of `## 完了条件` of the {task_id} note; put the "
+                          "section's body under \"Done when:\" (references/worker-prompt.md) and run launch-plan again:"]
+                         + [f"  {line}" for line in missing])
+
+
+def cloud_launch_argv(state, ident, prompt, cloud, done_when=None, related=None):
+    """The argv that creates the cloud session of worker `ident` (references/cloud-workers.md), run in its worktree.
+    cloud: parsed `## Cloud` values; the prompt must name their mailbox, where the worker writes its reports."""
+    kind, session, cwd, _ = _herdr_target(state, ident)
+    if kind != "worker" or session.get("runtime") != "cloud" or session.get("handle") != ident:
+        raise StateError(f"{ident} must be a worker with runtime 'cloud' and handle {ident!r} in the state before launch")
+    if session.get("session_id") is not None:
+        raise StateError(f"{ident} already has the cloud session {session['session_id']}; send it a message with cloud-send")
+    if session.get("kind") != "git" or not cwd or not os.path.isabs(cwd):
+        raise StateError(f"{ident} has no absolute worktree_path (run prepare-worktree first)")
+    mailbox = cloud.get("mailbox")
+    if not mailbox:
+        raise StateError("`## Cloud` of CLAUDE.md has no mailbox (references/cloud-workers.md, Setup)")
+    if mailbox not in prompt:
+        raise StateError(f"the prompt of {ident} does not name the mailbox {mailbox}; fill the cloud brief "
+                         "(references/cloud-workers.md) and run launch-plan again")
+    if not prompt.strip():
+        raise StateError("the prompt is empty")
+    _check_related(ident, prompt, related)
+    _check_worker_start(state, ident, session, prompt, done_when)
+    # --cloud takes the prompt as its value; auto mode keeps the session from stopping at a prompt for its mailbox write.
+    argv = ["claude", "--cloud", prompt, "-n", session.get("title") or ident, "--permission-mode", "auto"]
+    if session.get("model"):
+        argv += ["--model", session["model"]]
+    return argv
+
+
+def _strip_escapes(text):
+    """text without terminal escapes: CSI sequences and OSC ones such as hyperlinks."""
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", text)
+
+
+def parse_cloud_created(output):
+    """{session_id, url} from what `claude --cloud` printed (terminal escapes included), or None."""
+    m = CLOUD_VIEW_RE.search(_strip_escapes(output))
+    return {"session_id": m.group(2), "url": m.group(1)} if m else None
+
+
+def run_in_pty(argv, cwd, timeout=180):
+    """(exit status, output) of argv run on a pseudo-terminal: `claude --cloud` refuses to create a session without one."""
+    import pty
+    import select
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.chdir(cwd)
+            os.execvp(argv[0], argv)
+        except OSError as e:
+            os.write(2, f"cannot run {argv[0]} in {cwd}: {e}\n".encode())
+        os._exit(127)
+    chunks, deadline = [], time.time() + timeout
+    try:
+        while time.time() < deadline:
+            ready, _, _ = select.select([fd], [], [], 1)
+            if not ready:
+                continue
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            chunks.append(data)
+    finally:
+        os.close(fd)
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if not done:
+        os.kill(pid, 15)
+        _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status), b"".join(chunks).decode("utf-8", "replace")
+
+
+def cloud_send_argv(state, ident, message):
+    _, session, _, _ = _herdr_target(state, ident)
+    sid = session.get("session_id")
+    if session.get("runtime") != "cloud" or not (isinstance(sid, str) and CLOUD_SESSION_RE.match(sid)):
+        raise StateError(f"{ident} is not a cloud worker with a session_id")
+    if not message.strip():
+        raise StateError("the message is empty")
+    return ["claude", "-p", "--cloud", sid, "--output-format", "json"]
 
 
 def resume_command(state, ident, herdr, prefix=""):
@@ -5637,10 +5801,23 @@ def task_done_when(state_path, state, ident):
     return parse_sections(parse_frontmatter(texts[uids[task["uid"]][0]])[1]).get(DONE_WHEN_SECTION)
 
 
+def _cloud_config(text):
+    cloud, errors = parse_cloud(text)
+    if errors:
+        raise StateError(errors)
+    return cloud
+
+
+def _is_cloud_worker(state, ident):
+    return any(w.get("id") == ident and w.get("runtime") == "cloud" for w in state.get("workers", []))
+
+
 def cmd_launch_plan(args):
     state = _read_json(args.state)
     _require_v3(state, args.state)
     text = Path(args.claude_md).read_text(encoding="utf-8") if os.path.exists(args.claude_md) else ""
+    if _is_cloud_worker(state, args.worker) and not args.resume:
+        return _launch_cloud(args, state, _cloud_config(text))
     herdr, errors = parse_herdr(text)
     if errors:
         raise StateError(errors)
@@ -5670,6 +5847,46 @@ def cmd_launch_plan(args):
         # Run here so the prompt never becomes Bash text, which the guard would scan for blocked commands.
         return subprocess.run(argv).returncode
     print(json.dumps({"argv": argv}, ensure_ascii=False))
+    return 0
+
+
+def _launch_cloud(args, state, cloud):
+    if not args.prompt_file:
+        raise StateError("--prompt-file is required")
+    prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+    sections = brief_note_sections(args.state, state, args.worker)
+    argv = cloud_launch_argv(state, args.worker, prompt, cloud, task_done_when(args.state, state, args.worker),
+                             {name: sections[name] for name in RELATED_SECTIONS if name in sections})
+    cwd = _herdr_target(state, args.worker)[2]
+    if not args.run:
+        print(json.dumps({"cwd": cwd, "argv": argv}, ensure_ascii=False))
+        return 0
+    code, output = run_in_pty(argv, cwd)
+    created = parse_cloud_created(output)
+    if created is None:
+        raise StateError([f"claude --cloud exited with {code} without a session URL; its output:"]
+                         + [f"  {line}" for line in _strip_escapes(output).splitlines() if line.strip()])
+    print(json.dumps(created, ensure_ascii=False))
+    return 0
+
+
+def cmd_cloud_send(args):
+    state = _read_json(args.state)
+    _require_v3(state, args.state)
+    message = Path(args.message_file).read_text(encoding="utf-8")
+    # On stdin, so that a message starting with "-" is never read as an option.
+    proc = subprocess.run(cloud_send_argv(state, args.worker, message), input=message, capture_output=True, text=True)
+    print((proc.stdout or proc.stderr).strip())
+    return proc.returncode
+
+
+def cmd_worker_runtime(args):
+    state = _read_json(args.state)
+    _require_v3(state, args.state)
+    text = Path(args.claude_md).read_text(encoding="utf-8") if os.path.exists(args.claude_md) else ""
+    _, texts, uids = _vault_index(args.state)
+    notes = {uid: texts[paths[0]] for uid, paths in uids.items()}
+    print(json.dumps(worker_runtime(state, notes, args.task, _cloud_config(text), args.cwd), ensure_ascii=False))
     return 0
 
 
@@ -6860,7 +7077,7 @@ def build_parser():
     p.add_argument("--path", required=True)
     p.set_defaults(func=cmd_remove_worktree)
 
-    p = sub.add_parser("launch-plan", help="print (or with --run, run) the hc run argv that starts a herdr worker or manager")
+    p = sub.add_parser("launch-plan", help="print (or with --run, run) the argv that starts a herdr worker or manager, or a cloud worker")
     p.add_argument("--state", required=True)
     p.add_argument("--claude-md", required=True)
     p.add_argument("--worker", required=True, help="a worker id (w-0123) or a manager handle (p-0006)")
@@ -6872,6 +7089,19 @@ def build_parser():
                    help="with --resume: replace this process with the manager's claude --resume in its cwd (run in the "
                         "manager's own terminal, so that it keeps its address)")
     p.set_defaults(func=cmd_launch_plan)
+
+    p = sub.add_parser("worker-runtime", help="print where a new worker of a task runs: local (Herdr) or cloud")
+    p.add_argument("--state", required=True)
+    p.add_argument("--claude-md", required=True)
+    p.add_argument("--task", required=True)
+    p.add_argument("--cwd", help="the repository the worker works in: cloud needs its origin on github.com")
+    p.set_defaults(func=cmd_worker_runtime)
+
+    p = sub.add_parser("cloud-send", help="queue a message into the cloud session of a cloud worker")
+    p.add_argument("--state", required=True)
+    p.add_argument("--worker", required=True)
+    p.add_argument("--message-file", required=True)
+    p.set_defaults(func=cmd_cloud_send)
 
     p = sub.add_parser("last-message", help="write the last assistant message of a herdr worker or manager from its transcript")
     p.add_argument("--state", required=True)

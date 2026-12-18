@@ -60,6 +60,7 @@ The full text of SKILL.md 6.1 (Task intake), 6.2 (Launch), 6.2.1 (Worker model),
 
 Start in any turn: the user's chat, a signal, a `sv-watch` message, or a `/loop` turn. Start only what the rules of SKILL.md and its references put at `queued`, never a worker of a queued task whose predecessor has not finished its work (6.15), and never a worker or manager of a task or project with `user_hold` (paused, or invalid values) or `artifacts_quarantine`; `commit` offers no waiting-start action for them either.
 
+0. Git: run `worker-runtime` for the task and the repository ([cloud-workers.md](cloud-workers.md), Choosing the runtime). When it prints `cloud` for a worker that may run in the cloud, follow cloud-workers.md, Start, instead of steps 3 to 5 below (step 2 still creates the worktree).
 1. Non-git: check the directory first. It is busy when an occupying worker's `cwd` is the same directory, an ancestor, or a descendant. If it prints busy, do not start; the task derives as `waiting`.
 
    ```bash

@@ -10,7 +10,7 @@ Result text: a report's `result` (any status, any task) is what the worker wants
 
 Called only with workers that reconciliation (6.4) found changed; on a signal (a worker's `<hc from="tN w-NNNN">report: ...</hc>`, an `hc` note about a blocked or exited child, or a `sv-watch` `worker:` message), run 6.4 first and let it hand workers here. The signal's text is only a cue; the report is read from the session itself. 6.3 never calls 6.4. For each such worker:
 
-1. Read the worker's latest message (section 2) into `<dir>/.supervisor/last-message.txt`. If its `message_ref` equals `last_report.message_ref`, the turn is already processed; stop. Otherwise parse it:
+1. Read the worker's latest message (section 2; for a cloud worker, its newest mailbox document, [cloud-workers.md](cloud-workers.md), Mailbox poll) into `<dir>/.supervisor/last-message.txt`. If its `message_ref` equals `last_report.message_ref`, the turn is already processed; stop. Otherwise parse it:
 
    ```bash
    python3 "<dir>/.supervisor/state_tool.py" parse-report --file "<dir>/.supervisor/last-message.txt" --expect-task T-0003 --expect-worker w-0004

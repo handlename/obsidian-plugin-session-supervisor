@@ -8643,3 +8643,112 @@ class WorkBranchTest(unittest.TestCase):
         task["branches"] = []
         self.assertEqual(st.artifact_needs(task, cand["workers"], []),
                          ["w-0020 の完了の記録(commit の成果物)", "UA-0100 の対象 w-0020 の branch claude/license-x1 の記録"])
+
+
+MAILBOX = "https://claude.ai/artifact/DVYjKi7G6EXYPpCm4aFPiu"
+
+
+def cloud_worker(state, task_id="T-0030", worker_id="w-0030", **kw):
+    w = herdr_worker(state, task_id, worker_id, **kw)
+    w.update(runtime="cloud", session_id=None)
+    return w
+
+
+class CloudWorkerTest(unittest.TestCase):
+    """Workers that run as Claude Code cloud sessions (references/cloud-workers.md)."""
+
+    def test_validate_cloud_worker(self):
+        state = fixture_state()
+        w = cloud_worker(state)
+        self.assertEqual(st.validate(state), [])
+        w["session_id"] = "session_01FMiSgURUpp5pYaFFJQJR8w"
+        self.assertEqual(st.validate(state), [])
+        w["session_id"] = SID
+        self.assertTrue(any("cloud session_id" in e for e in st.validate(state)))
+        w.update(session_id=None, interactive=True)
+        self.assertTrue(any("cloud worker" in e for e in st.validate(state)))
+
+    def test_manager_cannot_be_cloud(self):
+        state = fixture_state()
+        add_project(state)
+        state["projects"][0]["manager"].update(runtime="cloud", session_id=None, handle="p-0001")
+        self.assertTrue(any("only in Herdr" in e for e in st.validate(state)))
+
+    def test_parse_cloud(self):
+        text = f"# x\n\n## Cloud\n\n- default_runtime: cloud\n- mailbox: {MAILBOX}\n"
+        self.assertEqual(st.parse_cloud(text), ({"default_runtime": "cloud", "mailbox": MAILBOX}, []))
+        self.assertEqual(st.parse_cloud("# x\n"), ({}, []))
+        for bad in ("- default_runtime: herdr", "- mailbox: https://example.com/a", "- other: 1"):
+            self.assertTrue(st.parse_cloud(f"## Cloud\n{bad}\n")[1], bad)
+
+    def runtime(self, task_prop=None, project_prop=None, cloud=None, **kw):
+        state = fixture_state()
+        git_task(state, "T-0030", "w-0030")
+        task = find(state["tasks"], "T-0030")
+        add_project(state)
+        task.update(uid="202612180001", project_id="P-0001")
+        state["projects"][0]["uid"] = "202612180002"
+        fm = lambda v: f"---\nworker_runtime: {v}\n---\n" if v else "---\ntitle: x\n---\n"
+        notes = {"202612180001": fm(task_prop), "202612180002": fm(project_prop)}
+        return st.worker_runtime(state, notes, "T-0030", cloud or {}, **kw)
+
+    def test_runtime_precedence_task_project_supervisor(self):
+        self.assertEqual(self.runtime(), {"runtime": "local", "source": "default"})
+        self.assertEqual(self.runtime(cloud={"default_runtime": "cloud"}), {"runtime": "cloud", "source": "supervisor"})
+        self.assertEqual(self.runtime(project_prop="local", cloud={"default_runtime": "cloud"}),
+                         {"runtime": "local", "source": "project"})
+        self.assertEqual(self.runtime("cloud", "local"), {"runtime": "cloud", "source": "task"})
+        with self.assertRaisesRegex(st.StateError, "worker_runtime"):
+            self.runtime("remote")
+
+    def test_runtime_falls_back_to_local_off_github(self):
+        got = self.runtime("cloud", cwd="/repo", github=lambda cwd: False)
+        self.assertEqual((got["runtime"], got["source"]), ("local", "task"))
+        self.assertIn("github.com", got["reason"])
+        self.assertEqual(self.runtime("cloud", cwd="/repo", github=lambda cwd: True)["runtime"], "cloud")
+
+    def test_launch_argv(self):
+        state = fixture_state()
+        cloud_worker(state)
+        prompt = f"Fix it. Report to {MAILBOX}."
+        argv = st.cloud_launch_argv(state, "w-0030", prompt, {"mailbox": MAILBOX})
+        self.assertEqual(argv, ["claude", "--cloud", prompt, "-n", "T-0030|w-0030 fix it", "--permission-mode", "auto",
+                                "--model", "sonnet"])
+        with self.assertRaisesRegex(st.StateError, "mailbox"):
+            st.cloud_launch_argv(state, "w-0030", "Fix it.", {"mailbox": MAILBOX})
+        with self.assertRaisesRegex(st.StateError, "no mailbox"):
+            st.cloud_launch_argv(state, "w-0030", prompt, {})
+        with self.assertRaisesRegex(st.StateError, "完了条件"):
+            st.cloud_launch_argv(state, "w-0030", prompt, {"mailbox": MAILBOX}, done_when="- tests pass")
+        find(state["workers"], "w-0030")["session_id"] = "session_01abc"
+        with self.assertRaisesRegex(st.StateError, "already has"):
+            st.cloud_launch_argv(state, "w-0030", prompt, {"mailbox": MAILBOX})
+        herdr_worker(state, "T-0031", "w-0031")
+        with self.assertRaisesRegex(st.StateError, "runtime 'cloud'"):
+            st.cloud_launch_argv(state, "w-0031", prompt, {"mailbox": MAILBOX})
+
+    def test_parse_created_output(self):
+        out = ("\x1b[?25lCreated cloud session: T-0030 fix\r\n"
+               "View: https://claude.ai/code/session_01FMiSgURUpp5pYaFFJQJR8w?from=cli&m=0\r\n"
+               "Resume with: claude --teleport session_01FMiSgURUpp5pYaFFJQJR8w\r\n")
+        self.assertEqual(st.parse_cloud_created(out), {
+            "session_id": "session_01FMiSgURUpp5pYaFFJQJR8w",
+            "url": "https://claude.ai/code/session_01FMiSgURUpp5pYaFFJQJR8w"})
+        self.assertIsNone(st.parse_cloud_created("Error: --cloud requires an interactive terminal."))
+        linked = ("View: \x1b]8;;https://claude.ai/code/session_01abc\x1b\\https://claude.ai/code/session_01abc"
+                  "\x1b]8;;\x1b\\\r\n")
+        self.assertEqual(st.parse_cloud_created(linked)["session_id"], "session_01abc")
+
+    def test_run_in_pty_gives_a_terminal(self):
+        code, out = st.run_in_pty([sys.executable, "-c", "import sys; print('tty' if sys.stdout.isatty() else 'pipe')"],
+                                  tempfile.gettempdir(), timeout=30)
+        self.assertEqual((code, out.strip()), (0, "tty"))
+
+    def test_send_argv(self):
+        state = fixture_state()
+        w = cloud_worker(state)
+        with self.assertRaisesRegex(st.StateError, "session_id"):
+            st.cloud_send_argv(state, "w-0030", "hi")
+        w["session_id"] = "session_01abc"
+        self.assertEqual(st.cloud_send_argv(state, "w-0030", "hi"),
+                         ["claude", "-p", "--cloud", "session_01abc", "--output-format", "json"])
