@@ -40,14 +40,14 @@ Choosing to run a task's worker in the cloud is the user's consent to push its w
 
 ## Brief
 
-Fill [worker-prompt.md](worker-prompt.md) as usual, then change it as follows. `{mailbox}` is the `mailbox` URL, `{git.name}` and `{git.email}` are `git config user.name` / `user.email` read by an observer in the repository (the user's own identity, so that GitHub credits the user).
+Fill [worker-prompt.md](worker-prompt.md) as usual, then change it as follows. `{mailbox}` is the `mailbox` URL, `{git.name}` and `{git.email}` are `git config user.name` / `user.email` read by an observer in the repository (the user's own identity, credited as co-author so that the commits keep Claude as committer and GitHub can show them as Verified, ADR 20).
 
 - In the first paragraph of `prompt`, replace the two sentences about Herdr terminals with: "You run as a Claude Code cloud session. The supervisor runs on the user's computer and reads the report you leave in its mailbox at the end of every turn."
 - For a project worker, replace the `{project only: ...}` paragraph and the two project bullets of `background` with: "You belong to project {project.id} ({project.name}). You cannot reach its project manager: put a question about other work of the project in `blockers` and end the turn with `needs_input`."
 - Replace the "Finish every turn" line, and the same rule in the first bullet of `background`, with: "Finish every turn the same way: write your last message, which ends with exactly one `supervisor-report` block as specified in the background, and as your last tool call store that whole message with the ArtifactData tool: action `set`, url `{mailbox}`, collection `reports`, doc_id `{worker.id}-<UTC time as YYYYMMDDTHHMMSSZ>`, data `{worker_id: "{worker.id}", task_id: "{task.id}", created_at: "<UTC ISO time>", status: <the report's status>, summary: <the report's summary>, message: <the whole message>}`; then end the turn with that same message. Write nothing else to the mailbox."
 - Replace the bullet "Do not write outside ..." with: "Work only in the repository you were given. Never read or write the supervisor's `state.json`, and never start other sessions."
 - Replace the figures and explainer-page bullets with: "When a diagram or an HTML page explains your result better than text, publish it as an artifact (private by default) and list its URL in `artifacts.docs`; say in `summary` what it shows. Never put it in a commit."
-- Replace the bullet "Sign every commit with GPG ..." with: "Before your first commit run `git config user.name "{git.name}"` and `git config user.email "{git.email}"`. End every commit message with the line `Co-Authored-By: Claude <noreply@anthropic.com>`. Commits are not signed: there is no signing key in this session, and an unsigned commit is expected, never a reason to stop. After every commit, push it with `git push origin HEAD:{worker.branch}`; never push another branch, never force-push, and never delete a branch. Open or update a pull request only when the consent paragraph allows it, with `gh api` (REST; `gh pr` is not available in cloud sessions)."
+- Replace the bullet "Sign every commit with GPG ..." with: "Never change `git config` (user.name, user.email, or signing): keep the author and committer this session sets (Claude, `noreply@anthropic.com`), whose commits it signs. End every commit message with the trailer line `Co-authored-by: {git.name} <{git.email}>`, after a blank line. An unsigned commit is never a reason to stop. After every commit, push it with `git push origin HEAD:{worker.branch}`; never push another branch, never force-push, and never delete a branch. Open or update a pull request only when the consent paragraph allows it, with `gh api` (REST; `gh pr` is not available in cloud sessions)."
 - In the Delivery line, `commit` delivery means "commit and push to `{worker.branch}`"; report the pushed head in `artifacts.commit`.
 
 ## Mailbox poll
@@ -70,7 +70,7 @@ The Interactive message has no cloud form: a cloud worker is never interactive.
 
 ## Verification (6.3 step 5)
 
-The worker's commits are on origin, not in the worktree. Brief the observer to check the remote: `git ls-remote origin refs/heads/<branch>` for the head, and `gh api repos/<owner>/<repo>/compare/<base_branch>...<branch>` for `ahead_by` (the commit count) and the files; the worktree checks (uncommitted changes, local `HEAD`) do not apply. A verified head is pushed: its `branches` entry has `pushed: true` and no push decision is added. Unsigned commits are expected.
+The worker's commits are on origin, not in the worktree. Brief the observer to check the remote: `git ls-remote origin refs/heads/<branch>` for the head, and `gh api repos/<owner>/<repo>/compare/<base_branch>...<branch>` for `ahead_by` (the commit count) and the files; the worktree checks (uncommitted changes, local `HEAD`) do not apply. A verified head is pushed: its `branches` entry has `pushed: true` and no push decision is added. Do not fail a commit for being unsigned or authored by Claude.
 
 ## Successors of a cloud worker
 
