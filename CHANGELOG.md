@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.1](https://github.com/handlename/obsidian-plugin-session-supervisor/compare/0.3.0...0.3.1) - 2026-12-18
+- feat: run git workers as Claude Code cloud sessions on request by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/56
+- fix: keep Claude as committer of cloud worker commits by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/58
+
 ## [0.3.0](https://github.com/handlename/obsidian-plugin-session-supervisor/compare/0.2.0...0.3.0) - 2026-12-16
 - fix: skip skill extraction when the plugin folder is a checkout by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/12
 - feat: pick a root for a note outside every root in set title and project by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/14
