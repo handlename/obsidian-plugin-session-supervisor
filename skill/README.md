@@ -99,6 +99,8 @@ graph TD
 
 Push and pull request creation happen only when the request or a later message explicitly allows it.
 
+**Cloud workers**: a git worker of a repository on github.com can run as a Claude Code cloud session instead of a Herdr terminal. Set the note property `worker_runtime: cloud` on the task note (or on its project note), or `default_runtime: cloud` under `## Cloud` of the supervisor's `CLAUDE.md`; the task note wins over the project note, which wins over the default. The cloud worker pushes its work branch (choosing the cloud allows that push) and leaves each report in a private claude.ai artifact (`mailbox` of `## Cloud`), which `sv` checks every few minutes; everything else, the notes included, stays local. Cloud sessions need a claude.ai sign-in of Claude Code and count against your plan's usage. Details: [references/cloud-workers.md](references/cloud-workers.md).
+
 ---
 
 ## 5. Projects
