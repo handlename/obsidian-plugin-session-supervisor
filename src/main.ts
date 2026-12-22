@@ -1,5 +1,6 @@
 import { Plugin } from "obsidian";
 import { changeStatus, openNote, setTitleAndProject } from "./commands";
+import { createNote } from "./create-note";
 import { ExternalFileView, FILE_VIEW } from "./file-view";
 import { HTML_VIEW, HtmlView } from "./html-view";
 import { INFO_VIEW, InfoView } from "./info-view";
@@ -21,6 +22,16 @@ export default class SessionSupervisorPlugin extends Plugin {
 			id: "set-title-and-project",
 			name: "タイトルとプロジェクトを設定",
 			callback: () => setTitleAndProject(this.app),
+		});
+		this.addCommand({
+			id: "create-task-note",
+			name: "タスクノートを作る",
+			callback: () => createNote(this.app, "task"),
+		});
+		this.addCommand({
+			id: "create-project-note",
+			name: "プロジェクトノートを作る",
+			callback: () => createNote(this.app, "project"),
 		});
 		this.addCommand({
 			id: "open-note",
