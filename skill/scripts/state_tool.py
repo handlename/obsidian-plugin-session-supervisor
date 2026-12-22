@@ -43,7 +43,8 @@ SUPERVISOR_MODEL = "opus"
 ACTIVE_OBSERVED = ("running", "idle", "needs_input", "missing")
 TASK_STATUSES = ("needs_user", "running", "waiting", "done")
 # doc: a document that has only a URL, such as a Claude Artifact on claude.ai.
-ARTIFACT_KINDS = ("branch", "commit", "pr", "ci", "file", "doc")
+# explainer: an HTML or Markdown page a worker wrote to explain its result, by the vault path `attach` copied it to. Never a delivery.
+ARTIFACT_KINDS = ("branch", "commit", "pr", "ci", "file", "doc", "explainer")
 # Rows of these kinds are read from notes written before work branches moved to task.branches; never written again.
 LEGACY_ARTIFACT_KINDS = ("branch", "commit")
 REPORT_STATUSES = ("done", "in_progress", "needs_input", "blocked", "failed", "awaiting_manager")
@@ -802,6 +803,10 @@ def _after_change_errors(current, candidate):
             and any(workers.get(wid, {}).get("observed_state") != "none" for wid in t.get("worker_ids", []))]
 
 
+# Characters a wiki link cannot hold in its path.
+WIKI_LINK_BAD_RE = re.compile(r"[\[\]|#^<>%\\:\x00-\x1f]")
+
+
 def _validate_artifact(prefix, artifact, cwds):
     errors = []
     kind = artifact.get("kind")
@@ -817,6 +822,14 @@ def _validate_artifact(prefix, artifact, cwds):
             errors.append(f"{prefix}: {kind} requires ref")
         if url is not None and not _is_http_url(url):
             errors.append(f"{prefix}: url must be http(s)")
+    if kind == "explainer":
+        path = artifact.get("path")
+        if "url" in artifact:
+            errors.append(f"{prefix}: explainer must not have url")
+        if not isinstance(path, str) or not _vault_relative(path) or not path.lower().endswith(PAGE_EXTS) or WIKI_LINK_BAD_RE.search(path):
+            errors.append(f"{prefix}: explainer requires the vault-relative path of an explainer page ({', '.join(PAGE_EXTS)})")
+        if re.search(r"[\[\]|<>\x00-\x1f]", str(artifact.get("label") or "")):
+            errors.append(f"{prefix}: explainer label must not contain [ ] | < > or control characters")
     if kind == "file":
         path = artifact.get("path")
         if "url" in artifact:
@@ -2918,6 +2931,9 @@ def pr_status_text(status):
 def _art_shown(item):
     if item["kind"] == "file":
         return f"`{item.get('path')}`"
+    if item["kind"] == "explainer":
+        path = item.get("path") or ""
+        return f"[[{path}|{item.get('label') or os.path.basename(path)}]]"
     text = _art_text(item) + (f" {item['title']}" if item.get("title") else "")
     text = text.replace("[", "\\[").replace("]", "\\]")
     shown = f"[{text}]({item['url']})" if item.get("url") else text
@@ -3415,8 +3431,8 @@ def _op_art_set(lines, op, now, rev, index, problems):
         raise StateError(f"art_set: {errors}")
     m = ART_COMMENT_RE.search(lines[i])
     shown, rest = lines[i][:m.start()], lines[i][m.end():]
-    if {"status", "title"} & set(op.get("fields") or {}):
-        shown = _art_shown(data) + " "
+    if ({"status", "title"} | ({"path", "label"} if data["kind"] == "explainer" else set())) & set(op.get("fields") or {}):
+        shown = f"- {_art_shown(data)} "
     if old_url and data.get("url") and data["url"] != old_url:
         shown = shown.replace(f"]({old_url})", f"]({data['url']})")
         st_span = _section_span(lines, ST_SECTION)
@@ -6917,7 +6933,7 @@ def attach_name_error(name):
     """Why a file name cannot be embedded as `![[...]]`, or None."""
     if os.path.splitext(name)[1].lower() not in IMAGE_EXTS + PAGE_EXTS:
         return f"not an image Obsidian embeds ({', '.join(IMAGE_EXTS)}) nor an explainer page ({', '.join(PAGE_EXTS)})"
-    if name.startswith(".") or re.search(r"[\[\]|#^<>%\\:\x00-\x1f]", name):
+    if name.startswith(".") or WIKI_LINK_BAD_RE.search(name):
         return "the name must not start with '.' or contain [ ] | # ^ < > % \\ : or control characters"
     return None
 

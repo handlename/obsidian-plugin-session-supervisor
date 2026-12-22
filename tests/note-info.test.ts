@@ -42,6 +42,7 @@ task_id: T-0001
 - 説明 https://example.com/y
 - [doc https://claude.ai/artifact/abc](https://claude.ai/artifact/abc) <!-- sv-art {"n":5,"g":3,"kind":"doc","url":"https://claude.ai/artifact/abc"} --> ^sv-art-5
   - w-0002 の調査レポート
+- [[ex/u1/report.html|https://x の調査 $1]] <!-- sv-art {"n":6,"g":6,"kind":"explainer","path":"old/report.html","label":"https://x の調査 $1"} --> ^sv-art-6
 
 ## 完了報告
 
@@ -86,7 +87,34 @@ describe("noteArtifacts", () => {
 				path: null,
 				desc: ["w-0002 の調査レポート"],
 			},
+			{
+				text: "https://x の調査 $1",
+				badges: [],
+				url: null,
+				path: "ex/u1/report.html",
+				desc: [],
+			},
 		]);
+	});
+
+	it("leads the link of a Markdown explainer page to the page in the vault, with or without its extension", () => {
+		for (const link of ["ex/u1/report.md", "ex/u1/report"]) {
+			const [row] = noteArtifacts(
+				`## 成果物\n\n- [[${link}|調査結果]] <!-- sv-art {"n":1,"g":1,"kind":"explainer","path":"ex/u1/report.md","label":"調査結果"} --> ^sv-art-1\n`,
+			);
+			expect(row).toEqual({
+				text: "調査結果",
+				badges: [],
+				url: null,
+				path: "ex/u1/report.md",
+				desc: [],
+			});
+			expect(row && artifactTarget(row, "/v")).toEqual({
+				kind: "vault",
+				path: "ex/u1/report.md",
+			});
+			expect(opensInObsidian(row?.path ?? "")).toBe(true);
+		}
 	});
 
 	it("takes the status of a pr row out of its text as badges", () => {
@@ -157,6 +185,14 @@ describe("artifactTarget", () => {
 			kind: "external",
 			path: "/v/a.md",
 		});
+	});
+
+	it("leads a vault-relative path to the vault, also when the vault's place is unknown", () => {
+		for (const base of ["/v", null])
+			expect(artifactTarget(item(null, "ex/u1/report.html"), base)).toEqual({
+				kind: "vault",
+				path: "ex/u1/report.html",
+			});
 	});
 
 	it("leads nowhere without a url or a path", () => {

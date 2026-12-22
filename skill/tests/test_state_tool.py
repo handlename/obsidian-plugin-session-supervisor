@@ -4242,6 +4242,28 @@ class ArtifactSectionTest(unittest.TestCase):
         self.assertEqual(st.parse_artifacts(line), ([item], []))
         self.assertTrue(st._delivery_artifacts_ok("files", {"artifacts": [item]}))
 
+    def test_explainer_row_links_the_vault_page_and_is_no_delivery(self):
+        item = {"n": 5, "g": 5, "kind": "explainer", "path": "ex/u1/report.html", "label": "調査 [結果]", "r": 1}
+        self.assertIn("label must not contain", str(st._art_errors(item)))
+        item["label"] = "調査結果"
+        line = st.render_artifact_line(item)
+        self.assertTrue(line.startswith("- [[ex/u1/report.html|調査結果]] <!-- sv-art "), line)
+        self.assertEqual(st.parse_artifacts(line), ([item], []))
+        self.assertIn("[[ex/u1/report.html|report.html]]", st.render_artifact_line({k: v for k, v in item.items() if k != "label"}))
+        # The page lies in the vault, outside every worker's cwd.
+        self.assertEqual(st._validate_artifact("a", {"kind": "explainer", "path": item["path"]}, ["/w"]), [])
+        self.assertFalse(st._delivery_artifacts_ok("files", {"artifacts": [item]}))
+        for bad in ({"path": "/abs/a.html"}, {"path": "../a.html"}, {"path": "a.txt"}, {"path": "/abs/a.md"}, {"path": "a|b.html"}, {"path": None},
+                    {"url": "https://x"}):
+            with self.subTest(bad=bad):
+                self.assertTrue(st._art_errors({**item, **bad}))
+        text, _, _ = apply_twice(self, note("task_obsidian"), [{"op": "art_add", "items": [
+            {"n": 90, "kind": "explainer", "path": "ex/u1/report.html", "label": "調査結果", "desc": "w-0001 の調査"}]}])
+        self.assertIn("^sv-art-90\n  - w-0001 の調査\n", text)
+        text, _, _ = apply_twice(self, text, [{"op": "art_set", "n": 90, "fields": {"path": "ex/u1/report-2.html"}}], rev=99)
+        self.assertIn("- [[ex/u1/report-2.html|調査結果]] <!-- sv-art ", text)
+        self.assertNotIn("report.html", text)
+
     def test_render_escapes_comment_breakers_and_round_trips(self):
         item = {"n": 4, "g": 4, "kind": "pr", "url": "https://github.com/org/repo-a/pull/43?a=1&b=2",
                 "label": "<b>--> [x] & y", "r": 3}
@@ -5250,6 +5272,19 @@ class NoteCommitTest(unittest.TestCase):
         confirm_finished(self, self.env, U3, "T-0030")
         self.assertEqual(self.env.load()["history"][0]["uid"], U3)
         self.assertNotIn("T-0030", [t["id"] for t in self.env.load()["tasks"]])
+
+    def test_explainer_rows_of_html_and_markdown_pages_commit(self):
+        paths = ["ex/u1/report.html", "ex/u1/report.md"]
+        code, _, err = self.env.commit(None, {U1: [
+            {"op": "art_add", "items": [{"kind": "explainer", "path": p, "label": "調査結果"}]} for p in paths]})
+        self.assertEqual(code, 0, err)
+        for p in paths:
+            self.assertIn(f"\n- [[{p}|調査結果]] <!-- sv-art ", self.env.text(U1))
+        code, _, err = self.env.commit(None, {U1: [{"op": "log", "text": "次の commit も通る"}]})
+        self.assertEqual(code, 0, err)
+        code, _, err = self.env.commit(None, {U1: [{"op": "art_add", "items": [{"kind": "explainer", "path": "ex/u1/a.txt"}]}]})
+        self.assertEqual(code, 1)
+        self.assertIn("explainer page (.html, .md)", err)
 
     def crash_ops(self):
         return {U1: [{"op": "log", "text": "検証しました"}, {"op": "ua_add", "ua": {"kind": "ask", "description": "push?"}}],

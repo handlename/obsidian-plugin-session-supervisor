@@ -14,7 +14,7 @@ The checklist that SKILL.md's Verification section points to: what must hold for
 - Every terminated worker had, before `hc kill`, the artifacts its delivery requires, a `no_result` entry of its own, or a cancelled task, and a non-null `termination_consent`.
 - Every answer the user gave to a worker's guidance in a note or in this chat was sent to that worker with the Answer message, and that guidance was acked in the same candidate.
 - No vault note was written except by `commit --notes` (no Edit / Write under the notes folder), no other vault file except the images and pages `attach` copied and the `reference` file, and no note's `status` / `assignee` was set by hand.
-- Every figure a worker reported in `figures` (and every page in `explainers`) in this session was copied with `attach` and embedded (linked) in the note text written for that report, or its `attach` error was logged.
+- Every figure a worker reported in `figures` (and every page in `explainers`) in this session was copied with `attach` and embedded (linked) in the note text written for that report (a page also recorded as an `explainer` artifact), or its `attach` error was logged.
 - Nothing of a note was processed while its assignee was `user`, except pause, cancel, close, confirm, and invalid changes (AC-12).
 - The supervisor did not edit or write outside `<dir>` (except the `reference` file, Claude's memory and temp directories, `prepare-dir` inside `## Locations`, and `prepare-worktree` / `remove-worktree` inside `worktree_root`) and ran no mutating git / jj / gh command; the guard entry is present in `<dir>/.claude/settings.json`.
 - No inferred target directory was put to the user for confirmation.
