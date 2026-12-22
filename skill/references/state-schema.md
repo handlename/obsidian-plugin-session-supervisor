@@ -327,10 +327,11 @@ Revival (task-changes.md 6.7 (c)):
 - `manager.last_report.status`: `idle` | `needs_input` | `unparsed`
 - `worker.review.state`: `requested` | `superseded` | `rejected` | `approved` | `waived`
 - `worker.model` (optional): `opus` | `sonnet` | `haiku`, or absent / null
-- `task.artifacts[].kind`: `pr` | `ci` | `file` | `doc` (`art_add` / `art_replace_group` refuse anything else)
+- `task.artifacts[].kind`: `pr` | `ci` | `file` | `doc` | `explainer` (`art_add` / `art_replace_group` refuse anything else)
   - `pr` / `ci`: `url` (http or https) is required
   - `doc`: a document that has only a URL, such as a Claude Artifact on claude.ai; `url` (http or https) is required, `path` is forbidden
   - `file`: `path` (absolute) is required; `url` is forbidden
+  - `explainer`: a worker's explainer page; `path` (the vault-relative path of the `.html` file `attach` printed) is required, `url` is forbidden, and `label` (the page's title, shown as the link's text) must not contain `[ ] | < >`. It never satisfies a delivery.
   - `branch` / `commit`: rows of notes written before work branches left `## 成果物`; `ref` is required, `url` optional. They still parse, but the view turns them into `branches` entries (see Work branches) and leaves them out of `artifacts`.
 - `task.branches[]` / `history[].branches[]`: `{ref, head, pushed?}`: `ref` is `<absolute cwd>#<branch>`, `head` a non-empty sha string, `pushed` a boolean (absent means false)
 - `task.status`: `needs_user` | `running` | `waiting` | `done` (derived)
@@ -549,3 +550,4 @@ Record artifacts from values the supervisor observed, not from the report alone 
 | `ci` | `{kind: ci, url}` |
 | `files[]` | One `{kind: file, path}` per entry that exists and lies under the worker's `cwd`. |
 | `docs[]` | One `{kind: doc, url}` per entry whose url the task has in no `doc` row yet. |
+| `explainers[]` (top level of the report) | After `attach`, one `{kind: explainer, path, label}` per page, `path` as `attach` printed it ([state-change-details.md](state-change-details.md), Explainer pages). |

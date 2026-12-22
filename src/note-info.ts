@@ -3,7 +3,7 @@
 export interface ArtifactItem {
 	text: string;
 	url: string | null;
-	/** The absolute path of a `file` row (its sv-art data's `path`). */
+	/** The absolute path of a `file` row (its sv-art data's `path`), or the vault path of the row's wiki link. */
 	path: string | null;
 	desc: string[];
 }
@@ -28,6 +28,8 @@ function sectionLines(text: string, name: string): [string, number][] {
 	return end < 0 ? rest : rest.slice(0, end);
 }
 
+/** `[[path|label]]`, the link of an `explainer` row. */
+const WIKI_LINK_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/;
 const LINK_RE = /\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)/;
 
 /** Kinds of rows that older versions wrote for work branches; they are not artifacts and are not shown. */
@@ -61,14 +63,20 @@ export function noteArtifacts(text: string): ArtifactItem[] {
 			.replace(/^[-*] /, "")
 			.trim();
 		if (!shown) continue;
-		const link = shown.match(LINK_RE);
+		const wiki = shown.match(WIKI_LINK_RE);
+		if (wiki) shown = shown.replace(wiki[0], () => wiki[2] ?? wiki[1] ?? "");
+		const link = wiki ? null : shown.match(LINK_RE);
 		if (link) shown = shown.replace(LINK_RE, "$1");
 		shown = shown.replace(/\\([[\]])/g, "$1").replace(/^`(.*)`$/, "$1");
 		const url =
 			typeof data.url === "string"
 				? data.url
-				: (link?.[2] ?? shown.match(/https?:\/\/\S+/)?.[0] ?? null);
-		const path = typeof data.path === "string" ? data.path : null;
+				: wiki
+					? null
+					: (link?.[2] ?? shown.match(/https?:\/\/\S+/)?.[0] ?? null);
+		// Obsidian updates the link, not the data, when the user moves the page: the link comes first.
+		const path =
+			wiki?.[1] ?? (typeof data.path === "string" ? data.path : null);
 		items.push({ text: shown, url, path, desc: [] });
 	}
 	return items;
@@ -93,6 +101,7 @@ export function artifactTarget(
 	const path = slash(item.path);
 	if (base && path.startsWith(`${base}/`))
 		return { kind: "vault", path: path.slice(base.length + 1) };
+	if (!/^(\/|[a-z]:\/)/i.test(path)) return { kind: "vault", path };
 	return { kind: "external", path: item.path };
 }
 

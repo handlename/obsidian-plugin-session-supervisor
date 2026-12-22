@@ -6,6 +6,8 @@ Date: 2026-12-08
 
 Accepted
 
+Amended by [21. Record explainer pages as artifacts](0021-record-explainer-pages-as-artifacts.md)
+
 ## Context
 
 `## 成果物` of a task note listed, for every git worker, a `branch` row followed by a `commit` row, next to the pull requests, CI runs, and files. The user wants artifacts to be only what a human reviews or reads: a pull request is reviewed, a Claude Artifact or an HTML report is read. A work branch is a means the agent prepared to produce them, and nobody looks at it. A commit is already covered by the pull request that contains it, so a commit row records the same thing twice.

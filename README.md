@@ -15,7 +15,7 @@ The plugin:
 - runs `sv.sh start`, `restart`, `stop`, `chat`, or `advisor` (only with `advisor` in `## Locations`) of that supervisor directory from its settings tab (**Supervisor sessions**, desktop only, with the Herdr app running; `restart` and `stop` ask first), with `worker_path` of its `CLAUDE.md` as PATH when set, else the login shell's,
 - creates the root folder and the dashboard again for each root it finds from its settings tab (**Roots → Re-run**),
 - sets the vault folder of the figures workers report, per root, in its settings tab (**Roots → Figures**; empty uses `attachments` of the supervisor's `CLAUDE.md`),
-- opens the explainer pages (`.html`) workers write inside Obsidian, in a sandboxed view without scripts or external resources, with their vault folder set per root like the figures (**Roots → Explainers**).
+- opens the explainer pages (`.html`) workers write inside Obsidian, in a sandboxed view without scripts or external resources, with their vault folder set per root like the figures (**Roots → Explainers**); each page is also listed in `## 成果物` of its task.
 
 ## Install
 

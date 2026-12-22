@@ -189,7 +189,10 @@ export class InfoView extends ItemView {
 			});
 			return;
 		}
-		const file = this.app.vault.getAbstractFileByPath(target.path);
+		// Obsidian may shorten the link of a moved page to its name, which only the link resolution finds.
+		const file =
+			this.app.vault.getAbstractFileByPath(target.path) ??
+			this.app.metadataCache.getFirstLinkpathDest(target.path, "");
 		if (file instanceof TFile)
 			await this.app.workspace.getLeaf("tab").openFile(file);
 		else new Notice(`ファイルがありません: ${target.path}`);
