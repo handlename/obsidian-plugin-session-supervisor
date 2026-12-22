@@ -6,7 +6,14 @@ import {
 	parseYaml,
 	type TFile,
 } from "obsidian";
-import { availableMoves, noteBody, withCancelReason } from "./moves";
+import {
+	availableMoves,
+	CANCEL_REASON_SECTION,
+	HOLD_REASON_SECTION,
+	noteBody,
+	reasonOf,
+	withReason,
+} from "./moves";
 import {
 	datedFolder,
 	defaultTitle,
@@ -38,9 +45,16 @@ async function currentText(app: App, file: TFile): Promise<string> {
 	return view?.file === file ? view.editor.getValue() : app.vault.read(file);
 }
 
+/** The sections that keep the user's reason for a move, by the status it leads to. */
+const REASON_SECTIONS: Record<string, string> = {
+	archived: CANCEL_REASON_SECTION,
+	pending: HOLD_REASON_SECTION,
+};
+
 /**
  * Changes status/assignee of the active supervised note to a value notes-scan classifies (state_tool.py user_transition).
- * A move to archived first asks a reason and writes it into `## 取り消し理由`; dismissing that dialog changes nothing.
+ * A move to archived or pending first asks a reason, starting from the one the note has, and writes it into
+ * `## 取り消し理由` or `## 保留理由`; dismissing that dialog changes nothing.
  */
 export async function changeStatus(app: App): Promise<void> {
 	const file = app.workspace.getActiveFile();
@@ -71,11 +85,13 @@ export async function changeStatus(app: App): Promise<void> {
 	const move = await pick(app, moves, (m) => `${m.label}(${m.to})`);
 	if (!move) return;
 	const [status, assignee] = move.to.split("/");
-	if (status === "archived") {
-		const reason = await askReason(app, "取り消し理由");
+	const section = REASON_SECTIONS[status ?? ""];
+	if (section) {
+		const old = reasonOf(text, section);
+		const reason = await askReason(app, section, old);
 		if (reason === null) return;
-		if (reason.trim())
-			await app.vault.process(file, (t) => withCancelReason(t, reason));
+		if (reason.trim() !== old)
+			await app.vault.process(file, (t) => withReason(t, section, reason));
 	}
 	await app.fileManager.processFrontMatter(file, (front: Frontmatter) => {
 		front.status = status;

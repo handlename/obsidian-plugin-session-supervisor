@@ -5284,7 +5284,7 @@ class NoteCommitTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         code, _, err = self.env.commit(None, {U1: [{"op": "art_add", "items": [{"kind": "explainer", "path": "ex/u1/a.txt"}]}]})
         self.assertEqual(code, 1)
-        self.assertIn(".html or .md file", err)
+        self.assertIn("explainer page (.html, .md)", err)
 
     def crash_ops(self):
         return {U1: [{"op": "log", "text": "検証しました"}, {"op": "ua_add", "ua": {"kind": "ask", "description": "push?"}}],
@@ -5733,11 +5733,23 @@ class AttachCliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("explainers of root ''", err)
 
+    def test_markdown_page_goes_to_the_explainers_folder_without_frontmatter(self):
+        data = self.env.vault / st.PLUGIN_DATA
+        data.parent.mkdir(parents=True)
+        data.write_text(json.dumps({"explainers": {"": "explain/sv"}}), encoding="utf-8")
+        (self.src / "guide.md").write_text("# Guide\n", encoding="utf-8")
+        self.assertEqual(json.loads(self.attach("guide.md")[1])[0]["link"], "[[explain/sv/20261110_090000/guide.md]]")
+        (self.src / "note.md").write_text("---\nuid: x\n---\n", encoding="utf-8")
+        code, _, err = self.attach("note.md")
+        self.assertEqual(code, 1)
+        self.assertIn("must not start with frontmatter", err)
+        self.assertFalse((self.env.vault / "explain/sv/20261110_090000/note.md").exists())
+
     def test_rejects_without_writing(self):
-        (self.src / "notes.md").write_text("x", encoding="utf-8")
+        (self.src / "notes.txt").write_text("x", encoding="utf-8")
         (self.src / "a#b.png").write_bytes(b"p")
         (self.src / "ok.png").write_bytes(b"p")
-        for names, uid, expected in ((("notes.md",), "20261110_090000", "not an image"),
+        for names, uid, expected in ((("notes.txt",), "20261110_090000", "not an image"),
                                      (("ok.png", "a#b.png"), "20261110_090000", "must not start with"),
                                      (("missing.png",), "20261110_090000", "not a file"),
                                      (("ok.png",), "20991231_000000", "no note with uid")):
@@ -5840,6 +5852,19 @@ class ProjectEditTest(unittest.TestCase):
         self.ack(events[0])
         os.utime(self.env.path(U2), (time.time() - 120,) * 2)
         self.assertEqual([(e["event"], e["sections"]) for e in self.env.scan()["events"]], [("project_edit", ["概要"])])
+
+    def test_a_hold_reason_is_kept_and_reports_only_the_pause(self):
+        self.edit("## 関連ノート", "## 保留理由\n\n返事待ち\n\n## 関連ノート")
+        self.edit('status: "in progress"', 'status: "pending"')
+        self.edit('assignee: "agent"', 'assignee: "user"')
+        self.assertIn("## 保留理由", self.env.text(U2))
+        events = self.env.scan()["events"]
+        self.assertEqual([e["event"] for e in events], ["pause"])
+        self.ack(events[0])
+        self.assertEqual(self.env.commit(None, {U2: [{"op": "log", "text": "保留しました"}]})[0], 0)
+        self.assertIn("## 保留理由\n\n返事待ち\n", self.env.text(U2))
+        os.utime(self.env.path(U2), (time.time() - 120,) * 2)
+        self.assertEqual(self.env.scan()["events"], [])
 
     def test_a_seen_without_doc_shas_gets_them_on_the_next_write(self):
         state = self.env.load()
@@ -5985,6 +6010,77 @@ class ProjectOverviewConsentTest(unittest.TestCase):
                 state = dict(cand, tasks=[t if x["id"] == "T-0003" else x for x in cand["tasks"]])
                 errors = st.validate(state)
                 self.assertTrue(any("push_consent.project must be the task's project_id" in e for e in errors), errors)
+
+
+class DoneCriteriaConsentTest(unittest.TestCase):
+    PR = "https://github.com/org/a/pull/7"
+
+    def setUp(self):
+        self.env = VaultEnv(self)
+        self.env.add_task("T-0020", "w-0020", U1)
+        text = st.apply_note_ops(self.env.text(U1), [
+            {"op": "done_when_set", "text": "- テストが通る\n- PR が作成されている"},
+            {"op": "st_add", "st": {"id": "ST-0001", "text": "push して PR を作る", "assignee": "agent"}},
+            {"op": "st_add", "st": {"id": "ST-0002", "text": "PR を作る", "assignee": "user"}}], NOTE_NOW, 1)[0]
+        self.env.put(U1, text)
+        find(self.env.state["tasks"], "T-0020")["note_seen"] = self.env.values(U1)
+        self.env.save()
+
+    def push(self, consent):
+        """Commits the reuse of the verified commit worker for the push."""
+        cand = self.env.load()
+        commit_artifacts(cand, "T-0020")
+        find(cand["tasks"], "T-0020")["push_consent"] = dict({"at": NOW}, **consent)
+        find(cand["workers"], "w-0020")["delivery"] = "push_pr"
+        return self.env.commit(cand)
+
+    def props(self):
+        props = st.parse_frontmatter(self.env.text(U1))[0]
+        return props["status"], props["assignee"]
+
+    def test_verified_push_worker_is_kept_and_the_note_moves_to_the_user(self):
+        code, _, err = self.push({"text": "PR が作成されている", "done_when": True})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.props(), ("in progress", "agent"))
+        self.assertNotIn("done_when", find(self.env.load()["tasks"], "T-0020"))
+        cand = self.env.load()
+        commit_artifacts(cand, "T-0020", pushed=True)
+        find(cand["tasks"], "T-0020")["kept"] = ["w-0020"]
+        find(cand["workers"], "w-0020")["last_report"] = {"message_ref": "m1", "status": "done", "summary": "s",
+                                                           "next_action": "", "at": NOW}
+        code, _, err = self.env.commit(cand, {U1: [
+            {"op": "art_add", "items": [{"n": 1, "kind": "pr", "url": self.PR}]},
+            {"op": "report_set", "text": f"PR を作成した: {self.PR}"},
+            {"op": "st_set", "id": "ST-0001", "done": True}, {"op": "st_set", "id": "ST-0002", "done": True}]})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(find(self.env.load()["tasks"], "T-0020")["kept"], ["w-0020"])
+        self.assertEqual(self.props(), ("in progress", "user"))
+        # The user may edit the criteria later: a recorded consent is not checked again.
+        self.env.put(U1, self.env.text(U1).replace("- PR が作成されている\n", ""))
+        self.assertEqual(self.env.commit()[0], 0)
+
+    def test_consent_quoted_from_an_agent_subtask(self):
+        code, _, err = self.push({"text": "push して PR を作る", "subtask": "ST-0001"})
+        self.assertEqual(code, 0, err)
+
+    def test_consent_must_quote_its_source(self):
+        for consent in ({"text": "PR が作成されている"}, {"text": "push してよい", "done_when": True},
+                        {"text": "PR が作成されている", "subtask": "ST-0001"},
+                        {"text": "PR を作る", "subtask": "ST-0002"}, {"text": "PR を作る", "subtask": "ST-0009"}):
+            with self.subTest(consent=consent):
+                code, _, err = self.push(consent)
+                self.assertNotEqual(code, 0)
+                self.assertIn("push_consent.text quoted", err)
+
+    def test_consent_names_one_source(self):
+        for consent, key in (({"done_when": False}, "done_when"), ({"done_when": "PR が作成されている"}, "done_when"),
+                             ({"done_when": True, "message": "PR が作成されている"}, "done_when"),
+                             ({"done_when": True, "subtask": "ST-0001"}, "done_when"),
+                             ({"subtask": "UA-0001"}, "subtask"), ({"subtask": "ST-0001", "message": "PR が作成されている"}, "subtask")):
+            with self.subTest(consent=consent):
+                code, _, err = self.push(dict({"text": "PR が作成されている"}, **consent))
+                self.assertNotEqual(code, 0)
+                self.assertIn(f"push_consent.{key} must be", err)
 
 
 class ParentProjectTest(unittest.TestCase):
@@ -7184,6 +7280,51 @@ class PrStatusTest(unittest.TestCase):
         gh.pr = dict(gh.pr, state="MERGED", title="Fix  x\n")
         self.assertEqual(st.pr_status_poll(state, {"20261111_090000": merged}, gh, {}, {}),
                          [f"pr-status: T-0030 {PRW} state=merged review=none ci=none ready=no title=Fix x"])
+
+    def test_ci_failure_message(self):
+        failure = lambda at, **kw: dict(check("FAILURE"), completedAt=at, **kw)
+        t1, t2 = "2026-12-01T00:00:00Z", "2026-12-01T01:00:00Z"
+        rec = lambda head, at, tries: {PRW: {"head": head, "at": at, "tries": tries}}
+        msg = lambda head, at, tries, rerun: f"pr-ci: T-0030 {PRW} failed head={head} at={at} tries={tries} rerun={rerun}"
+        cases = [
+            ("first failure", None, "a", [failure(t1), check("SUCCESS")], msg("a", t1, 0, "no")),
+            ("other job still running", None, "a", [failure(t1), check(None, "IN_PROGRESS")], None),
+            ("commit status fails", None, "a", [{"context": "x", "state": "ERROR", "startedAt": t1}], msg("a", t1, 0, "no")),
+            ("already recorded", rec("a", t1, 0), "a", [failure(t1)], None),
+            ("re-run failed", rec("a", t1, 1), "a", [failure(t2)], msg("a", t2, 1, "yes")),
+            ("new head failed", rec("a", t1, 1), "b", [failure(t2)], msg("b", t2, 2, "no")),
+            ("passed after a failure", rec("a", t1, 1), "b", [check("SUCCESS")], f"pr-ci: T-0030 {PRW} passed"),
+            ("not passed yet", rec("a", t1, 1), "b", [{"context": "x", "state": "PENDING"}], None),
+            ("no checks yet", rec("a", t1, 1), "b", [], None),
+            ("passed without a failure", None, "a", [check("SUCCESS")], None),
+        ]
+        for name, pr_ci, head, checks, expected in cases:
+            with self.subTest(name):
+                pr = {"state": "OPEN", "headRefOid": head, "statusCheckRollup": checks}
+                self.assertEqual(st.pr_ci_message({"id": "T-0030", "pr_ci": pr_ci}, PRW, pr), expected)
+        self.assertIsNone(st.pr_ci_message({"id": "T-0030"}, PRW, {"state": "MERGED", "headRefOid": "a",
+                                                                   "statusCheckRollup": [failure(t1)]}))
+
+    def test_poll_sends_a_ci_failure_once_and_not_for_a_task_on_hold(self):
+        env = self.env()
+        notes, memo = {"20261111_090000": env.text("20261111_090000")}, {}
+        at = "2026-12-01T00:00:00Z"
+        gh = FakeGh(pr={"state": "OPEN", "headRefOid": "a", "statusCheckRollup": [dict(check("FAILURE"), completedAt=at)]})
+        poll = lambda memo: [m for m in st.pr_status_poll(env.state, notes, gh, memo, {}) if m.startswith("pr-ci:")]
+        task = env.state["tasks"][0]
+        task["user_hold"] = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
+        self.assertEqual(poll(memo), [])
+        del task["user_hold"]
+        self.assertEqual(poll(memo), [f"pr-ci: T-0030 {PRW} failed head=a at={at} tries=0 rerun=no"])
+        self.assertEqual(poll(memo), [])
+        # Recorded by sv: a restarted sv-watch (empty memo) does not send it again either.
+        task["pr_ci"] = {PRW: {"head": "a", "at": at, "tries": 0}}
+        env.save()
+        self.assertEqual(st.validate(st._load_view(str(env.state_path))), [])
+        self.assertEqual(poll({}), [])
+        for bad in ({PRW: {"head": "a", "at": at}}, {"https://x/y": {"head": "a", "at": at, "tries": 0}}, []):
+            with self.subTest(bad=bad):
+                self.assertTrue(st._pr_ci_errors({"id": "T-0030", "pr_ci": bad}))
 
     def test_message_becomes_row_status_summary_and_merge_ready_action(self):
         env = self.env()

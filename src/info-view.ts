@@ -119,6 +119,15 @@ export class InfoView extends ItemView {
 					void this.openArtifact(target);
 				});
 			} else row.createSpan({ text: art.text });
+			if (art.badges.length) {
+				const badges = row.createDiv({ cls: "sv-info-badges" });
+				for (const badge of art.badges)
+					badges.createSpan({
+						cls: "sv-info-chip sv-info-badge",
+						text: badge.text,
+						attr: { "data-status": badge.status },
+					});
+			}
 			for (const d of art.desc) row.createDiv({ cls: "sv-info-desc", text: d });
 		}
 

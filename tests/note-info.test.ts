@@ -54,36 +54,42 @@ describe("noteArtifacts", () => {
 		expect(noteArtifacts(note)).toEqual([
 			{
 				text: "repo-a#38 Open · CI 成功",
+				badges: [],
 				url: "https://github.com/o/r/pull/38",
 				path: null,
 				desc: [],
 			},
 			{
 				text: "/w/out/report.md",
+				badges: [],
 				url: null,
 				path: "/w/out/report.md",
 				desc: [],
 			},
 			{
 				text: "pr [draft] 手で書いた行",
+				badges: [],
 				url: "https://example.com/x",
 				path: null,
 				desc: [],
 			},
 			{
 				text: "説明 https://example.com/y",
+				badges: [],
 				url: "https://example.com/y",
 				path: null,
 				desc: [],
 			},
 			{
 				text: "doc https://claude.ai/artifact/abc",
+				badges: [],
 				url: "https://claude.ai/artifact/abc",
 				path: null,
 				desc: ["w-0002 の調査レポート"],
 			},
 			{
 				text: "https://x の調査 $1",
+				badges: [],
 				url: null,
 				path: "ex/u1/report.html",
 				desc: [],
@@ -98,6 +104,7 @@ describe("noteArtifacts", () => {
 			);
 			expect(row).toEqual({
 				text: "調査結果",
+				badges: [],
 				url: null,
 				path: "ex/u1/report.md",
 				desc: [],
@@ -110,6 +117,36 @@ describe("noteArtifacts", () => {
 		}
 	});
 
+	it("takes the status of a pr row out of its text as badges", () => {
+		const row = (shown: string, status: object) =>
+			noteArtifacts(
+				`## 成果物\n\n- [pr o/r#1 Fix a · b](https://github.com/o/r/pull/1)${shown} <!-- sv-art ${JSON.stringify({ n: 1, g: 1, kind: "pr", url: "https://github.com/o/r/pull/1", status })} --> ^sv-art-1\n`,
+			).map(({ text, badges }) => ({ text, badges }));
+		const status = { state: "open", review: "approved", ci: "success" };
+		expect(
+			row(" Open · 承認済み · CI 成功 · マージ可能", {
+				...status,
+				ready: true,
+			}),
+		).toEqual([
+			{
+				text: "pr o/r#1 Fix a · b",
+				badges: [
+					{ text: "Open", status: "open" },
+					{ text: "承認済み", status: "approved" },
+					{ text: "CI 成功", status: "success" },
+					{ text: "マージ可能", status: "ready" },
+				],
+			},
+		]);
+		expect(
+			row(" Open · 承認済み · CI 成功", { ...status, ready: false })[0]?.badges,
+		).toHaveLength(3);
+		expect(row(" 手で書いた文", { ...status, ready: false })).toEqual([
+			{ text: "pr o/r#1 Fix a · b 手で書いた文", badges: [] },
+		]);
+	});
+
 	it("is empty without the section", () => {
 		expect(noteArtifacts("## 概要\n\n- x\n")).toEqual([]);
 	});
@@ -118,6 +155,7 @@ describe("noteArtifacts", () => {
 describe("artifactTarget", () => {
 	const item = (url: string | null, path: string | null) => ({
 		text: "",
+		badges: [],
 		url,
 		path,
 		desc: [],
