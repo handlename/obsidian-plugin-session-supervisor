@@ -5698,11 +5698,23 @@ class AttachCliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("explainers of root ''", err)
 
+    def test_markdown_page_goes_to_the_explainers_folder_without_frontmatter(self):
+        data = self.env.vault / st.PLUGIN_DATA
+        data.parent.mkdir(parents=True)
+        data.write_text(json.dumps({"explainers": {"": "explain/sv"}}), encoding="utf-8")
+        (self.src / "guide.md").write_text("# Guide\n", encoding="utf-8")
+        self.assertEqual(json.loads(self.attach("guide.md")[1])[0]["link"], "[[explain/sv/20261110_090000/guide.md]]")
+        (self.src / "note.md").write_text("---\nuid: x\n---\n", encoding="utf-8")
+        code, _, err = self.attach("note.md")
+        self.assertEqual(code, 1)
+        self.assertIn("must not start with frontmatter", err)
+        self.assertFalse((self.env.vault / "explain/sv/20261110_090000/note.md").exists())
+
     def test_rejects_without_writing(self):
-        (self.src / "notes.md").write_text("x", encoding="utf-8")
+        (self.src / "notes.txt").write_text("x", encoding="utf-8")
         (self.src / "a#b.png").write_bytes(b"p")
         (self.src / "ok.png").write_bytes(b"p")
-        for names, uid, expected in ((("notes.md",), "20261110_090000", "not an image"),
+        for names, uid, expected in ((("notes.txt",), "20261110_090000", "not an image"),
                                      (("ok.png", "a#b.png"), "20261110_090000", "must not start with"),
                                      (("missing.png",), "20261110_090000", "not a file"),
                                      (("ok.png",), "20991231_000000", "no note with uid")):

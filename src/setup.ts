@@ -279,7 +279,7 @@ export class SetupSettingTab extends PluginSettingTab {
 				e.root,
 				"explainers",
 				"Explainers",
-				"Vault folder of the explainer pages (.html) workers write.",
+				"Vault folder of the explainer pages (.html, .md) workers write.",
 			);
 		}
 	}
