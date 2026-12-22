@@ -8,7 +8,7 @@ An Obsidian plugin for the session-supervisor skill, which runs one Claude Code 
 The plugin:
 
 - embeds the skill (`skill/`) in `main.js` and extracts it to `<vault>/.obsidian/plugins/session-supervisor/skill/` in the desktop app,
-- provides commands to change a note's status, to set its title and project, and to open a project or task note by its ID,
+- provides commands to create a task or project note from its Templater template (**タスクノートを作る**, **プロジェクトノートを作る**; they need Templater), to change a note's status, to set its title and project, and to open a project or task note by its ID,
 - shows the active project or task note in a side panel view (command **ノートの情報をサイドパネルに表示**): its ID, title, summary, status, and assignee, and for a task the artifacts of `## 成果物` (selecting a row opens it: a URL in the browser, a Markdown or HTML file inside Obsidian (a file outside the vault in a read-only view, on desktop only), any other file with the system's default app; the status of a pull request is shown as colored badges; the work branch and commit rows of older notes are not shown) and the actions of `## アクション` (each showing its ID, assignee, and title; selecting one jumps to it in the note; done actions are collapsed under **完了**),
 - styles the kanban dashboard (`styles.css`),
 - runs `setup` of the skill for a supervisor directory from its settings tab (**Supervisor directory**, desktop only), with the current vault as `vault`, and shows the `root` and `name_prefix` of its `CLAUDE.md`,
