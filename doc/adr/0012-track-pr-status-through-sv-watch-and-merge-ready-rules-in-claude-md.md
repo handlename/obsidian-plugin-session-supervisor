@@ -8,6 +8,8 @@ Accepted
 
 Amended by [15. Show the PR title on pr rows](0015-show-the-pr-title-on-pr-rows.md)
 
+Amended by [23. Fix CI failures of tracked PRs without asking first](0023-fix-ci-failures-of-tracked-prs-without-asking-first.md)
+
 ## Context
 
 The user wants each `pr` row of a task's `## 成果物` to show the PR's review state, CI state, and merge status (Draft / Open / Closed / Merged), the note's `summary` to repeat it, a way to define per repository when a PR is ready to merge, and the task to move to `in progress` / `user` once its PRs are ready.

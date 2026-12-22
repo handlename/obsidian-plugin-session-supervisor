@@ -36,7 +36,7 @@ Reference files. Sections 4 to 8 keep in this file what every turn needs and a s
 - [references/maintenance.md](references/maintenance.md): sections 9 and 10, and updating dashboards and kanbans from earlier versions (6.5)
 - [references/state-change-details.md](references/state-change-details.md): section 4 details (artifacts, work branches, completion report, `follow-ups`, figures, explainer pages)
 - [references/user-actions.md](references/user-actions.md): section 5 details
-- [references/intake-launch.md](references/intake-launch.md) (6.1-6.2.2), [references/turn-end.md](references/turn-end.md) (6.3), [references/reconciliation.md](references/reconciliation.md) (6.4), [references/task-changes.md](references/task-changes.md) (6.6-6.9), [references/projects.md](references/projects.md) (6.10-6.12), [references/note-events.md](references/note-events.md) (6.13-6.14), [references/queues-batches-prs.md](references/queues-batches-prs.md) (6.15-6.18), [references/cloud-workers.md](references/cloud-workers.md) (cloud workers), [references/degraded-modes.md](references/degraded-modes.md) (section 8), [references/verification.md](references/verification.md) (Verification)
+- [references/intake-launch.md](references/intake-launch.md) (6.1-6.2.2), [references/turn-end.md](references/turn-end.md) (6.3), [references/reconciliation.md](references/reconciliation.md) (6.4), [references/task-changes.md](references/task-changes.md) (6.6-6.9), [references/projects.md](references/projects.md) (6.10-6.12), [references/note-events.md](references/note-events.md) (6.13-6.14), [references/queues-batches-prs.md](references/queues-batches-prs.md) (6.15-6.19), [references/cloud-workers.md](references/cloud-workers.md) (cloud workers), [references/degraded-modes.md](references/degraded-modes.md) (section 8), [references/verification.md](references/verification.md) (Verification)
 - [assets/chat-CLAUDE.md](assets/chat-CLAUDE.md): the brief of `sv-chat` (6.14), copied to `<dir>/chat/CLAUDE.md`; [assets/sv.sh](assets/sv.sh): the user's script that starts, restarts, and stops `sv`, `sv-watch`, and `sv-chat`, copied to `<dir>/sv.sh`
 
 In the commands below, `<skill-dir>` is the directory containing this SKILL.md and `<dir>` is the supervisor directory.
@@ -102,7 +102,7 @@ The procedures use these commands; the words in the left column are the verbs us
 | Run a subagent with a brief and a `model` | `Agent` | Observation and investigation (6.0) |
 | Watch notes and forwarded session changes | The `sv-watch` terminal (section 3) | Waking `sv` on note changes and on notes `hc` sent to an earlier `sv` |
 | Watch PR comments | The same `sv-watch`, through read-only `gh api`, for the tasks with `pr_comment_watch` (6.17) | Waking `sv` with `pr-comments:` messages |
-| Track PR status | The same `sv-watch`, through read-only `gh pr view`, for every `pr` row of a live task (6.18) | Waking `sv` with `pr-status:` messages |
+| Track PR status | The same `sv-watch`, through read-only `gh pr view`, for every `pr` row of a live task (6.18) | Waking `sv` with `pr-status:` messages, and with `pr-ci:` messages when CI fails or passes again (6.19) |
 | Read and answer chat requests | `chat-inbox` and `chat-reply` (6.14) | The user's requests from `sv-chat` |
 
 `<terminal>` is the session's `terminal` in `observe-hc` and `digest` (`<name_prefix><handle>`, equal to `handle` without a `name_prefix`); the ids passed to `state_tool.py` (`--id`, `--worker`, `--project`) and `message_ref` stay unprefixed.
@@ -240,7 +240,7 @@ A report's results always reach the note (Result text); never tell the user to r
 
 #### 6.4 Reconciliation
 
-At the start of every supervisor turn (the user's chat, a signal, a `sv-watch` message, a `/loop` turn) and right after the hook digest, follow [references/reconciliation.md](references/reconciliation.md): run `notes-scan` and handle its events (6.13); handle what `chat-inbox` prints (6.14); list the sessions with `observe-hc` and apply its rules (replaced, active, intended terminated, kept, externally terminated, and not-listed workers; `pr_closed` follow-ups only in a turn that begins with the user's message; project managers through `manager-reconcile`; `stale-waits`). Run the state-change set only when something differs. A `pr-comments:` message goes to 6.17 step 4 and a `pr-status:` message to 6.18 step 2 afterwards. Keep a self-paced `/loop` about every 30 minutes while any worker other than a kept one, or any manager, is `running`, `idle`, or `needs_input`, and stop it when none remains.
+At the start of every supervisor turn (the user's chat, a signal, a `sv-watch` message, a `/loop` turn) and right after the hook digest, follow [references/reconciliation.md](references/reconciliation.md): run `notes-scan` and handle its events (6.13); handle what `chat-inbox` prints (6.14); list the sessions with `observe-hc` and apply its rules (replaced, active, intended terminated, kept, externally terminated, and not-listed workers; `pr_closed` follow-ups only in a turn that begins with the user's message; project managers through `manager-reconcile`; `stale-waits`). Run the state-change set only when something differs. A `pr-comments:` message goes to 6.17 step 4, a `pr-status:` message to 6.18 step 2, and a `pr-ci:` message to 6.19 step 2 afterwards. Keep a self-paced `/loop` about every 30 minutes while any worker other than a kept one, or any manager, is `running`, `idle`, or `needs_input`, and stop it when none remains.
 
 In every turn, after reconciliation, start every `queued` project manager (6.12), then launch every startable `queued` worker with 6.2, replacement workers first, up to `max_workers`. Skip the tasks and projects with `user_hold` or `artifacts_quarantine`, and the queued tasks that `serial-check` prints as not `ready` (6.15).
 
@@ -299,6 +299,10 @@ Only an agent action asking to respond to a PR's review comments automatically s
 #### 6.18 PR status tracking
 
 `sv-watch` tracks every `pr` row of a live task and sends `pr-status:` messages; record each with `state_tool.py pr-status` in its own candidate, and keep the PR status in the task's `summary`. Procedure: [references/queues-batches-prs.md](references/queues-batches-prs.md).
+
+#### 6.19 CI failure response
+
+When CI fails on a tracked PR, `sv-watch` sends a `pr-ci:` message; record it in the task's `pr_ci` and send the failure to the task's worker, which fixes it and pushes to the PR branch without asking, or re-runs an unrelated temporary failure once. After two fixes in a row that did not make CI pass, the worker only investigates and the user decides. Procedure: [references/queues-batches-prs.md](references/queues-batches-prs.md).
 
 ### 7. Recovery (compact / resume / clear / re-creation)
 

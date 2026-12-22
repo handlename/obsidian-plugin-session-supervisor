@@ -127,6 +127,7 @@
 }
 
 .sv-info-chips,
+.sv-info-badges,
 .sv-info-action-meta {
   display: flex;
   flex-wrap: wrap;
@@ -151,6 +152,45 @@
 .sv-info-chip[data-status="in progress"] {
   background: var(--interactive-accent);
   color: var(--text-on-accent);
+}
+
+/* The status of a PR artifact. The label keeps the normal text color, so it stays readable on every tint. */
+.sv-info-badges {
+  margin: var(--size-2-1) 0;
+}
+
+.sv-info-badge {
+  --sv-badge-rgb: var(--mono-rgb-100);
+  border: 1px solid rgba(var(--sv-badge-rgb), 0.5);
+  background: rgba(var(--sv-badge-rgb), 0.15);
+  color: var(--text-normal);
+  white-space: nowrap;
+}
+
+.sv-info-badge:is([data-status="draft"], [data-status="none"]) {
+  border-color: var(--background-modifier-border);
+  background: none;
+  color: var(--text-muted);
+}
+
+.sv-info-badge:is([data-status="open"], [data-status="approved"], [data-status="success"], [data-status="ready"]) {
+  --sv-badge-rgb: var(--color-green-rgb);
+}
+
+.sv-info-badge:is([data-status="review_required"], [data-status="pending"]) {
+  --sv-badge-rgb: var(--color-yellow-rgb);
+}
+
+.sv-info-badge:is([data-status="changes_requested"], [data-status="failure"], [data-status="closed"]) {
+  --sv-badge-rgb: var(--color-red-rgb);
+}
+
+.sv-info-badge[data-status="merged"] {
+  --sv-badge-rgb: var(--color-purple-rgb);
+}
+
+.sv-info-badge[data-status="ready"] {
+  font-weight: var(--font-semibold);
 }
 
 .sv-info-who {
