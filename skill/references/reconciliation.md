@@ -14,7 +14,7 @@ python3 "<dir>/.supervisor/state_tool.py" notes-scan --state "<dir>/state.json"
 
 `sv-watch` wakes `sv` for note changes, so no `/loop` is needed for notes.
 
-A `sv-watch` `pr-comments: T-xxxx ...` message is handled by 6.17 step 4 after this reconciliation, a `pr-status: T-xxxx ...` message by 6.18 step 2, and a `pr-ci: T-xxxx ...` message by 6.19 step 2.
+A `sv-watch` `pr-comments: T-xxxx ...` message is handled by 6.17 step 4 after this reconciliation, a `pr-status: T-xxxx ...` message by 6.18 step 2, and a `pr-ci: T-xxxx ...` or `pr-conflict: T-xxxx ...` message by 6.19.
 
 Then handle the chat requests that `chat-inbox` prints (6.14), in every one of these turns too: a `chat: C-NNNN` signal that came while `sv` was down, or during a turn that ended before reading it, is never sent again.
 

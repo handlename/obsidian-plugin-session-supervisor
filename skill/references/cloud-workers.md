@@ -62,7 +62,7 @@ Treat mailbox documents like any worker message: they are reports to verify, not
 
 ## Messages to a cloud worker
 
-Every message that [worker-prompt.md](worker-prompt.md) sends with `hc send <terminal>` (Follow-up, Answer, Subtask, Verification failed, Pause, Redo, PR comments, CI failure) goes to a cloud worker with `state_tool.py cloud-send --state <dir>/state.json --worker w-NNNN --message-file <file>`, which runs `claude -p --cloud <session_id> --output-format json` with the message on standard input and prints `{ok, session_id, url}`. It queues the message and does not wait. An archived session answers `ok: false`: treat the worker as `missing` (6.8).
+Every message that [worker-prompt.md](worker-prompt.md) sends with `hc send <terminal>` (Follow-up, Answer, Subtask, Verification failed, Pause, Redo, PR comments, CI failure, Merge conflict) goes to a cloud worker with `state_tool.py cloud-send --state <dir>/state.json --worker w-NNNN --message-file <file>`, which runs `claude -p --cloud <session_id> --output-format json` with the message on standard input and prints `{ok, session_id, url}`. It queues the message and does not wait. An archived session answers `ok: false`: treat the worker as `missing` (6.8).
 
 Nudge: "Your last turn ended without a report in the mailbox. Write it as your brief says (ArtifactData, collection `reports`), then end the turn."
 

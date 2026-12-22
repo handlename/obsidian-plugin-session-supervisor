@@ -1029,6 +1029,7 @@ def _shape_errors(state):
             errors.append(f"task {t['id']}: derived_from must be {{task_id, context}} with non-empty strings")
         errors += _pr_comment_watch_errors(t)
         errors += _pr_ci_errors(t)
+        errors += _pr_conflict_errors(t)
     errors += _after_errors(state) + _batch_errors(state)
     for w in state["workers"]:
         for key in ("task_id", "cwd"):
@@ -1078,6 +1079,14 @@ def _pr_ci_errors(task):
             for url, rec in ci.items())):
         return []
     return [f"task {task['id']}: pr_ci must map PR urls to {{head, at, tries}} with tries a non-negative integer"]
+
+
+def _pr_conflict_errors(task):
+    conflicts = task.get("pr_conflict")
+    if conflicts is None or (isinstance(conflicts, dict) and all(
+            PR_URL_RE.match(url) and _fields_ok(rec, ("head", "base")) for url, rec in conflicts.items())):
+        return []
+    return [f"task {task['id']}: pr_conflict must map PR urls to {{head, base}}"]
 
 
 def _str(value):
@@ -6575,13 +6584,22 @@ def pr_ci_message(task, url, pr):
     return f"pr-ci: {task['id']} {url} failed head={head} at={at} tries={tries} rerun={'yes' if same_head else 'no'}"
 
 
+def pr_conflict_message(task, url, pr):
+    """The `pr-conflict:` message for one PR that conflicts with its base branch (references/queues-batches-prs.md
+    6.19), or None when task.pr_conflict already records that head and base."""
+    rec = {"head": pr.get("headRefOid"), "base": pr.get("baseRefName")}
+    if not all(rec.values()) or (task.get("pr_conflict") or {}).get(url) == rec:
+        return None
+    return f"pr-conflict: {task['id']} {url} head={rec['head']} base={rec['base']}"
+
+
 def pr_status_poll(state, notes, runner, memo, rules):
-    """`pr-status:` messages for the pr rows of the live tasks whose status on GitHub differs from the row's, and `pr-ci:`
-    messages for their CI failures (of the first task not on hold when several name the PR). A merged or closed row that
-    has its title is not read again. memo keeps what was sent, so a status or a failure is sent once until sv records
-    it."""
+    """`pr-status:` messages for the pr rows of the live tasks whose status on GitHub differs from the row's, and
+    `pr-conflict:` or `pr-ci:` messages for their merge conflicts and CI failures (of the first task not on hold when
+    several name the PR). A merged or closed row that has its title is not read again. memo keeps what was sent, so a
+    status, a conflict, or a failure is sent once until sv records it."""
     sent, messages = memo.setdefault("pr_status", {}), []
-    ci_sent, ci_read = memo.setdefault("pr_ci", {}), set()
+    problem_sent, problem_read = memo.setdefault("pr_problem", {}), set()
     for task in state.get("tasks", []):
         on_hold = task.get("user_hold") or task.get("artifacts_quarantine") or task.get("cancel")
         for row in _pr_rows(notes.get(task.get("uid"), "")):
@@ -6589,7 +6607,7 @@ def pr_status_poll(state, notes, runner, memo, rules):
                 continue
             url = row["url"]
             proc = runner(["gh", "pr", "view", url, "--json",
-                           "title,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRefOid"])
+                           "title,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRefOid,baseRefName"])
             if proc.returncode != 0:
                 print(f"warning: gh pr view {url}: {(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
                 continue
@@ -6601,13 +6619,15 @@ def pr_status_poll(state, notes, runner, memo, rules):
             if (status, title) != (row.get("status"), row.get("title")) and sent.get(url) != pair:
                 sent[url] = pair
                 messages.append(pr_status_message(task["id"], url, status, title))
-            if on_hold or url in ci_read:
+            if on_hold or url in problem_read:
                 continue
-            ci_read.add(url)
-            message = pr_ci_message(task, url, pr)
-            if message and ci_sent.get(url) != message:
+            problem_read.add(url)
+            # GitHub runs no pull_request workflow on a conflicting PR, so its CI is handled after the conflict.
+            conflicting = status["state"] in ("open", "draft") and pr.get("mergeable") == "CONFLICTING"
+            message = (pr_conflict_message if conflicting else pr_ci_message)(task, url, pr)
+            if message and problem_sent.get(url) != message:
                 messages.append(message)
-            ci_sent[url] = message
+            problem_sent[url] = message
     return messages
 
 

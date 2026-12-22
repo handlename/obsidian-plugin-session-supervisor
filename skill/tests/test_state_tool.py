@@ -7291,6 +7291,37 @@ class PrStatusTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertTrue(st._pr_ci_errors({"id": "T-0030", "pr_ci": bad}))
 
+    def test_poll_sends_a_conflict_once_per_head_and_base_and_before_ci(self):
+        env = self.env()
+        notes, memo = {"20261111_090000": env.text("20261111_090000")}, {}
+        gh = FakeGh(pr={"state": "OPEN", "headRefOid": "a", "baseRefName": "main", "mergeable": "CONFLICTING",
+                        "statusCheckRollup": [dict(check("FAILURE"), completedAt="2026-12-01T00:00:00Z")]})
+        poll = lambda memo: [m for m in st.pr_status_poll(env.state, notes, gh, memo, {}) if not m.startswith("pr-status:")]
+        msg = lambda head, base: f"pr-conflict: T-0030 {PRW} head={head} base={base}"
+        task = env.state["tasks"][0]
+        task["user_hold"] = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
+        self.assertEqual(poll(memo), [])
+        del task["user_hold"]
+        self.assertEqual(poll(memo), [msg("a", "main")])
+        self.assertEqual(poll(memo), [])
+        # Recorded by sv: neither the conflict nor the CI failure behind it is sent by a restarted sv-watch.
+        task["pr_conflict"] = {PRW: {"head": "a", "base": "main"}}
+        env.save()
+        self.assertEqual(st.validate(st._load_view(str(env.state_path))), [])
+        self.assertEqual(poll({}), [])
+        for change, expected in (({"headRefOid": "b"}, [msg("b", "main")]), ({"baseRefName": "dev"}, [msg("a", "dev")]),
+                                 ({"isDraft": True, "headRefOid": "b"}, [msg("b", "main")]),
+                                 ({"state": "MERGED", "headRefOid": "b"}, [])):
+            with self.subTest(change=change):
+                gh.pr, before = dict(gh.pr, **change), gh.pr
+                self.assertEqual(poll({}), expected)
+                gh.pr = before
+        gh.pr = dict(gh.pr, mergeable="MERGEABLE")
+        self.assertEqual([m.split()[0] for m in poll(memo)], ["pr-ci:"])
+        for bad in ({PRW: {"head": "a"}}, {"https://x/y": {"head": "a", "base": "main"}}, []):
+            with self.subTest(bad=bad):
+                self.assertTrue(st._pr_conflict_errors({"id": "T-0030", "pr_conflict": bad}))
+
     def test_message_becomes_row_status_summary_and_merge_ready_action(self):
         env = self.env()
         uid, notes = "20261111_090000", env.dir / "state.next.notes.json"

@@ -8,6 +8,8 @@ Accepted
 
 Amends [12. Track PR status through sv-watch and merge-ready rules in CLAUDE.md](0012-track-pr-status-through-sv-watch-and-merge-ready-rules-in-claude-md.md)
 
+Amended by [29. Resolve merge conflicts of tracked PRs without asking first](0029-resolve-merge-conflicts-of-tracked-prs-without-asking-first.md)
+
 ## Context
 
 `sv-watch` reads the CI state of every tracked PR (ADR 12), but a failure only changed the `pr` row and the `summary`; the user still had to notice it and ask for a fix. The user wants CI watched and failures handled automatically, and decided:
