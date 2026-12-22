@@ -174,13 +174,14 @@ class ReasonModal extends Modal {
 	constructor(
 		app: App,
 		private title: string,
+		private initial: string,
 		private resolve: (reason: string | null) => void,
 	) {
 		super(app);
 	}
 
 	onOpen(): void {
-		let reason = "";
+		let reason = this.initial;
 		const submit = () => {
 			this.done = true;
 			this.resolve(reason);
@@ -192,7 +193,7 @@ class ReasonModal extends Modal {
 			.setDesc("任意。Ctrl/Cmd+Enter で確定")
 			.setClass("sv-note-title")
 			.addTextArea((text) => {
-				text.onChange((v) => {
+				text.setValue(reason).onChange((v) => {
 					reason = v;
 				});
 				text.inputEl.rows = 4;
@@ -215,7 +216,13 @@ class ReasonModal extends Modal {
 	}
 }
 
-/** Asks a free-text reason; null when the dialog is dismissed. */
-export function askReason(app: App, title: string): Promise<string | null> {
-	return new Promise((resolve) => new ReasonModal(app, title, resolve).open());
+/** Asks a free-text reason, starting from initial; null when the dialog is dismissed. */
+export function askReason(
+	app: App,
+	title: string,
+	initial: string,
+): Promise<string | null> {
+	return new Promise((resolve) =>
+		new ReasonModal(app, title, initial, resolve).open(),
+	);
 }
