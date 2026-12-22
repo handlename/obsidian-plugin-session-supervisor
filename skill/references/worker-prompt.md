@@ -125,7 +125,7 @@ Consent paragraph:
 
 | delivery | Paragraph to insert |
 | :--- | :--- |
-| `push_pr` | The permission for the following push / pull request is the user's words written to the supervisor session (the original request or a later message) or written in advance in the `## 概要` of the task's or its project's note: `> {task.push_consent.text}` |
+| `push_pr` | The permission for the following push / pull request is the user's words written to the supervisor session (the original request or a later message) or written in advance in the task's note (`## 概要`, `## 完了条件`, or a subtask) or in the `## 概要` of its project's note: `> {task.push_consent.text}` |
 | `commit` | Do not push, do not create pull requests, and do not write to any remote unless a later message in this session tells you to. |
 | `files` | Do not push, do not create pull requests, and do not write to any remote unless a later message in this session tells you to. |
 
@@ -256,7 +256,7 @@ Make no commits and do not switch branches. Report `branch` = `{branch}`, `commi
 Sent with `hc send <terminal>` to a reused worker (turn-end.md 6.3 step 7, Reuse), which is still on `{branch}` in its own worktree. It replaces the `commit` consent paragraph of that worker's background.
 
 ````markdown
-The user allowed the push in the supervisor session (or in advance in the `## 概要` of the task's or its project's note): `> {task.push_consent.text}`. This replaces the "Do not push" rule of your background for this branch only.
+The user allowed the push in the supervisor session (or in advance in the task's note, in its `## 概要`, `## 完了条件`, or a subtask, or in the `## 概要` of its project's note): `> {task.push_consent.text}`. This replaces the "Do not push" rule of your background for this branch only.
 
 1. Confirm that `git rev-parse HEAD` prints `{commit}`. If it does not, push nothing and end the turn with status `needs_input`, putting the value in `blockers`.
 2. Push your branch:

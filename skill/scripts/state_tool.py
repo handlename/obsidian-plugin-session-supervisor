@@ -127,13 +127,14 @@ DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク")
 # A project note must stay unchanged this long before its edit is reported, so the manager never reads a half-written note.
 PROJECT_EDIT_SETTLE = 60  # also holds back a running task's request (row 27)
 NOTE_MOVED_KEYS = {
-    "tasks": ("title", "request", "status", "user_actions", "agent_actions", "artifacts", "subtasks"),
+    "tasks": ("title", "request", "status", "user_actions", "agent_actions", "artifacts", "subtasks", "done_when"),
     "projects": ("name", "context_doc_url", "overview", "user_actions"),
     "history": ("title", "request", "artifacts"),
 }
 HELD_UA_PREFIX = "held-"
 CONSENT_QUOTE_ERROR = ("{prefix}: push_pr requires push_consent.text quoted from push_consent.message when present, "
-                       "else from the ## 概要 of the project named by push_consent.project, else from the task request")
+                       "else from the ## 概要 of the project named by push_consent.project, the ## 完了条件 of the task with "
+                       "push_consent.done_when, the @agent subtask named by push_consent.subtask, else from the task request")
 AUTO_CLOSE_REASON = "done/user で完了"
 ART_KEYS = ("n", "g", "kind", "ref", "url", "path", "label", "title", "status", "r")
 ART_FIELDS = ("kind", "ref", "url", "path", "label")
@@ -1013,6 +1014,12 @@ def _shape_errors(state):
         elif consent is not None and "project" in consent and (
                 not _str(consent["project"]) or consent["project"] != t.get("project_id") or "message" in consent):
             errors.append(f"task {t['id']}: push_consent.project must be the task's project_id, without message")
+        elif consent is not None and "done_when" in consent and (
+                consent["done_when"] is not True or {"message", "project", "subtask"} & set(consent)):
+            errors.append(f"task {t['id']}: push_consent.done_when must be true, without message, project, or subtask")
+        elif consent is not None and "subtask" in consent and (
+                not (_str(consent["subtask"]) and ST_ID_RE.match(consent["subtask"])) or {"message", "project"} & set(consent)):
+            errors.append(f"task {t['id']}: push_consent.subtask must be an ST-NNNN id, without message or project")
         cancel = t.get("cancel")
         if cancel is not None and not (isinstance(cancel, dict) and all(isinstance(cancel.get(k), str) and cancel.get(k) for k in ("at", "reason"))):
             errors.append(f"task {t['id']}: cancel must be null or {{at, reason}} with non-empty strings")
@@ -1585,8 +1592,21 @@ def _project_transition_errors(current, candidate):
     return errors
 
 
+def _consent_source(task, consent, overviews):
+    """The user's text a consent without message quotes."""
+    if "project" in consent:
+        return overviews.get(consent["project"])
+    if consent.get("done_when"):
+        return task.get("done_when")
+    if "subtask" in consent:
+        # An @user subtask is work the user does, so it lets no worker push.
+        return next((s["text"] for s in task.get("subtasks", [])
+                     if s["id"] == consent["subtask"] and s["assignee"] == "agent"), None)
+    return task.get("request")
+
+
 def _consent_request_errors(current, candidate):
-    """A consent without message must quote the request, or with project the project's ## 概要, when given or changed."""
+    """A consent without message must quote its source (_consent_source) when given or changed."""
     errors = []
     cur_tasks = {t["id"]: t for t in current["tasks"]}
     overviews = {p["id"]: p.get("overview") for p in _projects(candidate)}
@@ -1596,8 +1616,7 @@ def _consent_request_errors(current, candidate):
         if (w.get("delivery") != "push_pr" or "message" in consent or not consent.get("text")
                 or consent == (cur_tasks.get(task.get("id"), {}).get("push_consent") or {})):
             continue
-        source = overviews.get(consent["project"]) if "project" in consent else task.get("request")
-        if consent["text"] not in (source or ""):
+        if consent["text"] not in (_consent_source(task, consent, overviews) or ""):
             errors.append(CONSENT_QUOTE_ERROR.format(prefix=f"worker {w['id']}"))
     return errors
 
@@ -3624,7 +3643,7 @@ def _note_title(item, props):
 
 def join_view(state, notes):
     """Domain view of a v3 state. notes maps uid to note text (after this commit's ops).
-    Tasks get title, request (## 概要), open user actions (plus one read action per awaiting_read worker), artifacts
+    Tasks get title, request (## 概要), done_when (## 完了条件), open user actions (plus one read action per awaiting_read worker), artifacts
     (## 成果物 rows numbered art_from or later) and status; stubs get title, request and the rows before the art_from
     of a revived task with the same id (all rows otherwise); projects get name, context_doc_url, overview (## 概要)
     and user actions."""
@@ -3655,6 +3674,7 @@ def join_view(state, notes):
                                   + [_held_action(task, wid) for wid in task.get("awaiting_read", [])]),
                     agent_actions=_view_agent_actions(sections.get(UA_SECTION)),
                     subtasks=[st for st in parse_subtasks(sections.get(ST_SECTION)) if st["id"]],
+                    done_when=(sections.get(DONE_WHEN_SECTION) or "").strip(),
                     last_artifact_number=max([i["n"] for i in items] + [task.get("last_artifact_number", 0)]))
         task["status"] = derive_status(task, workers_by_id)
         if isinstance(task.get("proposal"), dict):
