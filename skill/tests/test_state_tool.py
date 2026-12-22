@@ -7150,6 +7150,51 @@ class PrStatusTest(unittest.TestCase):
         self.assertEqual(st.pr_status_poll(state, {"20261111_090000": merged}, gh, {}, {}),
                          [f"pr-status: T-0030 {PRW} state=merged review=none ci=none ready=no title=Fix x"])
 
+    def test_ci_failure_message(self):
+        failure = lambda at, **kw: dict(check("FAILURE"), completedAt=at, **kw)
+        t1, t2 = "2026-12-01T00:00:00Z", "2026-12-01T01:00:00Z"
+        rec = lambda head, at, tries: {PRW: {"head": head, "at": at, "tries": tries}}
+        msg = lambda head, at, tries, rerun: f"pr-ci: T-0030 {PRW} failed head={head} at={at} tries={tries} rerun={rerun}"
+        cases = [
+            ("first failure", None, "a", [failure(t1), check("SUCCESS")], msg("a", t1, 0, "no")),
+            ("other job still running", None, "a", [failure(t1), check(None, "IN_PROGRESS")], None),
+            ("commit status fails", None, "a", [{"context": "x", "state": "ERROR", "startedAt": t1}], msg("a", t1, 0, "no")),
+            ("already recorded", rec("a", t1, 0), "a", [failure(t1)], None),
+            ("re-run failed", rec("a", t1, 1), "a", [failure(t2)], msg("a", t2, 1, "yes")),
+            ("new head failed", rec("a", t1, 1), "b", [failure(t2)], msg("b", t2, 2, "no")),
+            ("passed after a failure", rec("a", t1, 1), "b", [check("SUCCESS")], f"pr-ci: T-0030 {PRW} passed"),
+            ("not passed yet", rec("a", t1, 1), "b", [{"context": "x", "state": "PENDING"}], None),
+            ("no checks yet", rec("a", t1, 1), "b", [], None),
+            ("passed without a failure", None, "a", [check("SUCCESS")], None),
+        ]
+        for name, pr_ci, head, checks, expected in cases:
+            with self.subTest(name):
+                pr = {"state": "OPEN", "headRefOid": head, "statusCheckRollup": checks}
+                self.assertEqual(st.pr_ci_message({"id": "T-0030", "pr_ci": pr_ci}, PRW, pr), expected)
+        self.assertIsNone(st.pr_ci_message({"id": "T-0030"}, PRW, {"state": "MERGED", "headRefOid": "a",
+                                                                   "statusCheckRollup": [failure(t1)]}))
+
+    def test_poll_sends_a_ci_failure_once_and_not_for_a_task_on_hold(self):
+        env = self.env()
+        notes, memo = {"20261111_090000": env.text("20261111_090000")}, {}
+        at = "2026-12-01T00:00:00Z"
+        gh = FakeGh(pr={"state": "OPEN", "headRefOid": "a", "statusCheckRollup": [dict(check("FAILURE"), completedAt=at)]})
+        poll = lambda memo: [m for m in st.pr_status_poll(env.state, notes, gh, memo, {}) if m.startswith("pr-ci:")]
+        task = env.state["tasks"][0]
+        task["user_hold"] = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
+        self.assertEqual(poll(memo), [])
+        del task["user_hold"]
+        self.assertEqual(poll(memo), [f"pr-ci: T-0030 {PRW} failed head=a at={at} tries=0 rerun=no"])
+        self.assertEqual(poll(memo), [])
+        # Recorded by sv: a restarted sv-watch (empty memo) does not send it again either.
+        task["pr_ci"] = {PRW: {"head": "a", "at": at, "tries": 0}}
+        env.save()
+        self.assertEqual(st.validate(st._load_view(str(env.state_path))), [])
+        self.assertEqual(poll({}), [])
+        for bad in ({PRW: {"head": "a", "at": at}}, {"https://x/y": {"head": "a", "at": at, "tries": 0}}, []):
+            with self.subTest(bad=bad):
+                self.assertTrue(st._pr_ci_errors({"id": "T-0030", "pr_ci": bad}))
+
     def test_message_becomes_row_status_summary_and_merge_ready_action(self):
         env = self.env()
         uid, notes = "20261111_090000", env.dir / "state.next.notes.json"
