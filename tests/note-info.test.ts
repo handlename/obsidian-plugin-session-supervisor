@@ -91,6 +91,25 @@ describe("noteArtifacts", () => {
 		]);
 	});
 
+	it("leads the link of a Markdown explainer page to the page in the vault, with or without its extension", () => {
+		for (const link of ["ex/u1/report.md", "ex/u1/report"]) {
+			const [row] = noteArtifacts(
+				`## 成果物\n\n- [[${link}|調査結果]] <!-- sv-art {"n":1,"g":1,"kind":"explainer","path":"ex/u1/report.md","label":"調査結果"} --> ^sv-art-1\n`,
+			);
+			expect(row).toEqual({
+				text: "調査結果",
+				url: null,
+				path: "ex/u1/report.md",
+				desc: [],
+			});
+			expect(row && artifactTarget(row, "/v")).toEqual({
+				kind: "vault",
+				path: "ex/u1/report.md",
+			});
+			expect(opensInObsidian(row?.path ?? "")).toBe(true);
+		}
+	});
+
 	it("is empty without the section", () => {
 		expect(noteArtifacts("## 概要\n\n- x\n")).toEqual([]);
 	});

@@ -331,7 +331,7 @@ Revival (task-changes.md 6.7 (c)):
   - `pr` / `ci`: `url` (http or https) is required
   - `doc`: a document that has only a URL, such as a Claude Artifact on claude.ai; `url` (http or https) is required, `path` is forbidden
   - `file`: `path` (absolute) is required; `url` is forbidden
-  - `explainer`: a worker's explainer page; `path` (the vault-relative path of the `.html` file `attach` printed) is required, `url` is forbidden, and `label` (the page's title, shown as the link's text) must not contain `[ ] | < >`. It never satisfies a delivery.
+  - `explainer`: a worker's explainer page; `path` (the vault-relative path of the page in the vault, a `.html` or `.md` file, as `attach` printed it) is required, `url` is forbidden, and `label` (the page's title, shown as the link's text) must not contain `[ ] | < >`. It never satisfies a delivery.
   - `branch` / `commit`: rows of notes written before work branches left `## 成果物`; `ref` is required, `url` optional. They still parse, but the view turns them into `branches` entries (see Work branches) and leaves them out of `artifacts`.
 - `task.branches[]` / `history[].branches[]`: `{ref, head, pushed?}`: `ref` is `<absolute cwd>#<branch>`, `head` a non-empty sha string, `pushed` a boolean (absent means false)
 - `task.status`: `needs_user` | `running` | `waiting` | `done` (derived)

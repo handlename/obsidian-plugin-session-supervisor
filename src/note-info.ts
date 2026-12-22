@@ -75,8 +75,9 @@ export function noteArtifacts(text: string): ArtifactItem[] {
 					? null
 					: (link?.[2] ?? shown.match(/https?:\/\/\S+/)?.[0] ?? null);
 		// Obsidian updates the link, not the data, when the user moves the page: the link comes first.
-		const path =
-			wiki?.[1] ?? (typeof data.path === "string" ? data.path : null);
+		// A link to a Markdown file may leave out its extension.
+		const linked = wiki?.[1]?.replace(/(^|\/)([^./]+)$/, "$1$2.md");
+		const path = linked ?? (typeof data.path === "string" ? data.path : null);
 		items.push({ text: shown, url, path, desc: [] });
 	}
 	return items;

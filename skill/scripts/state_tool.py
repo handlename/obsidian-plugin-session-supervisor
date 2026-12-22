@@ -43,7 +43,7 @@ SUPERVISOR_MODEL = "opus"
 ACTIVE_OBSERVED = ("running", "idle", "needs_input", "missing")
 TASK_STATUSES = ("needs_user", "running", "waiting", "done")
 # doc: a document that has only a URL, such as a Claude Artifact on claude.ai.
-# explainer: an HTML page a worker wrote to explain its result, by the vault path `attach` copied it to. Never a delivery.
+# explainer: an HTML or Markdown page a worker wrote to explain its result, by the vault path `attach` copied it to. Never a delivery.
 ARTIFACT_KINDS = ("branch", "commit", "pr", "ci", "file", "doc", "explainer")
 # Rows of these kinds are read from notes written before work branches moved to task.branches; never written again.
 LEGACY_ARTIFACT_KINDS = ("branch", "commit")
@@ -824,8 +824,8 @@ def _validate_artifact(prefix, artifact, cwds):
         path = artifact.get("path")
         if "url" in artifact:
             errors.append(f"{prefix}: explainer must not have url")
-        if not isinstance(path, str) or not _vault_relative(path) or not path.lower().endswith(".html") or WIKI_LINK_BAD_RE.search(path):
-            errors.append(f"{prefix}: explainer requires the vault-relative path of an .html file")
+        if not isinstance(path, str) or not _vault_relative(path) or not path.lower().endswith((".html", ".md")) or WIKI_LINK_BAD_RE.search(path):
+            errors.append(f"{prefix}: explainer requires the vault-relative path of an .html or .md file")
         if re.search(r"[\[\]|<>\x00-\x1f]", str(artifact.get("label") or "")):
             errors.append(f"{prefix}: explainer label must not contain [ ] | < > or control characters")
     if kind == "file":

@@ -4253,7 +4253,7 @@ class ArtifactSectionTest(unittest.TestCase):
         # The page lies in the vault, outside every worker's cwd.
         self.assertEqual(st._validate_artifact("a", {"kind": "explainer", "path": item["path"]}, ["/w"]), [])
         self.assertFalse(st._delivery_artifacts_ok("files", {"artifacts": [item]}))
-        for bad in ({"path": "/abs/a.html"}, {"path": "../a.html"}, {"path": "a.md"}, {"path": "a|b.html"}, {"path": None},
+        for bad in ({"path": "/abs/a.html"}, {"path": "../a.html"}, {"path": "a.txt"}, {"path": "/abs/a.md"}, {"path": "a|b.html"}, {"path": None},
                     {"url": "https://x"}):
             with self.subTest(bad=bad):
                 self.assertTrue(st._art_errors({**item, **bad}))
@@ -5272,6 +5272,19 @@ class NoteCommitTest(unittest.TestCase):
         confirm_finished(self, self.env, U3, "T-0030")
         self.assertEqual(self.env.load()["history"][0]["uid"], U3)
         self.assertNotIn("T-0030", [t["id"] for t in self.env.load()["tasks"]])
+
+    def test_explainer_rows_of_html_and_markdown_pages_commit(self):
+        paths = ["ex/u1/report.html", "ex/u1/report.md"]
+        code, _, err = self.env.commit(None, {U1: [
+            {"op": "art_add", "items": [{"kind": "explainer", "path": p, "label": "調査結果"}]} for p in paths]})
+        self.assertEqual(code, 0, err)
+        for p in paths:
+            self.assertIn(f"\n- [[{p}|調査結果]] <!-- sv-art ", self.env.text(U1))
+        code, _, err = self.env.commit(None, {U1: [{"op": "log", "text": "次の commit も通る"}]})
+        self.assertEqual(code, 0, err)
+        code, _, err = self.env.commit(None, {U1: [{"op": "art_add", "items": [{"kind": "explainer", "path": "ex/u1/a.txt"}]}]})
+        self.assertEqual(code, 1)
+        self.assertIn(".html or .md file", err)
 
     def crash_ops(self):
         return {U1: [{"op": "log", "text": "検証しました"}, {"op": "ua_add", "ua": {"kind": "ask", "description": "push?"}}],
