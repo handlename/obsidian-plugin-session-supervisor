@@ -7,6 +7,7 @@ const SKILL = "skill";
 const INCLUDE = [
 	"SKILL.md",
 	"references",
+	"scripts/acp_in_dir.py",
 	"scripts/state_tool.py",
 	"assets/chat-CLAUDE.md",
 	"assets/sv.sh",
