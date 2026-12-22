@@ -8,14 +8,14 @@ An Obsidian plugin for the session-supervisor skill, which runs one Claude Code 
 The plugin:
 
 - embeds the skill (`skill/`) in `main.js` and extracts it to `<vault>/.obsidian/plugins/session-supervisor/skill/` in the desktop app,
-- provides commands to change a note's status, to set its title and project, and to open a project or task note by its ID,
-- shows the active project or task note in a side panel view (command **ノートの情報をサイドパネルに表示**): its ID, title, summary, status, and assignee, and for a task the artifacts of `## 成果物` (selecting a row opens it: a URL in the browser, a Markdown or HTML file inside Obsidian (a file outside the vault in a read-only view, on desktop only), any other file with the system's default app; the work branch and commit rows of older notes are not shown) and the actions of `## アクション` (each showing its ID, assignee, and title; selecting one jumps to it in the note; done actions are collapsed under **完了**),
+- provides commands to create a task or project note from its Templater template (**タスクノートを作る**, **プロジェクトノートを作る**; they need Templater), to change a note's status, to set its title and project, and to open a project or task note by its ID,
+- shows the active project or task note in a side panel view (command **ノートの情報をサイドパネルに表示**): its ID, title, summary, status, and assignee, and for a task the artifacts of `## 成果物` (selecting a row opens it: a URL in the browser, a Markdown or HTML file inside Obsidian (a file outside the vault in a read-only view, on desktop only), any other file with the system's default app; the status of a pull request is shown as colored badges; the work branch and commit rows of older notes are not shown) and the actions of `## アクション` (each showing its ID, assignee, and title; selecting one jumps to it in the note; done actions are collapsed under **完了**),
 - styles the kanban dashboard (`styles.css`),
 - runs `setup` of the skill for a supervisor directory from its settings tab (**Supervisor directory**, desktop only), with the current vault as `vault`, and shows the `root` and `name_prefix` of its `CLAUDE.md`,
 - runs `sv.sh start`, `restart`, `stop`, `chat`, or `advisor` (only with `advisor` in `## Locations`) of that supervisor directory from its settings tab (**Supervisor sessions**, desktop only, with the Herdr app running; `restart` and `stop` ask first), with `worker_path` of its `CLAUDE.md` as PATH when set, else the login shell's,
 - creates the root folder and the dashboard again for each root it finds from its settings tab (**Roots → Re-run**),
 - sets the vault folder of the figures workers report, per root, in its settings tab (**Roots → Figures**; empty uses `attachments` of the supervisor's `CLAUDE.md`),
-- opens the explainer pages (`.html`) workers write inside Obsidian, in a sandboxed view without scripts or external resources, with their vault folder set per root like the figures (**Roots → Explainers**).
+- opens the explainer pages (`.html`) workers write inside Obsidian, in a sandboxed view without scripts or external resources (documents you ask a worker for go there too, as `.md` when you ask for Markdown), with their vault folder set per root like the figures (**Roots → Explainers**).
 
 ## Install
 
@@ -44,15 +44,42 @@ The vault interview of the skill (dashboard, templates, note props) still runs i
 
 Prerequisites: Agent Client with its **Claude Code** agent set up (the `claude-agent-acp` command, installed with `npm install -g @agentclientprotocol/claude-agent-acp`), and a supervisor directory `<dir>` set up by the skill.
 
-1. Open the Agent Client chat view, open its menu, and select **New chat in directory...**.
-2. Enter `<dir>/chat` (for example `~/supervisor/personal/chat`) and select **Start**. The chat shows the directory in a banner while it differs from the vault.
-3. Talk to it as to `sv-chat` in Herdr: it reads `digest` and hands requests to `sv` with `chat-send`.
+Register `sv-chat` as a custom agent once. Agent Client starts every new chat in the vault; the bundled `acp_in_dir.py` runs the agent in `<dir>/chat` instead.
 
-To resume an earlier `sv-chat` conversation, including one that `sv.sh` started in Herdr, open **Session history** in a chat view whose directory is `<dir>/chat` (step 2) and restore the session. The history lists the Claude Code sessions of that directory.
+1. In **Settings → Agent Client → Custom agents**, select **Add custom agent** and enter the following, with absolute paths (a `~` in the script's path is not expanded):
+
+   | Field | Value |
+   | :--- | :--- |
+   | **Agent ID** | `sv-chat` (for a second supervisor another one, for example `work-sv-chat`) |
+   | **Display name** | `sv-chat` |
+   | **Path** | `python3` |
+   | **Arguments** (one per line) | `<vault>/.obsidian/plugins/session-supervisor/skill/scripts/acp_in_dir.py`<br>`<dir>/chat`<br>the **Path** of your **Claude Code** agent, for example `claude-agent-acp` |
+   | **Environment variables** | the same as those of your **Claude Code** agent, if any |
+
+2. Reload Obsidian, so that Agent Client adds the command of the new agent.
+
+Then one operation starts a new `sv-chat` conversation:
+
+- In an open chat view: run the command **Agent Client: Switch agent to sv-chat** (assign a hotkey to it if you like). The view remembers the agent, so from then on its **New chat** button starts the next conversation, and the view starts one by itself when Obsidian restarts.
+- With no chat view open: set **Default agent** of Agent Client to `sv-chat`, and its ribbon icon or **Open chat view** opens one.
+- From a note, such as the dashboard, with a button that opens a new view with the prompt filled in (not sent):
+
+  ````markdown
+  ```agent-client
+  type: button
+  text: sv-chat
+  agent: sv-chat
+  prompt: 今の状況を教えて
+  ```
+  ````
+
+Talk to it as to `sv-chat` in Herdr: it reads `digest` and hands requests to `sv` with `chat-send`. Agent Client itself still takes the vault as the directory of these chats, so it shows no directory banner.
+
+To resume an earlier `sv-chat` conversation, including one that `sv.sh` started in Herdr, open **Session history** in a chat view of this agent and restore the session. The history lists the Claude Code sessions of `<dir>/chat`. Restore sessions of other directories with the **Claude Code** agent, since this one always works in `<dir>/chat`.
 
 Caveats:
 
-1. **`hc` must be on the agent's `PATH`.** Agent Client starts the agent through a login shell (`$SHELL -l -c`), and an Obsidian started from the Dock has a minimal `PATH`, so a directory such as `~/.local/bin` that only your interactive shell adds is missing. Without `hc`, `hc ls` / `get` / `read` fail, and `chat-send` ends with an error (`[Errno 2] No such file or directory: 'hc'`, a `FileNotFoundError`) instead of printing `"notified": false`. The request is already stored as `<dir>/.supervisor/chat/C-NNNN.json` by then, and `sv` picks it up from `chat-inbox` at its next reconciliation, so do not send the request again. Add the directory to `PATH` in `~/.zprofile` (or your login shell's profile), or set `PATH` in the environment variables of the Claude Code agent in Agent Client's settings.
+1. **`hc` must be on the agent's `PATH`.** Agent Client starts the agent through a login shell (`$SHELL -l -c`), and an Obsidian started from the Dock has a minimal `PATH`, so a directory such as `~/.local/bin` that only your interactive shell adds is missing. Without `hc`, `hc ls` / `get` / `read` fail, and `chat-send` ends with an error (`[Errno 2] No such file or directory: 'hc'`, a `FileNotFoundError`) instead of printing `"notified": false`. The request is already stored as `<dir>/.supervisor/chat/C-NNNN.json` by then, and `sv` picks it up from `chat-inbox` at its next reconciliation, so do not send the request again. Add the directory to `PATH` in `~/.zprofile` (or your login shell's profile), or set `PATH` in the environment variables of the `sv-chat` agent in Agent Client's settings.
 2. **Do not run one session in two places.** While `sv-chat` runs in Herdr, do not restore the same session in Agent Client: both processes would write to one transcript. Restore only a session that no longer runs (for example after `sv.sh stop`), or start a new chat; `sv-chat` needs no history, because the state and the notes hold the context.
 3. **The signal to `sv` has no sender tag.** `hc send` from outside Herdr sends a bare `chat: C-NNNN` instead of `<hc from="... sv-chat">chat: C-NNNN</hc>`. The request itself is the file under `<dir>/.supervisor/chat/`, and `sv` reads every unanswered one with `chat-inbox`, so it is still handled.
 

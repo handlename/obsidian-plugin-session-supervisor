@@ -241,7 +241,10 @@ describe("changeStatus", () => {
 		askReason.mockReset();
 	});
 
-	it("asks a cancel reason and writes ## 取り消し理由 when cancelling a tracked task", async () => {
+	it.each([
+		["archived", "取り消し理由"],
+		["pending", "保留理由"],
+	])("asks a reason and writes its section on a move to %s", async (status, section) => {
 		const fm: Fm = {
 			tags: ["supervised"],
 			status: "in progress",
@@ -271,15 +274,28 @@ describe("changeStatus", () => {
 			},
 		};
 		pick.mockImplementationOnce(async (_app, items) =>
-			items.find((m: { to: string }) => m.to === "archived/user"),
+			items.find((m: { to: string }) => m.to === `${status}/user`),
 		);
 		askReason.mockResolvedValueOnce("不要になった");
 		// biome-ignore lint/suspicious/noExplicitAny: a minimal fake of App
 		await changeStatus(app as any);
-		expect(askReason).toHaveBeenCalledWith(app, "取り消し理由");
-		expect(content).toContain("## 取り消し理由\n\n不要になった\n");
-		expect(fm.status).toBe("archived");
+		expect(askReason).toHaveBeenCalledWith(app, section, "");
+		expect(content).toContain(`## ${section}\n\n不要になった\n`);
+		expect(fm.status).toBe(status);
 		expect(fm.assignee).toBe("user");
+
+		// Dismissing the dialog, which starts from the reason in the note, changes nothing.
+		fm.status = "in progress";
+		const before = content;
+		pick.mockImplementationOnce(async (_app, items) =>
+			items.find((m: { to: string }) => m.to === `${status}/user`),
+		);
+		askReason.mockResolvedValueOnce(null);
+		// biome-ignore lint/suspicious/noExplicitAny: a minimal fake of App
+		await changeStatus(app as any);
+		expect(askReason).toHaveBeenLastCalledWith(app, section, "不要になった");
+		expect(content).toBe(before);
+		expect(fm.status).toBe("in progress");
 	});
 });
 

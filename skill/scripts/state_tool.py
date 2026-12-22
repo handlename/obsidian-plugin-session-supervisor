@@ -122,8 +122,9 @@ UA_DETECTORS = ("worker_report", "worker_started", "archived_observed", "approva
 UA_META_KEYS = ("rule", "url", "since")
 HOLD_REASONS = ("pause", "invalid")
 SEEN_KEYS = ("status", "assignee", "ua_sha", "art_sha", "doc_shas")
-# Sections of a project note that only the supervisor writes (or that are a fixed kanban): editing them is no project_edit.
-DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク")
+# Sections of a project note that only the supervisor writes (or that are a fixed kanban), and the reason the user puts it
+# on hold for: editing them is no project_edit.
+DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク", "保留理由")
 # A project note must stay unchanged this long before its edit is reported, so the manager never reads a half-written note.
 PROJECT_EDIT_SETTLE = 60  # also holds back a running task's request (row 27)
 NOTE_MOVED_KEYS = {
@@ -1027,6 +1028,7 @@ def _shape_errors(state):
         if derived is not None and not (isinstance(derived, dict) and all(_str(derived.get(k)) for k in ("task_id", "context"))):
             errors.append(f"task {t['id']}: derived_from must be {{task_id, context}} with non-empty strings")
         errors += _pr_comment_watch_errors(t)
+        errors += _pr_ci_errors(t)
     errors += _after_errors(state) + _batch_errors(state)
     for w in state["workers"]:
         for key in ("task_id", "cwd"):
@@ -1067,6 +1069,15 @@ def _pr_comment_watch_errors(task):
             and all(_nonneg_int(v) for v in marks.values()) for url, marks in seen.items())):
         errors.append(f"{prefix}: pr_comments_seen must map PR urls to {{{', '.join(PR_COMMENT_KINDS)}}} with non-negative integers")
     return errors
+
+
+def _pr_ci_errors(task):
+    ci = task.get("pr_ci")
+    if ci is None or (isinstance(ci, dict) and all(
+            PR_URL_RE.match(url) and _fields_ok(rec, ("head", "at")) and _nonneg_int(rec.get("tries"))
+            for url, rec in ci.items())):
+        return []
+    return [f"task {task['id']}: pr_ci must map PR urls to {{head, at, tries}} with tries a non-negative integer"]
 
 
 def _str(value):
@@ -2122,21 +2133,31 @@ def merge_ready_rule(rules, url):
     return rules.get(repo) or rules.get("*") or MERGE_READY_DEFAULT
 
 
+def _is_status_context(check):
+    return check.get("__typename") == "StatusContext" or "context" in check
+
+
+def _check_failed(check):
+    if _is_status_context(check):
+        return check.get("state") in ("FAILURE", "ERROR")
+    return check.get("conclusion") in ("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
+
+
+def _check_pending(check):
+    if _is_status_context(check):
+        return check.get("state") in ("PENDING", "EXPECTED")
+    return check.get("status") != "COMPLETED"
+
+
 def pr_status(pr, rule):
     """The status of a pr row from `gh pr view --json state,isDraft,reviewDecision,mergeable,statusCheckRollup`."""
     state = (pr.get("state") or "").lower()
     if state == "open" and pr.get("isDraft"):
         state = "draft"
     review = (pr.get("reviewDecision") or "none").lower()
-    failed, pending, checks = False, False, pr.get("statusCheckRollup") or []
-    for c in checks:
-        if c.get("__typename") == "StatusContext" or "context" in c:
-            failed |= c.get("state") in ("FAILURE", "ERROR")
-            pending |= c.get("state") in ("PENDING", "EXPECTED")
-        else:
-            failed |= c.get("conclusion") in ("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
-            pending |= c.get("status") != "COMPLETED"
-    ci = "failure" if failed else "pending" if pending else "success" if checks else "none"
+    checks = pr.get("statusCheckRollup") or []
+    ci = ("failure" if any(map(_check_failed, checks)) else "pending" if any(map(_check_pending, checks))
+          else "success" if checks else "none")
     ready = (state == "open" and pr.get("mergeable") != "CONFLICTING"
              and {"approved": review == "approved", "required": review in ("approved", "none"), "any": True}[rule["review"]]
              and (rule["ci"] == "any" or ci in ("success", "none")))
@@ -4498,6 +4519,7 @@ PLUGIN_DATA = ".obsidian/plugins/session-supervisor/data.json"
 # ponytail: assumes the default config folder .obsidian; read it from the vault if someone changes it.
 # The image formats Obsidian embeds with `![[...]]`.
 IMAGE_EXTS = (".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp")
+PAGE_EXTS = (".html", ".md")
 
 
 def vault_locations(supervisor_dir):
@@ -6530,18 +6552,44 @@ def parse_pr_status_message(text):
     return m.group(1), m.group(2), status, m.group(7)
 
 
+def pr_ci_message(task, url, pr):
+    """The `pr-ci:` message for one open PR (references/queues-batches-prs.md 6.19), or None. `failed` once no check run
+    is still running (GitHub re-runs only a finished run), unless task.pr_ci already records that failure; `passed` when
+    CI succeeds after a recorded failure. tries counts the earlier heads that failed since CI last passed; rerun=yes
+    means that this head already failed before and its checks ran again."""
+    checks, head = pr.get("statusCheckRollup") or [], pr.get("headRefOid")
+    if (pr.get("state") or "").lower() != "open" or not head:
+        return None
+    if any(_check_pending(c) and not _is_status_context(c) for c in checks):
+        return None
+    rec = (task.get("pr_ci") or {}).get(url)
+    failed = [c for c in checks if _check_failed(c)]
+    if not failed:
+        passed = rec and checks and not any(map(_check_pending, checks))
+        return f"pr-ci: {task['id']} {url} passed" if passed else None
+    at = max(c.get("completedAt") or c.get("startedAt") or "-" for c in failed)
+    same_head = bool(rec) and rec["head"] == head
+    if same_head and at <= rec["at"]:
+        return None
+    tries = 0 if not rec else rec["tries"] + (not same_head)
+    return f"pr-ci: {task['id']} {url} failed head={head} at={at} tries={tries} rerun={'yes' if same_head else 'no'}"
+
+
 def pr_status_poll(state, notes, runner, memo, rules):
-    """`pr-status:` messages for the pr rows of the live tasks whose status on GitHub differs from the row's. A merged or
-    closed row that has its title is not read again. memo keeps what was sent, so a status is sent once until sv
-    records it."""
+    """`pr-status:` messages for the pr rows of the live tasks whose status on GitHub differs from the row's, and `pr-ci:`
+    messages for their CI failures (of the first task not on hold when several name the PR). A merged or closed row that
+    has its title is not read again. memo keeps what was sent, so a status or a failure is sent once until sv records
+    it."""
     sent, messages = memo.setdefault("pr_status", {}), []
+    ci_sent, ci_read = memo.setdefault("pr_ci", {}), set()
     for task in state.get("tasks", []):
+        on_hold = task.get("user_hold") or task.get("artifacts_quarantine") or task.get("cancel")
         for row in _pr_rows(notes.get(task.get("uid"), "")):
             if (row.get("status") or {}).get("state") in ("merged", "closed") and row.get("title"):
                 continue
             url = row["url"]
             proc = runner(["gh", "pr", "view", url, "--json",
-                           "title,state,isDraft,reviewDecision,mergeable,statusCheckRollup"])
+                           "title,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRefOid"])
             if proc.returncode != 0:
                 print(f"warning: gh pr view {url}: {(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
                 continue
@@ -6553,6 +6601,13 @@ def pr_status_poll(state, notes, runner, memo, rules):
             if (status, title) != (row.get("status"), row.get("title")) and sent.get(url) != pair:
                 sent[url] = pair
                 messages.append(pr_status_message(task["id"], url, status, title))
+            if on_hold or url in ci_read:
+                continue
+            ci_read.add(url)
+            message = pr_ci_message(task, url, pr)
+            if message and ci_sent.get(url) != message:
+                messages.append(message)
+            ci_sent[url] = message
     return messages
 
 
@@ -6860,8 +6915,8 @@ def outdated_templates(folder):
 
 def attach_name_error(name):
     """Why a file name cannot be embedded as `![[...]]`, or None."""
-    if os.path.splitext(name)[1].lower() not in IMAGE_EXTS + (".html",):
-        return f"not an image Obsidian embeds ({', '.join(IMAGE_EXTS)}) nor an explainer page (.html)"
+    if os.path.splitext(name)[1].lower() not in IMAGE_EXTS + PAGE_EXTS:
+        return f"not an image Obsidian embeds ({', '.join(IMAGE_EXTS)}) nor an explainer page ({', '.join(PAGE_EXTS)})"
     if name.startswith(".") or re.search(r"[\[\]|#^<>%\\:\x00-\x1f]", name):
         return "the name must not start with '.' or contain [ ] | # ^ < > % \\ : or control characters"
     return None
@@ -6911,7 +6966,7 @@ def cmd_attach(args):
     root = notes_root(sup)[1]
     attachments = plugin_folder(vault, root, "attachments") or parse_locations(text)[0].get("attachments", ATTACHMENTS_DIR)
     explainers = None
-    if any(f.lower().endswith(".html") for f in args.file):
+    if any(f.lower().endswith(PAGE_EXTS) for f in args.file):
         explainers = plugin_folder(vault, root, "explainers")
     if not re.fullmatch(r"w-\d+", args.worker):
         raise StateError(f"--worker must be a worker id w-NNNN, got {args.worker!r}")
@@ -6919,14 +6974,16 @@ def cmd_attach(args):
     errors = []
     for src in args.file:
         error = (not os.path.realpath(src).startswith(allowed) and f"not inside {allowed}") or \
-            (not os.path.isfile(src) and "not a file") or attach_name_error(os.path.basename(src))
+            (not os.path.isfile(src) and "not a file") or attach_name_error(os.path.basename(src)) or \
+            (src.lower().endswith(".md") and Path(src).read_bytes().removeprefix(b"\xef\xbb\xbf").startswith(b"---")
+             and "an explainer page must not start with frontmatter: it could be read as a task note")
         if error:
             errors.append(f"{src}: {error}")
     if errors:
         raise StateError(errors)
     results = []
     for src in args.file:
-        page = src.lower().endswith(".html")
+        page = src.lower().endswith(PAGE_EXTS)
         rel_dir = f"{(page and explainers) or attachments}/{args.uid}"
         status, dest = attach_image(src, os.path.join(vault, rel_dir))
         rel = f"{rel_dir}/{os.path.basename(dest)}"
@@ -6981,7 +7038,7 @@ def build_parser():
     p.add_argument("--file", required=True)
     p.set_defaults(func=cmd_check_template)
 
-    p = sub.add_parser("attach", help="copy images into <vault>/<attachments>/<uid>/ (the plugin's setting of the root first; .html explainer pages into its explainers folder when set) and print their ![[...]] embeds / [[...]] links (JSON)")
+    p = sub.add_parser("attach", help="copy images into <vault>/<attachments>/<uid>/ (the plugin's setting of the root first; .html / .md explainer pages into its explainers folder when set) and print their ![[...]] embeds / [[...]] links (JSON)")
     p.add_argument("--state", required=True)
     p.add_argument("--uid", required=True, help="the uid of the note the images are embedded in")
     p.add_argument("--worker", required=True, help="the worker that reported the images; each --file must be in its figures folder")

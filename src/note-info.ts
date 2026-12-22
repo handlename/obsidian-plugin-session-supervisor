@@ -1,7 +1,15 @@
 // Pure helpers of the info view: the artifacts and actions of a task note's text.
 
+/** One part of a PR's status: its shown label and its sv-art value (`ready` for the merge-ready mark). */
+export interface StatusBadge {
+	text: string;
+	status: string;
+}
+
 export interface ArtifactItem {
 	text: string;
+	/** The status of a `pr` row, taken out of `text`; empty for other rows. */
+	badges: StatusBadge[];
 	url: string | null;
 	/** The absolute path of a `file` row (its sv-art data's `path`). */
 	path: string | null;
@@ -19,7 +27,7 @@ export interface ActionItem {
 }
 
 /** The body of `## <name>` with each line's index: from below the heading up to the next heading of level 1 or 2. */
-function sectionLines(text: string, name: string): [string, number][] {
+export function sectionLines(text: string, name: string): [string, number][] {
 	const lines = text.split("\n");
 	const start = lines.findIndex((l) => l.trimEnd() === `## ${name}`);
 	if (start < 0) return [];
@@ -33,6 +41,19 @@ const LINK_RE = /\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)/;
 /** Kinds of rows that older versions wrote for work branches; they are not artifacts and are not shown. */
 const LEGACY_KINDS = ["branch", "commit"];
 
+/**
+ * The status text of a pr row (`Open · 承認済み · CI 成功 · マージ可能`) paired with its sv-art `status`.
+ * Empty when the two do not match (a row edited by hand), so that the row keeps its text.
+ */
+function statusBadges(shown: string, status: unknown): StatusBadge[] {
+	if (!status || typeof status !== "object") return [];
+	const { state, review, ci, ready } = status as Record<string, unknown>;
+	const values = [state, review, ci, ...(ready ? ["ready"] : [])];
+	const labels = shown.split(" · ").map((l) => l.trim());
+	if (labels.length !== values.length || labels.includes("")) return [];
+	return labels.map((text, i) => ({ text, status: String(values[i]) }));
+}
+
 /** The rows of `## 成果物`: shown text, the url (the sv-art data's, else the row's link), and the child lines. */
 export function noteArtifacts(text: string): ArtifactItem[] {
 	const items: ArtifactItem[] = [];
@@ -44,7 +65,12 @@ export function noteArtifacts(text: string): ArtifactItem[] {
 			if (!skipping) items.at(-1)?.desc.push((child[1] ?? "").trim());
 			continue;
 		}
-		let data: { url?: unknown; kind?: unknown; path?: unknown } = {};
+		let data: {
+			url?: unknown;
+			kind?: unknown;
+			path?: unknown;
+			status?: unknown;
+		} = {};
 		const comment = line.match(/<!--\s*sv-art\s+(.*?)\s*-->/);
 		if (comment) {
 			try {
@@ -62,14 +88,20 @@ export function noteArtifacts(text: string): ArtifactItem[] {
 			.trim();
 		if (!shown) continue;
 		const link = shown.match(LINK_RE);
-		if (link) shown = shown.replace(LINK_RE, "$1");
+		let badges: StatusBadge[] = [];
+		if (link) {
+			const end = (link.index ?? 0) + link[0].length;
+			badges = statusBadges(shown.slice(end), data.status);
+			if (badges.length) shown = shown.slice(0, end);
+			shown = shown.replace(LINK_RE, "$1");
+		}
 		shown = shown.replace(/\\([[\]])/g, "$1").replace(/^`(.*)`$/, "$1");
 		const url =
 			typeof data.url === "string"
 				? data.url
 				: (link?.[2] ?? shown.match(/https?:\/\/\S+/)?.[0] ?? null);
 		const path = typeof data.path === "string" ? data.path : null;
-		items.push({ text: shown, url, path, desc: [] });
+		items.push({ text: shown, badges, url, path, desc: [] });
 	}
 	return items;
 }

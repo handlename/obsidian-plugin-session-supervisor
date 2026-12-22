@@ -4,8 +4,10 @@ import {
 	availableMoves,
 	CANCEL_REASON_SECTION,
 	guards,
+	HOLD_REASON_SECTION,
 	noteBody,
-	withCancelReason,
+	reasonOf,
+	withReason,
 } from "../src/moves";
 
 const DIR = "skill/tests/fixtures/notes-gen";
@@ -82,14 +84,16 @@ describe("availableMoves", () => {
 	});
 });
 
-describe("withCancelReason", () => {
+describe("withReason", () => {
+	const cancel = (text: string, reason: string) =>
+		withReason(text, CANCEL_REASON_SECTION, reason);
 	const note = readFileSync(`${DIR}/task-done-only.md`, "utf8");
 	const heads = (text: string) =>
 		text.split("\n").filter((l) => l.startsWith("## "));
 
 	it("adds the section before 関連ノート", () => {
 		expect(CANCEL_REASON_SECTION).toBe("取り消し理由");
-		const got = withCancelReason(note, " 不要になった\n");
+		const got = cancel(note, " 不要になった\n");
 		expect(heads(got)).toEqual([
 			"## 概要",
 			"## 完了条件",
@@ -106,13 +110,21 @@ describe("withCancelReason", () => {
 	});
 
 	it("replaces the body of an existing section", () => {
-		const got = withCancelReason(withCancelReason(note, "a"), "b");
-		expect(got).toBe(withCancelReason(note, "b"));
+		const got = cancel(cancel(note, "a"), "b");
+		expect(got).toBe(cancel(note, "b"));
 	});
 
 	it("appends to a note without the later sections", () => {
-		expect(withCancelReason("---\na: 1\n---\n## 概要\n\nx\n", "r")).toBe(
+		expect(cancel("---\na: 1\n---\n## 概要\n\nx\n", "r")).toBe(
 			"---\na: 1\n---\n## 概要\n\nx\n\n## 取り消し理由\n\nr\n",
 		);
+	});
+
+	it("keeps the hold reason apart from the cancel reason, and removes it when blank", () => {
+		const held = withReason(note, HOLD_REASON_SECTION, "返事待ち\n\n- a");
+		expect(reasonOf(held, HOLD_REASON_SECTION)).toBe("返事待ち\n\n- a");
+		expect(reasonOf(held, CANCEL_REASON_SECTION)).toBe("");
+		expect(withReason(held, HOLD_REASON_SECTION, " ")).toBe(note);
+		expect(withReason(note, HOLD_REASON_SECTION, "")).toBe(note);
 	});
 });
