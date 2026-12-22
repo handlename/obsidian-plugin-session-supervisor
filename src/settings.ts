@@ -5,7 +5,7 @@
 export interface SupervisorSettings {
 	/** The vault folder of the figures workers report, by root ("" for the vault root). */
 	attachments: Record<string, string>;
-	/** The vault folder of the explainer pages (.html) workers write, by root. */
+	/** The vault folder of the explainer pages (.html, .md) workers write, by root. */
 	explainers: Record<string, string>;
 	/** The supervisor directory that the settings tab runs state_tool.py setup for. */
 	supervisorDir: string;

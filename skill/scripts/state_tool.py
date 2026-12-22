@@ -4498,6 +4498,7 @@ PLUGIN_DATA = ".obsidian/plugins/session-supervisor/data.json"
 # ponytail: assumes the default config folder .obsidian; read it from the vault if someone changes it.
 # The image formats Obsidian embeds with `![[...]]`.
 IMAGE_EXTS = (".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp")
+PAGE_EXTS = (".html", ".md")
 
 
 def vault_locations(supervisor_dir):
@@ -6893,8 +6894,8 @@ def outdated_templates(folder):
 
 def attach_name_error(name):
     """Why a file name cannot be embedded as `![[...]]`, or None."""
-    if os.path.splitext(name)[1].lower() not in IMAGE_EXTS + (".html",):
-        return f"not an image Obsidian embeds ({', '.join(IMAGE_EXTS)}) nor an explainer page (.html)"
+    if os.path.splitext(name)[1].lower() not in IMAGE_EXTS + PAGE_EXTS:
+        return f"not an image Obsidian embeds ({', '.join(IMAGE_EXTS)}) nor an explainer page ({', '.join(PAGE_EXTS)})"
     if name.startswith(".") or re.search(r"[\[\]|#^<>%\\:\x00-\x1f]", name):
         return "the name must not start with '.' or contain [ ] | # ^ < > % \\ : or control characters"
     return None
@@ -6944,7 +6945,7 @@ def cmd_attach(args):
     root = notes_root(sup)[1]
     attachments = plugin_folder(vault, root, "attachments") or parse_locations(text)[0].get("attachments", ATTACHMENTS_DIR)
     explainers = None
-    if any(f.lower().endswith(".html") for f in args.file):
+    if any(f.lower().endswith(PAGE_EXTS) for f in args.file):
         explainers = plugin_folder(vault, root, "explainers")
     if not re.fullmatch(r"w-\d+", args.worker):
         raise StateError(f"--worker must be a worker id w-NNNN, got {args.worker!r}")
@@ -6952,14 +6953,16 @@ def cmd_attach(args):
     errors = []
     for src in args.file:
         error = (not os.path.realpath(src).startswith(allowed) and f"not inside {allowed}") or \
-            (not os.path.isfile(src) and "not a file") or attach_name_error(os.path.basename(src))
+            (not os.path.isfile(src) and "not a file") or attach_name_error(os.path.basename(src)) or \
+            (src.lower().endswith(".md") and Path(src).read_bytes().removeprefix(b"\xef\xbb\xbf").startswith(b"---")
+             and "an explainer page must not start with frontmatter: it could be read as a task note")
         if error:
             errors.append(f"{src}: {error}")
     if errors:
         raise StateError(errors)
     results = []
     for src in args.file:
-        page = src.lower().endswith(".html")
+        page = src.lower().endswith(PAGE_EXTS)
         rel_dir = f"{(page and explainers) or attachments}/{args.uid}"
         status, dest = attach_image(src, os.path.join(vault, rel_dir))
         rel = f"{rel_dir}/{os.path.basename(dest)}"
@@ -7014,7 +7017,7 @@ def build_parser():
     p.add_argument("--file", required=True)
     p.set_defaults(func=cmd_check_template)
 
-    p = sub.add_parser("attach", help="copy images into <vault>/<attachments>/<uid>/ (the plugin's setting of the root first; .html explainer pages into its explainers folder when set) and print their ![[...]] embeds / [[...]] links (JSON)")
+    p = sub.add_parser("attach", help="copy images into <vault>/<attachments>/<uid>/ (the plugin's setting of the root first; .html / .md explainer pages into its explainers folder when set) and print their ![[...]] embeds / [[...]] links (JSON)")
     p.add_argument("--state", required=True)
     p.add_argument("--uid", required=True, help="the uid of the note the images are embedded in")
     p.add_argument("--worker", required=True, help="the worker that reported the images; each --file must be in its figures folder")
