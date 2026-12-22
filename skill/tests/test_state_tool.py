@@ -5977,6 +5977,77 @@ class ProjectOverviewConsentTest(unittest.TestCase):
                 self.assertTrue(any("push_consent.project must be the task's project_id" in e for e in errors), errors)
 
 
+class DoneCriteriaConsentTest(unittest.TestCase):
+    PR = "https://github.com/org/a/pull/7"
+
+    def setUp(self):
+        self.env = VaultEnv(self)
+        self.env.add_task("T-0020", "w-0020", U1)
+        text = st.apply_note_ops(self.env.text(U1), [
+            {"op": "done_when_set", "text": "- テストが通る\n- PR が作成されている"},
+            {"op": "st_add", "st": {"id": "ST-0001", "text": "push して PR を作る", "assignee": "agent"}},
+            {"op": "st_add", "st": {"id": "ST-0002", "text": "PR を作る", "assignee": "user"}}], NOTE_NOW, 1)[0]
+        self.env.put(U1, text)
+        find(self.env.state["tasks"], "T-0020")["note_seen"] = self.env.values(U1)
+        self.env.save()
+
+    def push(self, consent):
+        """Commits the reuse of the verified commit worker for the push."""
+        cand = self.env.load()
+        commit_artifacts(cand, "T-0020")
+        find(cand["tasks"], "T-0020")["push_consent"] = dict({"at": NOW}, **consent)
+        find(cand["workers"], "w-0020")["delivery"] = "push_pr"
+        return self.env.commit(cand)
+
+    def props(self):
+        props = st.parse_frontmatter(self.env.text(U1))[0]
+        return props["status"], props["assignee"]
+
+    def test_verified_push_worker_is_kept_and_the_note_moves_to_the_user(self):
+        code, _, err = self.push({"text": "PR が作成されている", "done_when": True})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.props(), ("in progress", "agent"))
+        self.assertNotIn("done_when", find(self.env.load()["tasks"], "T-0020"))
+        cand = self.env.load()
+        commit_artifacts(cand, "T-0020", pushed=True)
+        find(cand["tasks"], "T-0020")["kept"] = ["w-0020"]
+        find(cand["workers"], "w-0020")["last_report"] = {"message_ref": "m1", "status": "done", "summary": "s",
+                                                           "next_action": "", "at": NOW}
+        code, _, err = self.env.commit(cand, {U1: [
+            {"op": "art_add", "items": [{"n": 1, "kind": "pr", "url": self.PR}]},
+            {"op": "report_set", "text": f"PR を作成した: {self.PR}"},
+            {"op": "st_set", "id": "ST-0001", "done": True}, {"op": "st_set", "id": "ST-0002", "done": True}]})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(find(self.env.load()["tasks"], "T-0020")["kept"], ["w-0020"])
+        self.assertEqual(self.props(), ("in progress", "user"))
+        # The user may edit the criteria later: a recorded consent is not checked again.
+        self.env.put(U1, self.env.text(U1).replace("- PR が作成されている\n", ""))
+        self.assertEqual(self.env.commit()[0], 0)
+
+    def test_consent_quoted_from_an_agent_subtask(self):
+        code, _, err = self.push({"text": "push して PR を作る", "subtask": "ST-0001"})
+        self.assertEqual(code, 0, err)
+
+    def test_consent_must_quote_its_source(self):
+        for consent in ({"text": "PR が作成されている"}, {"text": "push してよい", "done_when": True},
+                        {"text": "PR が作成されている", "subtask": "ST-0001"},
+                        {"text": "PR を作る", "subtask": "ST-0002"}, {"text": "PR を作る", "subtask": "ST-0009"}):
+            with self.subTest(consent=consent):
+                code, _, err = self.push(consent)
+                self.assertNotEqual(code, 0)
+                self.assertIn("push_consent.text quoted", err)
+
+    def test_consent_names_one_source(self):
+        for consent, key in (({"done_when": False}, "done_when"), ({"done_when": "PR が作成されている"}, "done_when"),
+                             ({"done_when": True, "message": "PR が作成されている"}, "done_when"),
+                             ({"done_when": True, "subtask": "ST-0001"}, "done_when"),
+                             ({"subtask": "UA-0001"}, "subtask"), ({"subtask": "ST-0001", "message": "PR が作成されている"}, "subtask")):
+            with self.subTest(consent=consent):
+                code, _, err = self.push(dict({"text": "PR が作成されている"}, **consent))
+                self.assertNotEqual(code, 0)
+                self.assertIn(f"push_consent.{key} must be", err)
+
+
 class ParentProjectTest(unittest.TestCase):
     def test_resolves_links_to_open_projects(self):
         state, _ = v2_state()
