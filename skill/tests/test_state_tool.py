@@ -5818,6 +5818,19 @@ class ProjectEditTest(unittest.TestCase):
         os.utime(self.env.path(U2), (time.time() - 120,) * 2)
         self.assertEqual([(e["event"], e["sections"]) for e in self.env.scan()["events"]], [("project_edit", ["概要"])])
 
+    def test_a_hold_reason_is_kept_and_reports_only_the_pause(self):
+        self.edit("## 関連ノート", "## 保留理由\n\n返事待ち\n\n## 関連ノート")
+        self.edit('status: "in progress"', 'status: "pending"')
+        self.edit('assignee: "agent"', 'assignee: "user"')
+        self.assertIn("## 保留理由", self.env.text(U2))
+        events = self.env.scan()["events"]
+        self.assertEqual([e["event"] for e in events], ["pause"])
+        self.ack(events[0])
+        self.assertEqual(self.env.commit(None, {U2: [{"op": "log", "text": "保留しました"}]})[0], 0)
+        self.assertIn("## 保留理由\n\n返事待ち\n", self.env.text(U2))
+        os.utime(self.env.path(U2), (time.time() - 120,) * 2)
+        self.assertEqual(self.env.scan()["events"], [])
+
     def test_a_seen_without_doc_shas_gets_them_on_the_next_write(self):
         state = self.env.load()
         del find(state["projects"], "P-0001")["note_seen"]["doc_shas"]

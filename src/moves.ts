@@ -1,4 +1,5 @@
 import MOVES from "./moves.json";
+import { sectionLines } from "./note-info";
 
 export type Kind = "task" | "project";
 export type Guard =
@@ -79,22 +80,36 @@ export function availableMoves(note: NoteState): Move[] {
 }
 
 export const CANCEL_REASON_SECTION = "取り消し理由";
+export const HOLD_REASON_SECTION = "保留理由";
+
+/** The body of the reason section `## <section>` of text, "" when it has none. */
+export function reasonOf(text: string, section: string): string {
+	return sectionLines(text, section)
+		.map(([line]) => line)
+		.join("\n")
+		.trim();
+}
 
 /**
- * text with reason as the body of `## 取り消し理由`: an existing one is replaced; a new one goes where state_tool keeps
- * `## 完了報告`, before `## 関連ノート`, `## 関連資料`, or `## ログ`, else at the end. state_tool keeps sections it does not
- * know as they are.
+ * text with reason as the body of `## <section>`: an existing one is replaced, or removed when reason is blank; a new
+ * one goes where state_tool keeps `## 完了報告`, before `## 関連ノート`, `## 関連資料`, or `## ログ`, else at the end.
+ * state_tool keeps sections it does not know as they are.
  */
-export function withCancelReason(text: string, reason: string): string {
+export function withReason(
+	text: string,
+	section: string,
+	reason: string,
+): string {
 	const lines = text.split("\n");
-	const head = `## ${CANCEL_REASON_SECTION}`;
-	const block = [head, "", reason.trim(), ""];
+	const head = `## ${section}`;
+	const block = reason.trim() ? [head, "", reason.trim(), ""] : [];
 	const start = lines.indexOf(head);
 	if (start >= 0) {
 		const end = lines.findIndex((l, i) => i > start && /^#{1,2} /.test(l));
 		lines.splice(start, (end < 0 ? lines.length : end) - start, ...block);
 		return lines.join("\n");
 	}
+	if (!block.length) return text;
 	const next = lines.findIndex((l) =>
 		["## 関連ノート", "## 関連資料", "## ログ"].includes(l),
 	);

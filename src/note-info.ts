@@ -27,7 +27,7 @@ export interface ActionItem {
 }
 
 /** The body of `## <name>` with each line's index: from below the heading up to the next heading of level 1 or 2. */
-function sectionLines(text: string, name: string): [string, number][] {
+export function sectionLines(text: string, name: string): [string, number][] {
 	const lines = text.split("\n");
 	const start = lines.findIndex((l) => l.trimEnd() === `## ${name}`);
 	if (start < 0) return [];

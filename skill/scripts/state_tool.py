@@ -122,8 +122,9 @@ UA_DETECTORS = ("worker_report", "worker_started", "archived_observed", "approva
 UA_META_KEYS = ("rule", "url", "since")
 HOLD_REASONS = ("pause", "invalid")
 SEEN_KEYS = ("status", "assignee", "ua_sha", "art_sha", "doc_shas")
-# Sections of a project note that only the supervisor writes (or that are a fixed kanban): editing them is no project_edit.
-DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク")
+# Sections of a project note that only the supervisor writes (or that are a fixed kanban), and the reason the user puts it
+# on hold for: editing them is no project_edit.
+DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク", "保留理由")
 # A project note must stay unchanged this long before its edit is reported, so the manager never reads a half-written note.
 PROJECT_EDIT_SETTLE = 60  # also holds back a running task's request (row 27)
 NOTE_MOVED_KEYS = {
