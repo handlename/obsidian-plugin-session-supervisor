@@ -1,6 +1,6 @@
 # Serial queues, batches, and PR tracking
 
-The full text of SKILL.md 6.15 (Serial queues), 6.16 (Batches), 6.17 (PR comment watch), 6.18 (PR status tracking), and 6.19 (CI failure response). Section numbers (`section N`, `6.x`) refer to [SKILL.md](../SKILL.md), which keeps a summary of each section under the same number and names the reference that holds its full text.
+The full text of SKILL.md 6.15 (Serial queues), 6.16 (Batches), 6.17 (PR comment watch), 6.18 (PR status tracking), and 6.19 (CI failure and conflict response). Section numbers (`section N`, `6.x`) refer to [SKILL.md](../SKILL.md), which keeps a summary of each section under the same number and names the reference that holds its full text.
 
 ## 6.15 Serial queues
 
@@ -50,7 +50,7 @@ When the user asks in an agent action that the agent respond to the review comme
 
 Every `pr` row of a live task's `## 成果物` shows its PR's status (Draft / Open / Merged / Closed, the review, CI), the note's `summary` repeats it, and once every open PR of the task is ready to merge the task waits for the user (`in progress` / `user`). Nothing turns it on: every recorded PR is tracked. The supervisor itself never runs `gh`.
 
-1. **Detect**: `sv-watch` runs `gh pr view <url> --json title,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRefOid` for every `pr` row of every task in `state.json`, at most every `--pr-interval` seconds (default 180), except rows already `merged` or `closed` that have their title. It judges readiness by the repository's rule of `## Merge-ready` in `<dir>/CLAUDE.md` ([follow-ups-format.md](follow-ups-format.md), Merge-ready): the PR is open (not a draft), has no merge conflict, and meets the rule's `review` and `ci`. When the status or the PR title differs from the row's, it sends `pr-status: T-xxxx <pr url> state=<draft|open|merged|closed> review=<approved|changes_requested|review_required|none> ci=<success|failure|pending|none> ready=<yes|no> title=<PR title>` once.
+1. **Detect**: `sv-watch` runs `gh pr view <url> --json title,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRefOid,baseRefName` for every `pr` row of every task in `state.json`, at most every `--pr-interval` seconds (default 180), except rows already `merged` or `closed` that have their title. It judges readiness by the repository's rule of `## Merge-ready` in `<dir>/CLAUDE.md` ([follow-ups-format.md](follow-ups-format.md), Merge-ready): the PR is open (not a draft), has no merge conflict, and meets the rule's `review` and `ci`. When the status or the PR title differs from the row's, it sends `pr-status: T-xxxx <pr url> state=<draft|open|merged|closed> review=<approved|changes_requested|review_required|none> ci=<success|failure|pending|none> ready=<yes|no> title=<PR title>` once.
 2. **Record**: for a `pr-status:` message, copy the state to a candidate and run, with the message as it came:
 
    ```bash
@@ -61,7 +61,9 @@ Every `pr` row of a live task's `## 成果物` shows its PR's status (Draft / Op
 3. **Summary**: while a task has an open PR, keep its status in every `summary` you write for the task (for example `w-0133 が修正中。PR: org/repo#42 Open · レビュー待ち · CI 成功`).
 4. A merged PR also completes its `pr_closed` follow-ups at the next user turn (6.4); `pr-status` changes nothing of them.
 
-## 6.19 CI failure response
+## 6.19 CI failure and conflict response
+
+Steps 1 to 6 are for a CI failure; a merge conflict follows them with the differences under Merge conflicts.
 
 When CI fails on a PR of a live task, a worker finds the cause and fixes it, or re-runs an unrelated temporary failure once, without asking first. Nothing turns it on: it covers every PR that 6.18 tracks, whatever the `ci` of its `## Merge-ready` rule. The supervisor itself never runs `gh`.
 
@@ -71,3 +73,12 @@ When CI fails on a PR of a live task, a worker finds the cause and fixes it, or 
 4. **Limit**: with `tries` 2 or more, two fixes in a row did not make CI pass: send the message in its limit form, which lets the worker investigate only and end with `needs_input`. That is the usual guidance (6.3 step 4). When the user's answer asks for more fixes, set the entry's `tries` to 0 in that candidate and relay it with the Answer message and its approval line for CI fixes. While that guidance is open, record a further failure (step 2) without sending it.
 5. **Consent**: the user decided for this feature that a worker pushes a CI fix to the PR's own branch without asking (ADR 23). That covers only a fix of the reported failure and the re-run of failed jobs, on that branch, never a force push, another branch, a new PR, or a merge. It is not recorded as `push_consent` and adds no push decision: the pushed head is observed as usual (6.3 step 6).
 6. **Finish**: verify the worker's `done` with 6.3 step 5 as for any follow-up (`pr.headRefOid` equals `head`; a re-run alone leaves the head as it was). `log` the cause and what was done. A project task goes through Manager Review as for any follow-up. Do not wait for CI: its result comes as the next `pr-ci:` message.
+
+**Merge conflicts**: when a PR of a live task conflicts with its base branch, a worker merges the base branch into the PR branch, resolves the conflict, and pushes, without asking first.
+
+- **Detect**: from the same read, `sv-watch` sends `pr-conflict: T-xxxx <pr url> head=<sha> base=<branch>` once per head and base while GitHub reports the PR as `CONFLICTING`, for the same PRs and tasks as step 1. While a PR conflicts it sends no `pr-ci:` message for it: GitHub runs no `pull_request` workflow on such a PR, and the merge gives CI a new head.
+- **Record**: as in step 2, set `pr_conflict[<pr url>] = {head, base}` and add the `log` op (「org/repo#42 の conflict を w-0005 に送りました」). Drop a message whose `head` and `base` are already recorded, or whose task is no longer live. Nothing is sent when the conflict is gone; leave the entry, the next conflict replaces it.
+- **Route** the Merge conflict message as in step 3. There is no limit on tries: a pushed merge ends the conflict, and only a later change of the base brings a new one.
+- **Decision**: a worker that cannot settle the conflict from the code and the history of both sides changes nothing and ends with `needs_input`, the usual guidance (6.3 step 4). Relay the user's answer with the Answer message and its approval line for a merge conflict. While that guidance is open, record a further conflict without sending it.
+- **Consent**: the user asked for conflicts to be handled as CI failures are (ADR 0029). Step 5 applies: it covers only the merge of the PR's base branch and its resolution, on the PR's own branch.
+- **Finish**: as in step 6. `log` the conflicting files and how they were resolved.
