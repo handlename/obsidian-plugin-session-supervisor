@@ -31,7 +31,7 @@ Record a follow-up from this chat as an agent action (section 5): `ua_add {ua: {
 **Original branch** (decided once, when the follow-up worker starts): for the target `cwd`, scan the `branches` of the task (of the stub in (c)) in array order and take the last entry whose `ref` starts with `<cwd>#`. Revived stubs keep "old, then new" order, so this is always the newest generation.
 
 - Original commit: that entry's `head` (as for "Expected sha" in 6.3 step 7).
-- Original PR: never read from the artifacts (`pr` artifacts are appended later and name no branch). Run one observer (6.0, purpose `pr-state` branch mode, target `repo` = `cwd`, `branch` = the original branch).
+- Original PR: never read from the artifacts (`pr` artifacts are appended later and name no branch). Run one observer (6.0, purpose `pr-state`, target `repo` = `cwd`, `branch` = the original branch).
 
 Start of a follow-up worker in (b) and (c):
 

@@ -33,7 +33,7 @@ The checklist that SKILL.md's Verification section points to: what must hold for
 - No branch was deleted, the branches of terminated workers still exist (`branch_exists` from a `repo-side` observer), and no worktree was removed except by `remove-worktree`.
 - While any worker other than a kept one is `running`, `idle`, or `needs_input`, periodic reconciliation is active; with none, it is stopped.
 - Every `pr` artifact recorded in this session has the follow-up user actions its `## Follow-ups` rules require (none when the section is absent or invalid).
-- A `pr_closed` follow-up whose PR was merged or closed is gone after the first user turn that followed the merge or close.
+- A `pr_closed` follow-up whose PR was merged or closed is gone after the `pr-status:` message of the merge or close was handled.
 - Every `pr-status:` message of this session was recorded with `state_tool.py pr-status` in its own candidate, and no `auto=pr_ready` user action was added or acked by hand.
 - Every `pr-comments:` message of this session was recorded in `pr_comments_seen` and went to a worker; every reply posted without the user's approval was a fact-only reply to a comment of such a message and is in the task's log, and no change was made or pushed for a comment before the user approved it (queues-batches-prs.md 6.17).
 - Every `pr-ci:` message of this session was recorded in `pr_ci`; each failure went to a worker (in the limit form from `tries` 2), and the pushes without `push_consent` that followed were fixes of that failure on the PR's own branch (queues-batches-prs.md 6.19 step 5).

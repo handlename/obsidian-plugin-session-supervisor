@@ -7667,6 +7667,36 @@ class PrStatusTest(unittest.TestCase):
         self.assertEqual(poll_status(state, {"20261111_090000": merged}, gh, {}),
                          [f"pr-status: T-0030 {PRW} state=merged review=none ci=none ready=no title=Fix x"])
 
+    def test_the_end_of_a_pr_completes_its_follow_ups(self):
+        env, uid, other = VaultEnv(self), "20261111_090000", PRW.replace("/42", "/43")
+        env.add_task("T-0030", "w-0030", uid, groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2), {"n": 3, "kind": "pr", "url": PRW},
+                                                       {"n": 4, "kind": "pr", "url": other}]])
+        env.save()
+        poll = lambda text, memo: [m for m in poll_status(env.load(), {uid: text}, gh, memo) if f" {PRW} " in m]
+        ua = lambda rule, url, detector="pr_closed": {"op": "ua_add", "ua": {"kind": "auto" if detector else "ask", "detector": detector,
+                                                      "description": f"Review {rule}", "rule": rule, "url": url}}
+        code, _, err = env.commit(ops={uid: [ua("mine", PRW), ua("other", other), ua("manual", PRW, None)]})
+        self.assertEqual(code, 0, err)
+        actions = lambda: {u["rule"]: u for u in st.parse_user_actions(note_section(env.text(uid), "アクション")) if u["rule"]}
+        merged = f"pr-status: T-0030 {PRW} state=merged review=none ci=none ready=no title=Fix x"
+        gh = FakeGh(pr=dict(FakeGh().pr, state="MERGED", title="Fix x"))
+        # The row already shows the merge, as after a pr-status of an earlier version, but the follow-up is still open.
+        shown = env.text(uid).replace('"kind":"pr",', '"kind":"pr","title":"Fix x","status":{"state":"merged","review":"none","ci":"none","ready":false},')
+        env.put(uid, shown)
+        memo = {}
+        self.assertEqual(poll(shown, memo), [merged])
+        self.assertEqual(poll(shown, memo), [])
+        ops = st.pr_status_ops("T-0030", shown, PRW, st.parse_pr_status_message(merged)[2], NOW, "Fix x")
+        self.assertEqual([op["id"] for op in ops if op["op"] == "ua_ack"], [actions()["mine"]["id"]])
+        still_open = st.parse_pr_status_message(merged.replace("merged", "open"))[2]
+        self.assertNotIn("ua_ack", [op["op"] for op in st.pr_status_ops("T-0030", shown, PRW, still_open, NOW)])
+        state = env.load()
+        state["tasks"][0]["note_seen"] = st.note_values(shown)
+        code, _, err = env.commit(state, {uid: ops})
+        self.assertEqual(code, 0, err)
+        self.assertEqual({rule: st.ua_open(u) for rule, u in actions().items()}, {"mine": False, "other": True, "manual": True})
+        self.assertEqual([row["url"] for _, row in st.pr_status_rows(env.load(), {uid: env.text(uid)})], [other])
+
     def test_ci_failure_message(self):
         failure = lambda at, **kw: dict(check("FAILURE"), completedAt=at, **kw)
         t1, t2 = "2026-12-01T00:00:00Z", "2026-12-01T01:00:00Z"
