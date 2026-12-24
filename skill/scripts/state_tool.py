@@ -1751,37 +1751,10 @@ def _is_waiting_start(ua, task_id):
         waiting_start_description(task_id, lang) for lang in WAITING_START}
 
 
-def _startable_workers(state, task, workers_by_id):
-    # A task the user paused or marked invalid, or whose artifacts are quarantined, starts nothing.
-    if task.get("cancel") or task.get("user_hold") or task.get("artifacts_quarantine"):
-        return []
-    # A replacement is started on the next user message anyway, so it needs no user action.
-    replacements = {w.get("replaced_by") for w in state["workers"]}
-    return [
-        w for w in (workers_by_id.get(wid) for wid in task["worker_ids"])
-        if w and w["kind"] == "non-git" and w["intended_state"] == "queued" and w["observed_state"] == "none"
-        and w["id"] not in replacements and not cwd_busy(state, w["cwd"])
-    ]
-
-
-def _sync_waiting_start_actions(current, state, now):
-    # Event-driven turns cannot start sessions, so when a non-git cwd frees up the
-    # waiting task is surfaced as a user action and started on the next user message.
-    # The action is dropped as soon as no worker of the task is startable any more
-    # (it was started, removed, or its cwd is held again), so it never pins needs_user.
-    next_num = _next_ua_number(state)
-    workers_by_id = {w["id"]: w for w in state["workers"]}
+def _drop_waiting_start_actions(state):
+    # Earlier versions asked the user for a message when a waiting task could start; every turn starts it now.
     for task in state["tasks"]:
-        startable = _startable_workers(state, task, workers_by_id)
-        actions = task.setdefault("user_actions", [])
-        if not startable:
-            task["user_actions"] = [ua for ua in actions if not _is_waiting_start(ua, task["id"])]
-            continue
-        freed = any(cwd_busy(current, w["cwd"]) for w in startable)
-        if freed and not any(_is_waiting_start(ua, task["id"]) for ua in actions):
-            desc = waiting_start_description(task["id"], note_lang(task.get("request")))
-            actions.append({"id": f"UA-{next_num:04d}", "description": desc, "since": now})
-            next_num += 1
+        task["user_actions"] = [ua for ua in task.get("user_actions", []) if not _is_waiting_start(ua, task["id"])]
 
 
 def _sync_completion_actions(state, now):
@@ -1839,7 +1812,7 @@ def next_state(current, candidate, now):
     if errors:
         raise StateError(errors)
 
-    _sync_waiting_start_actions(current, state, now)
+    _drop_waiting_start_actions(state)
     _sync_completion_actions(state, now)
     _end_external_waits(current, state)
     errors = _batch_review_errors(current, state)

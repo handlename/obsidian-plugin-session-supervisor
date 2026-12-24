@@ -46,7 +46,6 @@ Reserved headings: the user actions below are recognized by their heading, by th
 | `Hub wait w-NNNN (T-xxxx <title>): ...` (6.4) | `マネージャーの回答待ち w-NNNN (T-xxxx <title>): ...` |
 | `Review wait w-NNNN (T-xxxx <title>): ...` (6.4) | `レビュー待ち w-NNNN (T-xxxx <title>): ...` |
 | `Decide whether to push branch <branch> of <repo> (and whether to open a PR)` (6.3 step 6; `commit` finds a push decision by the word `push` and the branch name, so keep both) | `<repo> のブランチ <branch> を push するか(PR を作るか)決めてください` |
-| `Waiting task T-xxxx can start now: send any message to the supervisor to start it.` (written by `commit` itself) | `待機中のタスク T-xxxx を開始できます: supervisor に何かメッセージを送ると開始します。` |
 | `Confirm that the project is done: <summary> (set done / user if it is, in progress / agent to continue)` (6.11 `project_done`) | `プロジェクトの完了を確認してください: <summary>(完了なら done/user、続けるなら in progress/agent にしてください)` |
 | `T-xxxx of this project is still running. To cancel it, set its task note to archived; otherwise the project closes when it finishes` (6.13 project `confirm`) | `配下の T-xxxx が稼働中です。キャンセルするならそのタスクノートを archived にしてください。放置すれば終わり次第 close します` |
 | `Write the additional request` (6.13 `reopen`) | `追加の依頼を書いてください` |
@@ -69,7 +68,6 @@ Reserved headings: the user actions below are recognized by their heading, by th
 | Task: "PRs are ready to merge: <labels>" (`PR がマージ可能です: <labels>`) | `auto=pr_ready` | 6.18 step 2 (`pr-status`) | `pr-status` itself, when a PR of the task is no longer ready (a new commit, a failing check, merged, closed) |
 | Task: "Hub wait w-xxxx (...)" | `auto=worker_report` | 6.4 (`stale-waits`, kind `hub`) | The worker's next report, `replaced_by`, or cancel |
 | Task: "Review wait w-xxxx (...)" | `auto=review_state` | 6.4 (`stale-waits`, kind `review`) | `review.state` leaving `requested`, a new review id, `replaced_by`, or cancel |
-| Task: waiting task can start now | `auto=start_possible` | `commit` | `commit` itself |
 | Task: completion ask "The work is done: check the grounds in 完了報告 and the results, then set this note to done / user" (Reserved headings) | `auto=task_done` | `commit`, when every worker of a task is finished and nothing else is open; that commit must carry the task's `report_set` (section 4, "Completion report") | `commit` itself: the user confirms (6.13 `confirm`; in this chat, "完了でいい" and the like for that task: record `confirmed` in a candidate), or more work starts (a follow-up worker, 6.7 (b)) |
 | Task: batch confirmation ask "Check the results of T-xxxx, T-yyyy in 完了報告, then set this note to done / user: those tasks become done / user with it" (6.16) | `auto=task_done` | `commit`, on a batch confirmation task (`confirms`) that has no worker; that commit must carry its `report_set` | `commit` itself, as for the completion ask; the user's confirmation also confirms the members it covers (6.16 step 5) |
 | Task: where to work / Project: the context document (new requests from notes) | `ask answer` | 6.1, 6.10 | The answer; then 6.1 step 1 or 6.10 runs again |
