@@ -3642,6 +3642,16 @@ class FrontmatterTest(unittest.TestCase):
         self.assertEqual((props["status"], props["assignee"], props["parent"]), ("in progress", "user", "[[20261101_090000]]"))
         self.assertEqual(props["created_at"], "2026-11-09 22:15:00")
 
+    def test_only_a_newline_ends_a_line(self):
+        for title in ("a\u2028b", "a\u2029b", "a\u0085b", "a\x0bb"):
+            for nl in ("\n", "\r\n"):
+                with self.subTest(title=title, nl=nl):
+                    text = nl.join(["---", f"title: {title}", 'status: "backlog"', "---", "本文", ""])
+                    self.assertEqual(st.parse_frontmatter(text), ({"title": title, "status": "backlog"}, f"本文{nl}", []))
+                    self.assertEqual(st.set_props(text, {"status": "done"}), text.replace("backlog", "done"))
+                    self.assertEqual(st.parse_frontmatter(st.set_props(text, {"title": title + "c"}))[0]["title"], title + "c")
+        self.assertEqual(st.parse_frontmatter("")[2], ["missing frontmatter"])
+
     def test_outside_the_subset_is_an_error_and_never_written(self):
         text = note("note_unsupported")
         _, _, errors = st.parse_frontmatter(text)
