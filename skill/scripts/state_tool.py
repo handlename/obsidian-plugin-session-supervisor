@@ -227,7 +227,8 @@ PROJECT_NAME_RE = re.compile(r"^P-\d{4,}-[a-z0-9-]{1,40}$")
 
 GUARD_MATCHER = "Edit|MultiEdit|Write|NotebookEdit|Bash"
 GUARD_INPUT_KEYS = {"Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path", "Bash": "command"}
-GUARD_PROTECTED = (".claude", "state.json", ".supervisor/state_tool.py", "sv.sh")
+CORE_RULES = ".supervisor/core-rules.md"
+GUARD_PROTECTED = (".claude", "state.json", ".supervisor/state_tool.py", CORE_RULES, "sv.sh")
 GUARD_SEPARATOR_CHARS = frozenset(";&|()\n")
 GUARD_SHELLS = ("sh", "bash", "zsh")
 GUARD_WORD_RE = re.compile(r"(?<![\w./-])(git|jj|gh|hc)(?![\w.-])")
@@ -1903,6 +1904,7 @@ def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
     """prefix: the name_prefix of the hc terminal names shown for herdr sessions; None leaves them out."""
     sup = state.get("supervisor", {})
     workers_by_id = {w.get("id"): w for w in state.get("workers", [])}
+    rules = os.path.join(os.path.dirname(os.path.abspath(state_path)), CORE_RULES)
     lines = [
         f"[session-supervisor] state rev {state.get('rev')} (updated {state.get('updated_at')})",
         "Before acting: use the session-supervisor skill, run its capability check, then reconcile workers with the live session list.",
@@ -1916,6 +1918,7 @@ def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
     lines += [
         f"supervisor session_ids: {', '.join(sup.get('session_ids', [])) or '(none)'}",
         f"termination_consent: {'recorded' if sup.get('termination_consent') else 'missing (ask the user once)'}",
+        *([f"core rules: {rules} (read it unless it is in your system prompt)"] if os.path.exists(rules) else []),
         f"history tasks: {len(state.get('history', []))}",
         "user actions:",
     ]
@@ -5278,6 +5281,7 @@ def cmd_setup(args):
     report += _setup_vault(target)
     report += _setup_chat(target, script)
     report.append(_setup_launcher(target))
+    report.append(_setup_core_rules(target))
     report += [md_report] + vault_report
 
     for status, path in report:
@@ -5411,6 +5415,17 @@ def _setup_launcher(supervisor_dir):
     if status != "exists":
         shutil.copyfile(src, dest)
     dest.chmod(0o755)
+    return (status, dest)
+
+
+def _setup_core_rules(supervisor_dir):
+    """<dir>/.supervisor/core-rules.md, which sv.sh passes to `sv` as an appended system prompt."""
+    src, dest = HERE.parent / "references" / "core-rules.md", Path(supervisor_dir) / CORE_RULES
+    if not src.exists():
+        return ("skipped", dest)
+    status = "exists" if dest.exists() and dest.read_bytes() == src.read_bytes() else ("updated" if dest.exists() else "created")
+    if status != "exists":
+        shutil.copyfile(src, dest)
     return (status, dest)
 
 
