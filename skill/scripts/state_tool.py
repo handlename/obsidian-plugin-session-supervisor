@@ -15,6 +15,7 @@ Imperative shell: the argparse subcommands at the bottom of this file.
 
 import argparse
 import copy
+import fcntl
 import hashlib
 import json
 import os
@@ -4624,9 +4625,15 @@ def _write_state(state_path, new):
 
 
 def cmd_commit(args):
-    current = _read_json(args.state)
-    _require_v3(current, args.state)
-    result = _commit_v3(args, current)
+    # Held from the read to the last note write, so that a commit started meanwhile sees the new rev and fails.
+    lock = os.open(os.path.dirname(os.path.abspath(args.state)), os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = _read_json(args.state)
+        _require_v3(current, args.state)
+        result = _commit_v3(args, current)
+    finally:
+        os.close(lock)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 

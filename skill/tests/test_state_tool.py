@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import copy
+import fcntl
 import io
 import json
 import os
@@ -1360,6 +1361,20 @@ class CommitCliTest(unittest.TestCase):
         self.assertEqual(json.loads(out)["rev"], 1)
         self.assertEqual(self.current()["rev"], 1)
         self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith(".tmp-")], [])
+
+    def test_one_of_two_concurrent_commits_fails(self):
+        self.cand.write_text(st.serialize(self.current()), encoding="utf-8")
+        argv = [sys.executable, st.__file__, "commit", "--state", str(self.state), "--candidate", str(self.cand)]
+        lock = os.open(self.dir, os.O_RDONLY)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        procs = [subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+        time.sleep(1)
+        self.assertEqual([p.poll() for p in procs], [None, None])
+        os.close(lock)
+        errors = [p.communicate(timeout=30)[1] for p in procs]
+        self.assertEqual(sorted(p.returncode for p in procs), [0, 1], errors)
+        self.assertIn("rev", "".join(errors))
+        self.assertEqual(self.current()["rev"], 1)
 
     def test_legacy_dashboard_record_is_dropped(self):
         cand = self.current()
