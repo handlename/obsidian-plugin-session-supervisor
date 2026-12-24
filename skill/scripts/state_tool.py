@@ -44,7 +44,8 @@ MODELS = ("opus", "sonnet", "haiku")
 SUPERVISOR_MODEL = "opus"
 # Settings of sv only, not of sv-chat. The claude.ai connectors (Slack, Notion, ...) are tools sv must not use, and their
 # names alone fill its context; claude-artifacts, which holds the mailbox of cloud workers, is not one of them.
-SUPERVISOR_SETTINGS = {"model": SUPERVISOR_MODEL, "disableClaudeAiConnectors": True}
+# Every call reads the whole context again, so sv compacts earlier than the default; the digest restores what it needs.
+SUPERVISOR_SETTINGS = {"model": SUPERVISOR_MODEL, "disableClaudeAiConnectors": True, "autoCompactWindow": 300_000}
 ACTIVE_OBSERVED = ("running", "idle", "needs_input", "missing")
 TASK_STATUSES = ("needs_user", "running", "waiting", "done")
 # doc: a document that has only a URL, such as a Claude Artifact on claude.ai.
