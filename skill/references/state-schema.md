@@ -389,6 +389,12 @@ A project with `confirmed`, no `close`, and no live task left gets `close = {at,
 
 When the written `status` becomes `done` or `archived`, `commit` also writes the properties of that line of `## Note props` in `<dir>/CLAUDE.md` (default: `completed_at` / `archived_at` with the time as `YYYY-MM-DD HH:mm:ss`); a `{now}` value is written only when the property is empty. When it becomes anything else, every property named in `## Note props` is reset (`para` to `Project`, `aliases` to `[]`, the others to null).
 
+`started_at` is when the work actually started; `start_date` is the date the user plans to start, which `commit` never writes unless `## Note props` names it. `commit` writes `started_at` once, in `now_format`, in the commit that first records a started session: a worker of the task, or the project's manager (`observed_state` leaves `none`; a launch given up as `missing` does not count). A pickup, or a wait in a queue, is not a start.
+
+- A value already there is kept, also one the user wrote by hand. `commit` never clears it: a follow-up, a reopened task, or a move back to `backlog` keeps the first start. A value the user empties later stays empty.
+- Work that started before this property existed gets no value, also when it is reopened (`art_from`) or its manager is replaced. A task without workers (a batch confirmation task, a task the user did alone) gets none either.
+- It is written also while `user_hold` is set or the props are deferred, and is not a key of `## Note props`.
+
 `waiting_for` is written with the props: emptied whenever they are not `waiting` / `external`, and left alone when the props are not written.
 
 Props are written only when the note's current values equal the candidate's `note_seen`; otherwise the note is reported in `notes_deferred` and handled by the next scan. Stubs get no `status` / `assignee`.

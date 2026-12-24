@@ -8054,6 +8054,73 @@ class ObsidianVaultTest(unittest.TestCase):
         self.assertEqual((props["status"], props["para"]), ("archived", "Archive"))
         self.assertRegex(props["archived_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
 
+    def start_env(self, claude_md=""):
+        env = VaultEnv(self)
+        env.add_task("T-0020", "w-0020", U1)
+        find(env.state["workers"], "w-0020").update(intended_state="queued", observed_state="none", session_id=None)
+        env.save()
+        if claude_md:
+            (env.dir / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
+        return env
+
+    def observe(self, env, observed, edit=lambda cand: None):
+        cand = env.load()
+        find(cand["workers"], "w-0020").update(intended_state="running", observed_state=observed, session_id="s-1")
+        edit(cand)
+        code, _, err = env.commit(cand)
+        self.assertEqual(code, 0, err)
+        return st.parse_frontmatter(env.text(U1))[0]
+
+    def test_started_at_is_the_first_start_of_a_worker(self):
+        env = self.start_env("## Note props\n- now_format: YYYY-MM-DDTHH:mm:ss\n")
+        self.assertEqual(env.commit()[0], 0)
+        self.assertFalse(st.parse_frontmatter(env.text(U1))[0].get("started_at"))
+        props = self.observe(env, "running")
+        self.assertRegex(props["started_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+        self.assertIsNone(props["start_date"])
+        first = "2026-01-02 03:04:05"
+        env.put(U1, st.set_props(env.text(U1), {"started_at": first}))
+        self.assertEqual(self.observe(env, "idle")["started_at"], first)
+        # A value the user emptied after the start is not written again.
+        env.put(U1, st.set_props(env.text(U1), {"started_at": None}))
+        self.assertIsNone(self.observe(env, "running")["started_at"])
+
+    def test_started_at_keeps_a_value_written_by_hand(self):
+        env = self.start_env()
+        env.put(U1, st.set_props(env.text(U1), {"started_at": "2026-01-02"}))
+        self.assertEqual(self.observe(env, "running")["started_at"], "2026-01-02")
+
+    def test_started_at_is_written_on_a_held_note(self):
+        env = self.start_env()
+        hold = {"at": NOW, "status": "in progress", "assignee": "user", "reason": "pause"}
+        props = self.observe(env, "running", lambda cand: find(cand["tasks"], "T-0020").update(user_hold=hold))
+        self.assertTrue(props["started_at"])
+
+    def test_just_started(self):
+        def task(*observed, **kw):
+            workers = [{"id": f"w-{i}", "observed_state": o} for i, o in enumerate(observed)]
+            return {"tasks": [dict(id="T-1", worker_ids=[w["id"] for w in workers], **kw)], "workers": workers}
+
+        def started(before, after):
+            return st._just_started("task", after["tasks"][0], {w["id"]: w for w in after["workers"]}, before)
+
+        empty = {"tasks": [], "workers": []}
+        self.assertTrue(started(empty, task("running")))
+        self.assertTrue(started(task("none"), task("terminated")))
+        self.assertFalse(started(task("none"), task("missing")))
+        self.assertFalse(started(empty, task()))
+        self.assertFalse(started(task("terminated", "none"), task("terminated", "running")))
+        self.assertFalse(started(task("missing", "none"), task("missing", "running")))
+        self.assertFalse(started(task("none", art_from=2), task("running", art_from=2)))
+
+        def project(observed, **kw):
+            return {"id": "P-1", "manager": dict(observed_state=observed, **kw)}
+
+        self.assertTrue(st._just_started("project", project("running"), {}, {"projects": [project("none")]}))
+        self.assertFalse(st._just_started("project", project("idle"), {}, {"projects": [project("running")]}))
+        replaced = {"previous_session_ids": ["s-0"]}
+        self.assertFalse(st._just_started("project", project("running", **replaced), {}, {"projects": [project("none", **replaced)]}))
+
     def test_supervised_tags(self):
         self.assertEqual(st.note_kind({"tags": ["task"]}), None)
         self.assertEqual(st.note_kind({"tags": ["supervised"]}), "task")

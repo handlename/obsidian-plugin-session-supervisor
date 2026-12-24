@@ -9,6 +9,7 @@ tags: ["sample"]
 start_date:
 due_date:
 pending_until:
+started_at:
 completed_at:
 status: "in progress"
 assignee: "user"

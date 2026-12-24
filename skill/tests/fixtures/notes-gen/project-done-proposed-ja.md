@@ -9,6 +9,7 @@ tags: ["supervised","project","task"]
 start_date: null
 due_date: null
 pending_until: null
+started_at: null
 completed_at: null
 status: "in progress"
 assignee: "user"
