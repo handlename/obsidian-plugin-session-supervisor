@@ -8,7 +8,7 @@ Run at the start of every supervisor session and after every recovery (section 7
 
 2. Check the permission mode. Run `sv` in auto mode ([setup.md](setup.md), Starting the supervisor); workers and managers start in auto mode too (`launch-plan`).
 3. If `supervisor.termination_consent` is null, ask the user once: "May I terminate workers and managers started by this supervisor without asking, once you confirm their task complete or cancel it? Terminating ends the session and removes a clean worktree; branches stay." Record the verbatim answer as `termination_consent`. Without consent, every termination becomes the user action "Please terminate w-xxxx" (the user runs `hc kill <terminal>` themselves, with the worker's `terminal`).
-4. Check `sv-watch`: `hc get <name_prefix>sv-watch --json` must show a live terminal. If it is missing or finished, start it again as [setup.md](setup.md), Starting the supervisor, shows.
+4. Check `sv-watch`: `hc get <name_prefix>sv-watch --json` must show a live terminal. If it is missing or finished, start it again at once as [setup.md](setup.md), Starting the supervisor, shows: it is the only fallback for lost signals (6.4). Do the same when `turn-start` warns that it is not running or `hc` tells that it exited.
 5. Compare the installed copy with the bundled copy:
 
    ```bash
@@ -37,7 +37,7 @@ Run at the start of every supervisor session and after every recovery (section 7
 
 Facts the procedures rely on (observed with hc 0.1.19 and Claude Code 2.1.322):
 
-- **Starting** (F1, F2, S8): `hc run --bg ... claude ... "<prompt>"` starts Claude Code in its `--cwd` and delivers the prompt. It works in any turn, including turns started by a signal or `/loop`. A variadic option directly before the prompt swallows it, which is why `launch-plan` writes `--allowedTools=...` as one argument and puts the prompt last.
+- **Starting** (F1, F2, S8): `hc run --bg ... claude ... "<prompt>"` starts Claude Code in its `--cwd` and delivers the prompt. It works in any turn, including turns started by a signal. A variadic option directly before the prompt swallows it, which is why `launch-plan` writes `--allowedTools=...` as one argument and puts the prompt last.
 - **State** (F3, S7): `hc get` reports `status.state` (`working`, `idle`, `done`, `blocked`) and `turn`; a blocked session also has `status.kind` (`permission`) and `status.msg` (the command waiting for approval). `hc events` streams the same changes.
 - **Sending** (F4, C2): `hc send` types the text and presses enter. Text sent during a turn is queued and handled in that same turn; nothing is lost and no extra turn starts.
 - **Ending** (F5, S5): `hc kill` ends the program (`reason: killed`); `hc rm` removes the finished terminal. Neither touches the worktree or the branch. When `sv` itself exits, its terminal finishes; children started with `--outlive-parent` keep running.

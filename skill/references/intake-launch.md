@@ -60,7 +60,7 @@ The full text of SKILL.md 6.1 (Task intake), 6.2 (Launch), 6.2.1 (Worker model),
 
 ## 6.2 Launch
 
-Start in any turn: the user's chat, a signal, a `sv-watch` message, or a `/loop` turn. Start only what the rules of SKILL.md and its references put at `queued`, never a worker of a queued task whose predecessor has not finished its work (6.15), and never a worker or manager of a task or project with `user_hold` (paused, or invalid values) or `artifacts_quarantine`.
+Start in any turn: the user's chat, a signal, or a `sv-watch` message. Start only what the rules of SKILL.md and its references put at `queued`, never a worker of a queued task whose predecessor has not finished its work (6.15), and never a worker or manager of a task or project with `user_hold` (paused, or invalid values) or `artifacts_quarantine`.
 
 0. Git: run `worker-runtime` for the task and the repository ([cloud-workers.md](cloud-workers.md), Choosing the runtime). When it prints `cloud` for a worker that may run in the cloud, follow cloud-workers.md, Start, instead of steps 3 to 5 below (step 2 still creates the worktree).
 1. Non-git: check the directory first. It is busy when an occupying worker's `cwd` is the same directory, an ancestor, or a descendant. If it prints busy, do not start; the task derives as `waiting`.
@@ -86,7 +86,6 @@ Start in any turn: the user's chat, a signal, a `sv-watch` message, or a `/loop`
    `--run` runs the `hc run` argv itself and exits with its status, so the prompt never becomes Bash text for the guard to scan (without `--run` it only prints the argv, for inspection). For a worker it also creates the worker's figures folder `<dir>/.supervisor/figures/<worker id>/` and passes it with `claude --add-dir`, so the worker writes its figures there without a permission prompt (section 4, Figures). Never build or type `hc run` yourself. Exit 1 with `max_workers ... reached`: set the task's `next_action` to `start w-xxxx after a worker finishes` (state-change set) and start it in the reconciliation after the next termination (6.4, last paragraph).
 5. Read the result with `hc get <terminal> --json` (`<name_prefix>w-NNNN`) after a few seconds of other work. `state: live` and `status.state` `working` mean started; record `observed_state: running` and `observed_at`. When its screen (`hc read --lines 0 <terminal>`) shows the trust dialog of Claude Code ("Is this a project you created or one you trust?"), never answer it: `hc kill` and `hc rm` the terminal, set the worker back to `intended_state: queued` and `session_id` to a new uuid4, add the user action "Open repo `<path>` once with `claude` and trust it, then set this note back to `agent`", and start again after the user's answer.
 6. For a worker of a project task, send the project manager a Roster update ([manager-prompt.md](manager-prompt.md)) in the same turn.
-7. If periodic reconciliation is not running, start it (6.4).
 
 ## 6.2.1 Worker model
 

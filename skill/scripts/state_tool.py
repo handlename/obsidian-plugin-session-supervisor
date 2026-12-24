@@ -1905,8 +1905,7 @@ def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
     workers_by_id = {w.get("id"): w for w in state.get("workers", [])}
     lines = [
         f"[session-supervisor] state rev {state.get('rev')} (updated {state.get('updated_at')})",
-        "Before acting: use the session-supervisor skill, run its capability check, then reconcile workers with the live session list. "
-        "If any worker is running, idle or needs_input, resume the periodic reconciliation loop.",
+        "Before acting: use the session-supervisor skill, run its capability check, then reconcile workers with the live session list.",
         f"state: {state_path}",
     ]
     if prefix is None:
@@ -5808,10 +5807,7 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
         raise StateError("the prompt is empty")
     if kind == "worker":
         limit = herdr.get("max_workers", DEFAULT_MAX_WORKERS)
-        kept = {wid for t in state.get("tasks", []) for wid in t.get("kept", [])}
-        running = [w["id"] for w in state.get("workers", [])
-                   if w.get("runtime") == "herdr" and w.get("id") != ident and w.get("intended_state") == "running"
-                   and w.get("observed_state") not in ("terminated", "missing") and w.get("id") not in kept]
+        running = [wid for wid in _running_workers(state) if wid != ident]
         if len(running) >= limit:
             raise StateError(f"max_workers {limit} reached ({', '.join(running)}); start {ident} after one finishes")
         _check_worker_start(state, ident, session, prompt, done_when)
@@ -6282,6 +6278,13 @@ def _manager_decisions(view, terminals, rows, read_ref):
     return out
 
 
+def _running_workers(state):
+    """The herdr workers that count against max_workers."""
+    kept = {wid for t in state.get("tasks", []) for wid in t.get("kept", [])}
+    return [w["id"] for w in state.get("workers", []) if w.get("runtime") == "herdr" and w.get("intended_state") == "running"
+            and not _gone(w) and w.get("id") not in kept]
+
+
 def _queued_starts(view):
     """The queued workers and managers to start or to leave waiting, without those of a held or cancelled item."""
     held = lambda item: any(item.get(k) for k in ("cancel", "user_hold", "artifacts_quarantine"))
@@ -6319,6 +6322,54 @@ def turn_start(view, scan, chat, terminals, read_ref, now, prefix=""):
     return {k: v for k, v in out.items() if v}
 
 
+DEFERRED_RE = re.compile(r"(verify w-|approve R-)\d+ ?")
+
+
+def attention(found, view, max_workers=DEFAULT_MAX_WORKERS):
+    """{key: what sv-watch names} of the conditions in a turn_start result that nothing else tells sv about when its
+    signal was lost, and of the verifications a turn deferred (next_action). A key changes with what there is to handle.
+    A running session needs nothing, and an approval that is already recorded waits for the user."""
+    out = {}
+    for r in found.get("sessions", []):
+        state, new = r["observed_state"], r.get("new_message")
+        if state != "running" and (new or not state == r.get("recorded") == "needs_input"):
+            out[f"{r['id']} {state} {new}"] = f"{r['id']} {'has an unread message' if new else state}"
+    managers = {p["id"]: p.get("manager") or {} for p in _projects(view)}
+    for pid, decisions in found.get("managers", {}).items():
+        kinds = {d["decision"] for d in decisions}
+        waiting = kinds == {"pending_approval", "update"} and managers[pid].get("observed_state") == "needs_input"
+        if not waiting and any(d.get("observed_state") != "running" for d in decisions):
+            out[f"{pid} {json.dumps(decisions, sort_keys=True)}"] = f"{manager_handle({'id': pid})} {', '.join(sorted(kinds - {'update'})) or 'stopped'}"
+    for e in found.get("chat", {}).get("entries", []):
+        out[f"chat {e['id']}"] = f"chat {e['id']}"
+    for w in found.get("waits", []):
+        out[f"wait {w['worker_id']} {w['kind']} {w['since']}"] = f"{w['worker_id']} waits for its manager"
+    full = len(_running_workers(view)) >= max_workers
+    for q in found.get("queued", []):
+        if "project" in q or not (full or q.get("cwd_busy") or not q.get("serial", {}).get("ready", True)):
+            ident = q.get("project") or q["id"]
+            out[f"start {ident}"] = f"{ident} can start"
+    for t in view.get("tasks", []):
+        if not t.get("cancel") and DEFERRED_RE.match(t.get("next_action") or ""):
+            out[f"deferred {t['id']} {t['next_action']}"] = f"{t['id']} has a deferred check"
+    return out
+
+
+def attention_message(standing, memo, now, grace):
+    """The `attention:` message for the keys of attention() that are due, or None. A key is due once it stood for grace
+    seconds, and again an hour later, then after twice the time each: the turn it started may have failed too."""
+    seen = memo.setdefault("attention", {})
+    for key in set(seen) - set(standing):
+        del seen[key]
+    due = []
+    for key, label in standing.items():
+        at, gap = seen.setdefault(key, (now + grace, 3600))
+        if now >= at:
+            seen[key] = (now + gap, gap * 2)
+            due.append(label)
+    return "attention: " + ", ".join(dict.fromkeys(due)) if due else None
+
+
 def _latest_ref(path):
     """message_ref of last_assistant_message, from the end of the transcript when it is there: a transcript grows to
     many megabytes, and every turn reads one per idle session."""
@@ -6331,6 +6382,24 @@ def _latest_ref(path):
             if found:
                 return found["message_ref"]
     return None
+
+
+def _ref_reader(state, cache=None):
+    """read_ref of turn_start. cache keeps the answer for each transcript until the file changes."""
+    cache = {} if cache is None else cache
+
+    def read_ref(ident):
+        _, session, cwd, _ = _herdr_target(state, ident)
+        try:
+            path = _transcript_path(cwd or "", session.get("session_id"))
+            stat = path.stat()
+            stamp = (str(path), stat.st_mtime_ns, stat.st_size)
+            if cache.get(ident, (None,))[0] != stamp:
+                cache[ident] = (stamp, _latest_ref(path))
+            return cache[ident][1]
+        except (StateError, OSError):
+            return None
+    return read_ref
 
 
 def cmd_turn_start(args):
@@ -6348,14 +6417,7 @@ def cmd_turn_start(args):
     vault, texts, uids = _vault_index(args.state)
     view = join_view(state, _notes_by_uid(texts, uids))
 
-    def read_ref(ident):
-        _, session, cwd, _ = _herdr_target(state, ident)
-        try:
-            return _latest_ref(_transcript_path(cwd or "", session.get("session_id")))
-        except (StateError, OSError):
-            return None
-
-    out = turn_start(view, notes_scan(state, texts, uids, vault), _pending_chat(args.state), terminals, read_ref, _now(), prefix)
+    out = turn_start(view, notes_scan(state, texts, uids, vault), _pending_chat(args.state), terminals, _ref_reader(state), _now(), prefix)
     extracted = Path(vault_locations(sup)[0], os.path.dirname(PLUGIN_DATA), "skill/scripts/state_tool.py")
     if extracted.is_file() and extracted.read_bytes() != Path(__file__).read_bytes():
         warnings.append(f"the installed state_tool.py differs from the extracted skill ({extracted}): do step 5 of the Capability check")
@@ -7050,9 +7112,10 @@ def rename_tabs(state, runner, prefix=""):
     return renames
 
 
-def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.monotonic):
+def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.monotonic, grace=300):
     """One tick of watch-vault: scan notes, read hc, send the messages, read the tracked PRs (at most every
-    pr_interval seconds), name the Herdr tabs of kept sessions. Writes nothing of the supervisor. A message stays in
+    pr_interval seconds), name the Herdr tabs of kept sessions. Writes nothing of the supervisor. What is still
+    unhandled after grace seconds is named in an `attention:` message, in case its signal was lost. A message stays in
     memo["outbox"] until its send succeeds (hc refuses while notify shows a dialog). Returns the messages sent."""
     state = _read_json(state_path)
     _require_v3(state, state_path)
@@ -7068,6 +7131,14 @@ def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.mon
         outbox.extend(m for m in messages if m not in outbox)
 
     queue(watch_messages(scan, terminals, target, memo))
+    try:
+        view = join_view(state, _notes_by_uid(texts, uids))
+        found = turn_start(view, scan, _pending_chat(state_path), terminals, _ref_reader(state, memo.setdefault("refs", {})), _now(), prefix)
+        herdr, _ = parse_herdr(_claude_md_text(os.path.join(os.path.dirname(os.path.abspath(state_path)), "CLAUDE.md")))
+        message = attention_message(attention(found, view, herdr.get("max_workers", DEFAULT_MAX_WORKERS)), memo, clock(), grace)
+        queue([message] if message else [])
+    except Exception as e:  # the other messages must still go out
+        print(f"warning: attention: {type(e).__name__}: {e}", file=sys.stderr)
     if clock() - memo.get("pr_at", float("-inf")) >= pr_interval:
         memo["pr_at"] = clock()
         notes = _notes_by_uid(texts, uids)
@@ -7089,12 +7160,17 @@ def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.mon
     return sent
 
 
+def _run_watch(argv):
+    # sv-watch is the only fallback for lost signals: a gh or hc that hangs must not stop it.
+    return subprocess.run(argv, capture_output=True, text=True, timeout=120)
+
+
 def cmd_watch_vault(args, runner=None, sleep=time.sleep):
-    runner = runner or _run_hc
+    runner = runner or _run_watch
     memo = {}
     while True:
         try:
-            watch_tick(args.state, args.notify, runner, memo, args.pr_interval)
+            watch_tick(args.state, args.notify, runner, memo, args.pr_interval, grace=args.grace)
         except Exception as e:  # sv-watch must outlive any single bad note or answer
             print(f"warning: {type(e).__name__}: {e}", file=sys.stderr)
         if args.once:
@@ -7608,6 +7684,8 @@ def build_parser():
     p.add_argument("--interval", type=float, default=10, help="seconds between ticks (default: 10)")
     p.add_argument("--pr-interval", type=float, default=180,
                    help="seconds between reads of the tracked PRs (default: 180)")
+    p.add_argument("--grace", type=float, default=300,
+                   help="seconds until something unhandled is named in an `attention:` message (default: 300)")
     p.add_argument("--once", action="store_true", help="run one tick and exit")
     p.set_defaults(func=cmd_watch_vault)
 

@@ -4,7 +4,7 @@ The full text of SKILL.md 6.4 (Reconciliation), run at the start of every superv
 
 ## 6.4 Reconciliation
 
-When: at the start of every supervisor turn (the user's chat, a signal, a `sv-watch` message, a `/loop` turn), and right after the hook digest is injected.
+When: at the start of every supervisor turn (the user's chat, a signal, a `sv-watch` message), and right after the hook digest is injected.
 
 First, in every one of these turns, run `turn-start`. It reads everything this procedure needs and writes nothing. When a session's signal started the turn, add `--wait <id>` (`w-NNNN` or `p-NNNN`, repeatable): it first waits until that session stops working, because the signal is sent just before the final message.
 
@@ -26,11 +26,9 @@ It prints one JSON object with only the keys that hold something; `{}` means tha
 
 The single commands print the same in full, for a closer look. A `state_tool.py` copy older than this text has no `turn-start`: do step 5 of the Capability check ([capability-check.md](capability-check.md)), which installs the new one, or run the single commands (`notes-scan`, `chat-inbox`, `observe-hc`, `manager-reconcile`, `stale-waits`, `serial-check`).
 
-`sv-watch` wakes `sv` for note changes, so no `/loop` is needed for notes.
-
 A `sv-watch` `pr-comments: T-xxxx ...` message is handled by 6.17 step 4 after this reconciliation, a `pr-status: T-xxxx ...` message by 6.18 step 2, and a `pr-ci: T-xxxx ...` or `pr-conflict: T-xxxx ...` message by 6.19.
 
-Periodic reconciliation is a fallback for signals that never arrived (a crash of the core, a worker that ended its turn without `hc send <name_prefix>sv`): while at least one worker or manager is `running`, `idle`, or `needs_input`, keep a self-paced `/loop` about every 30 minutes that runs this procedure. Start it after a launch (6.2). Stop it once no such session remains: end the turn without scheduling the next one. A kept worker does not count (its next turn starts from a follow-up or the user's words in its session and ends with `hc send <name_prefix>sv`). When a turn cannot launch a subagent and defers that verification (section 8), the next turn that can handles it.
+A `sv-watch` `attention: w-0003 has an unread message, chat C-0007, ...` message is the fallback for signals that never arrived (a worker that ended its turn without `hc send <name_prefix>sv`, a crash, a turn of `sv` that failed). It names what stayed unhandled for 5 minutes: a worker or manager that ended a turn, waits for an approval, or is gone while the state does not say so, a chat request, a stale wait, a queued worker or manager that can start, and a deferred verification or approval (`next_action` `verify w-NNNN ...` or `approve R-NNNN ...`). It is a cue only: run this procedure, and handle what `turn-start` shows. While something stays unhandled, it is named again after an hour, then after twice the time each. Keep no `/loop` for this; with one still running from an earlier version, end it. `sv-watch` is the only fallback, so start it again at once when `turn-start` warns that it is not running.
 
 A turn started only by the `exited` note (or the `sv-watch` message `worker: <name> finished`) of a session this supervisor terminated (its `intended_state` is `terminated`) records nothing more than reconciliation finds.
 
@@ -46,7 +44,7 @@ The sessions: `observe-hc` prints one row per herdr worker and manager, matched 
   - Project worker with `review.state: approved`: first read its latest message (section 2). When its `message_ref` equals `review.message_ref`, terminate it as above. Otherwise (it ended a new turn after the approval) do not terminate; roll back in one candidate and hand the new report to 6.3:
     - set `intended_state: running`, `continues: 0`, and `review.state: superseded` (a new `done` becomes a new `requested` review in the same candidate, 6.3 step 5);
     - remove the push decision and the `no_result` entry added at the approval (as in 6.7 (a)); keep the `branches` entry, which the next review request replaces in place;
-    - when no subagent can be launched in this turn, commit only the rollback and the `last_report`, and set `next_action` to `verify w-xxxx on the next user message`; the new review id is allocated in that verification candidate.
+    - when no subagent can be launched in this turn, commit only the rollback and the `last_report`, and set `next_action` to `verify w-xxxx in the next turn`; the new review id is allocated in that verification candidate.
   - Without this rollback in the same candidate, `commit` rejects the new report (approval gate).
   - Apply the same check when an approved project worker with `intended_state: terminated` is listed as terminated: if the `message_ref` of its latest message differs from `review.message_ref`, roll back in the candidate that records `observed_state: terminated` and hand the new report to 6.3 (verify with `repo-side`).
 - Kept worker (in its task's `kept`, 6.3 step 6) listed as terminated, or not listed and still not found by `hc get`: the user closed it or it vanished. Read its latest message (section 2). When its `message_ref` equals `last_report.message_ref`, or it cannot be read, in one candidate remove it from `kept` and set `observed_state` `terminated` or `missing` and `intended_state: terminated` (no `termination_consent` is needed), and run `hc rm` (listed) and `remove-worktree` (git). Do not verify again and never replace it with 6.8. Otherwise (an unprocessed report), remove it from `kept` with its push decision and `no_result` entry (6.3 step 1) in the candidate of "Listed as terminated while `intended_state` is not `terminated`" below (or of "Not listed") and follow that rule. This rule comes before those two.
