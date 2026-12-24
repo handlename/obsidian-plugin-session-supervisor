@@ -96,7 +96,7 @@ Report format: end the last message of every turn with one fenced block whose la
 
 ## Messages from the supervisor to the manager
 
-Sent with `hc send {manager.terminal}`; they arrive tagged `<hc from="tN {supervisor_terminal}">`. Each also starts with `From the supervisor`.
+Sent with `hc send {manager.terminal}`; they arrive tagged `<hc from="tN {supervisor_terminal}">`. Each also starts with `From the supervisor`. Send one of more than one line, the roster included, from a file with `state_tool.py send --id p-NNNN` ([worker-prompt.md](worker-prompt.md), top).
 
 ### Review request
 
