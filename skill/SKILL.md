@@ -102,7 +102,7 @@ The procedures use these commands; the words in the left column are the verbs us
 | Run a subagent with a brief and a `model` | `Agent` | Observation and investigation (6.0) |
 | Watch notes and forwarded session changes | The `sv-watch` terminal (section 3) | Waking `sv` on note changes and on notes `hc` sent to an earlier `sv` |
 | Watch PR comments | The same `sv-watch`, through read-only `gh api`, for the tasks with `pr_comment_watch` (6.17) | Waking `sv` with `pr-comments:` messages |
-| Track PR status | The same `sv-watch`, through read-only `gh pr view`, for every `pr` row of a live task (6.18) | Waking `sv` with `pr-status:` messages, and `pr-ci:` / `pr-conflict:` messages (6.19) |
+| Track PR status | The same `sv-watch`, through read-only `gh api`, for every `pr` row of a live task (6.18) | Waking `sv` with `pr-status:` messages, and `pr-ci:` / `pr-conflict:` messages (6.19) |
 | Read and answer chat requests | `chat-inbox` and `chat-reply` (6.14) | The user's requests from `sv-chat` |
 
 `<terminal>` is the session's `terminal` in `observe-hc` and `digest` (`<name_prefix><handle>`, equal to `handle` without a `name_prefix`); the ids passed to `state_tool.py` (`--id`, `--worker`, `--project`) and `message_ref` stay unprefixed.

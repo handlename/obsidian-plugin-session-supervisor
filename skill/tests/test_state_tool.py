@@ -7182,37 +7182,97 @@ class WatchVaultTest(unittest.TestCase):
 PRW = "https://github.com/org/repo-a/pull/42"
 
 
-def gh_comment(cid, login, body, kind="User"):
-    return {"id": cid, "user": {"login": login, "type": kind}, "body": body}
+def at(minute):
+    return f"2026-12-01T00:{minute:02}:00Z"
+
+
+def gh_comment(cid, login, body, kind="User", minute=None):
+    """A comment published at `minute` (its id by default)."""
+    return {"id": cid, "user": {"login": login, "type": kind}, "body": body, "at": at(cid if minute is None else minute)}
 
 
 class FakeGh(FakeHc):
-    """FakeHc that also answers `gh api`: login, PR state, permissions, and the three comment lists."""
+    """FakeHc that also answers the GraphQL read of the PRs (all of them with the same content) and `gh api` permissions."""
 
-    def __init__(self, comments=None, state="open", writers=("rev",), pr=None, **kw):
+    def __init__(self, comments=None, state="OPEN", writers=("rev",), pr=None, missing=(), more_checks=None, **kw):
         super().__init__(**kw)
-        self.comments, self.state, self.writers = comments or {}, state, set(writers)
-        self.pr = pr or {"state": "OPEN", "isDraft": False, "reviewDecision": "", "mergeable": "MERGEABLE",
+        self.comments, self.writers, self.missing, self.more_checks = comments or {}, set(writers), missing, more_checks
+        self.pr = pr or {"state": state, "isDraft": False, "reviewDecision": None, "mergeable": "MERGEABLE",
                          "statusCheckRollup": []}
+        self.permission_error = None
+
+    def node(self):
+        author = lambda c: {"__typename": c["user"]["type"], "login": c["user"]["login"]}
+        plain = lambda c, when: {"fullDatabaseId": str(c["id"]), when: c["at"], "body": c["body"], "author": author(c)}
+        reviews = [dict(plain(c, "submittedAt"), comments={"nodes": []}) for c in self.comments.get("review", [])]
+        reviews += [{"fullDatabaseId": str(9000 + c["id"]), "submittedAt": c["at"], "body": "", "author": author(c),
+                     "comments": {"nodes": [{"fullDatabaseId": str(c["id"]), "body": c["body"]}]}}
+                    for c in self.comments.get("inline", [])]
+        contexts = {"pageInfo": {"hasNextPage": self.more_checks is not None}, "nodes": self.pr.get("statusCheckRollup", [])}
+        return dict({k: v for k, v in self.pr.items() if k != "statusCheckRollup"},
+                    commits={"nodes": [{"commit": {"statusCheckRollup": {"contexts": contexts}}}]}, reviews={"nodes": reviews},
+                    comments={"nodes": [plain(c, "publishedAt") for c in self.comments.get("issue", [])]})
 
     def __call__(self, argv):
         if argv[0] != "gh":
             return super().__call__(argv)
         self.calls.append(argv)
         if argv[1:3] == ["pr", "view"]:
-            return subprocess.CompletedProcess(argv, 0, json.dumps(self.pr), "")
-        path = argv[2]
-        if path == "user":
-            out = "me\n"
-        elif path.endswith("/permission"):
-            out = ("write" if path.split("/")[-2] in self.writers else "read") + "\n"
-        elif path.endswith("/pull/42") or re.search(r"/pulls/\d+$", path):
-            out = self.state + "\n"
-        else:
-            kind = {"pulls/42/comments": "inline", "issues/42/comments": "issue", "pulls/42/reviews": "review"}[
-                path.split("?")[0].split("repo-a/")[1]]
-            out = json.dumps(self.comments.get(kind, []))
-        return subprocess.CompletedProcess(argv, 0, out, "")
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"statusCheckRollup": self.more_checks}), "")
+        if argv[2] == "graphql":
+            urls = re.findall(r'(p\d+): resource\(url: "([^"]+)"\)', argv[-1])
+            data = {alias: None if url in self.missing else self.node() for alias, url in urls}
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"data": dict(data, viewer={"login": "me"})}), "")
+        if self.permission_error:
+            return subprocess.CompletedProcess(argv, 1, "", self.permission_error)
+        path = next(a for a in argv if a.endswith("/permission"))
+        return subprocess.CompletedProcess(argv, 0, ("write" if path.split("/")[-2] in self.writers else "read") + "\n", "")
+
+
+def poll_comments(view, gh, memo):
+    return st.pr_comment_poll(view, st.fetch_prs(gh, [u for _, u, _ in st.pr_comment_targets(view)]), gh, memo)
+
+
+def poll_status(state, notes, gh, memo):
+    prs = st.fetch_prs(gh, [row["url"] for _, row in st.pr_status_rows(state, notes)])
+    return st.pr_status_poll(state, notes, prs, memo, {})
+
+
+class FetchPrsTest(unittest.TestCase):
+    """The one read of every tracked PR (references/queues-batches-prs.md 6.18 step 1)."""
+
+    def urls(self, n, host="github.com"):
+        return [f"https://{host}/org/repo-a/pull/{i}" for i in range(1, n + 1)]
+
+    def test_many_prs_take_one_request_per_batch_and_host(self):
+        gh = FakeGh()
+        urls = self.urls(st.PR_BATCH + 1) + self.urls(1, "ghe.example.com")
+        self.assertEqual(set(st.fetch_prs(gh, urls + urls)), set(urls))
+        self.assertEqual([c[c.index("--hostname") + 1] for c in gh.calls], ["github.com", "github.com", "ghe.example.com"])
+        gh.calls.clear()
+        self.assertEqual(st.fetch_prs(gh, []), {})
+        self.assertEqual(gh.calls, [])
+
+    def test_an_unreadable_pr_leaves_the_others(self):
+        urls = self.urls(3)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(list(st.fetch_prs(FakeGh(missing={urls[1]}), urls)), [urls[0], urls[2]])
+            self.assertIn(urls[1], err.getvalue())
+            fail = lambda argv: subprocess.CompletedProcess(argv, 1, "", "API rate limit exceeded")
+            self.assertEqual(st.fetch_prs(fail, urls), {})
+            self.assertIn("rate limit", err.getvalue())
+
+    def test_a_pr_with_more_checks_than_one_page_reads_them_all(self):
+        gh = FakeGh(pr={"state": "OPEN", "statusCheckRollup": [check("SUCCESS")]}, more_checks=[check("SUCCESS"), check("FAILURE")])
+        self.assertEqual(st.pr_status(st.fetch_prs(gh, [PRW])[PRW], st.MERGE_READY_DEFAULT)["ci"], "failure")
+
+    def test_an_unsubmitted_review_and_a_deleted_author(self):
+        node = FakeGh({"review": [gh_comment(1, "me", "draft")], "issue": [gh_comment(2, "rev", "x")]}).node()
+        node["reviews"]["nodes"][0]["submittedAt"] = None
+        node["comments"]["nodes"][0]["author"] = None
+        comments = st._pr_from_graphql(node)["comments"]
+        self.assertEqual([c["id"] for c in comments], [2])
+        self.assertIsNone(st.classify_pr_comment(comments[0], "me", lambda n: True))
 
 
 class PrCommentWatchTest(unittest.TestCase):
@@ -7235,6 +7295,7 @@ class PrCommentWatchTest(unittest.TestCase):
             (gh_comment(4, "me", "> " + st.WORKER_MARK + "\n> done\n\nnot quite, also X"), "own"),
             (gh_comment(5, "me", ""), None),
             (gh_comment(6, "rev", "typo here"), "others"),
+            (gh_comment(6, "rev", st.WORKER_MARK + " my worker answers yours"), None),
             (gh_comment(7, "visitor", "please add Y"), None),
             (gh_comment(8, "copilot[bot]", "nit"), None),
             (gh_comment(9, "ci", "lint failed", kind="Bot"), None),
@@ -7244,47 +7305,65 @@ class PrCommentWatchTest(unittest.TestCase):
                 self.assertEqual(st.classify_pr_comment(comment, "me", can_write), expected)
 
     def test_message_groups_new_comments_and_raises_seen(self):
-        comments = {"inline": [gh_comment(11, "me", "x"), gh_comment(10, "rev", "y")],
-                    "issue": [gh_comment(3, "me", st.WORKER_MARK + " ok")],
-                    "review": [gh_comment(7, "rev", "")]}
-        msg, seen = st.pr_comment_message("T-0030", PRW, comments, {"inline": 10}, "me", lambda n: n == "rev")
-        self.assertEqual(msg, f"pr-comments: T-0030 {PRW} own=inline:11 others=- seen=inline:11,issue:3,review:7")
-        self.assertEqual(seen, {"inline": 11, "issue": 3, "review": 7})
-        self.assertEqual(st.pr_comment_message("T-0030", PRW, comments, seen, "me", lambda n: True), (None, seen))
+        comments = [dict(c, kind=kind) for kind, c in (
+            ("inline", gh_comment(11, "me", "x")), ("inline", gh_comment(10, "rev", "y")),
+            ("issue", gh_comment(3, "me", st.WORKER_MARK + " ok", minute=12)), ("review", gh_comment(7, "rev", "")))]
+        message = lambda seen: st.pr_comment_message("T-0030", PRW, comments, seen, "me", lambda n: n == "rev")
+        expected = (f"pr-comments: T-0030 {PRW} own=inline:11 others=- seen={at(12)}", at(12))
+        self.assertEqual(message(at(10)), expected)
+        self.assertEqual(message(at(12)), (None, at(12)))
+        # The ids per kind that an earlier version recorded still count.
+        self.assertEqual(message({"inline": 10, "review": 7}), expected)
+
+    def test_a_review_drafted_before_and_submitted_after_a_reply_is_not_lost(self):
+        gh = FakeGh({"issue": [gh_comment(20, "me", st.WORKER_MARK + " done", minute=20)],
+                     "inline": [gh_comment(5, "me", "drafted early", minute=30)]})
+        self.assertEqual(poll_comments(self.view(seen=at(20)), gh, {}),
+                         [f"pr-comments: T-0030 {PRW} own=inline:5 others=- seen={at(30)}"])
 
     def test_poll_only_watched_tasks(self):
         gh = FakeGh({"inline": [gh_comment(1, "me", "x")]})
-        self.assertEqual(st.pr_comment_poll(self.view(watch=False), gh, {}), [])
+        self.assertEqual(poll_comments(self.view(watch=False), gh, {}), [])
         self.assertEqual(gh.calls, [])
 
     def test_seen_in_state_prevents_sending_the_same_comment_twice(self):
         gh = FakeGh({"inline": [gh_comment(1, "me", "x")], "review": [gh_comment(5, "rev", "why?")]})
         memo = {}
-        first = st.pr_comment_poll(self.view(), gh, memo)
-        self.assertEqual(first, [f"pr-comments: T-0030 {PRW} own=inline:1 others=review:5 seen=inline:1,review:5"])
+        self.assertEqual(poll_comments(self.view(), gh, memo),
+                         [f"pr-comments: T-0030 {PRW} own=inline:1 others=review:5 seen={at(5)}"])
         # Until sv records it, the memo keeps sv-watch from sending it again.
-        self.assertEqual(st.pr_comment_poll(self.view(), gh, memo), [])
+        self.assertEqual(poll_comments(self.view(), gh, memo), [])
         # After sv recorded pr_comments_seen, a restarted sv-watch (empty memo) does not send it again either.
-        self.assertEqual(st.pr_comment_poll(self.view(seen={"inline": 1, "review": 5}), gh, {}), [])
+        self.assertEqual(poll_comments(self.view(seen=at(5)), gh, {}), [])
         # Only a newer comment is sent.
-        gh.comments["inline"].append(gh_comment(2, "rev", "and this"))
-        self.assertEqual(st.pr_comment_poll(self.view(seen={"inline": 1, "review": 5}), gh, {}),
-                         [f"pr-comments: T-0030 {PRW} own=- others=inline:2 seen=inline:2,review:5"])
+        gh.comments["inline"].append(gh_comment(6, "rev", "and this"))
+        self.assertEqual(poll_comments(self.view(seen=at(5)), gh, {}),
+                         [f"pr-comments: T-0030 {PRW} own=- others=inline:6 seen={at(6)}"])
+
+    def test_a_failed_permission_read_is_tried_again(self):
+        gh, memo = FakeGh({"issue": [gh_comment(1, "rev", "x")]}), {}
+        gh.permission_error = "gh: API rate limit exceeded (HTTP 403)"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(poll_comments(self.view(), gh, memo), [])
+        gh.permission_error = None
+        self.assertEqual(poll_comments(self.view(), gh, memo), [f"pr-comments: T-0030 {PRW} own=- others=issue:1 seen={at(1)}"])
+        gh.permission_error = "gh: Not Found (HTTP 404)"
+        self.assertEqual(poll_comments(self.view(), gh, {}), [])
 
     def test_closed_pr_is_told_once(self):
-        gh = FakeGh(state="closed")
+        gh = FakeGh(state="CLOSED")
         memo = {}
-        self.assertEqual(st.pr_comment_poll(self.view(), gh, memo), [f"pr-comments: T-0030 {PRW} closed"])
-        self.assertEqual(st.pr_comment_poll(self.view(), gh, memo), [])
+        self.assertEqual(poll_comments(self.view(), gh, memo), [f"pr-comments: T-0030 {PRW} closed"])
+        self.assertEqual(poll_comments(self.view(), gh, memo), [])
 
     def test_validate_watch_and_seen(self):
         task = {"id": "T-0030", "pr_comment_watch": {"action": "AA-0005", "at": NOW},
-                "pr_comments_seen": {PRW: {"inline": 3}}, "agent_actions": [{"id": "AA-0005"}]}
+                "pr_comments_seen": {PRW: at(3)}, "agent_actions": [{"id": "AA-0005"}]}
         self.assertEqual(st._pr_comment_watch_errors(task), [])
         task["agent_actions"] = []
         self.assertIn("not an open agent action", st._pr_comment_watch_errors(task)[0])
         for bad in ({"pr_comment_watch": {"action": "UA-0005", "at": NOW}}, {"pr_comments_seen": {PRW: {"push": 1}}},
-                    {"pr_comments_seen": {"https://x/y": {"inline": 1}}}, {"pr_comments_seen": {PRW: {"inline": -1}}}):
+                    {"pr_comments_seen": {"https://x/y": {"inline": 1}}}, {"pr_comments_seen": {PRW: {"inline": -1}}}, {"pr_comments_seen": {PRW: "yesterday"}}):
             with self.subTest(bad=bad):
                 self.assertTrue(st._pr_comment_watch_errors(dict({"id": "T-0030"}, **bad)))
 
@@ -7299,13 +7378,13 @@ class PrCommentWatchTest(unittest.TestCase):
         memo, now = {}, [1000.0]
         clock = lambda: now[0]
         sent = st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock)
-        self.assertIn(f"pr-comments: T-0030 {PRW} own=issue:4 others=- seen=issue:4", sent)
+        self.assertIn(f"pr-comments: T-0030 {PRW} own=issue:4 others=- seen={at(4)}", sent)
         gh.comments["issue"].append(gh_comment(6, "me", "and this"))
         now[0] += 60
         self.assertEqual([m for m in st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock) if m.startswith("pr-c")], [])
         now[0] += 120
         self.assertEqual([m for m in st.watch_tick(str(env.state_path), "sv", gh, memo, 180, clock) if m.startswith("pr-c")],
-                         [f"pr-comments: T-0030 {PRW} own=issue:6 others=- seen=issue:6"])
+                         [f"pr-comments: T-0030 {PRW} own=issue:6 others=- seen={at(6)}"])
 
 
 def check(conclusion=None, status="COMPLETED"):
@@ -7369,19 +7448,19 @@ class PrStatusTest(unittest.TestCase):
         state, notes = env.load(), {"20261111_090000": env.text("20261111_090000")}
         gh, memo = FakeGh(), {}
         ready = f"pr-status: T-0030 {PRW} state=open review=none ci=none ready=yes"
-        self.assertEqual(st.pr_status_poll(state, notes, gh, memo, {}), [ready])
-        self.assertEqual(st.pr_status_poll(state, notes, gh, memo, {}), [])
+        self.assertEqual(poll_status(state, notes, gh, memo), [ready])
+        self.assertEqual(poll_status(state, notes, gh, memo), [])
         # A row that already shows the status is not sent again, even by a restarted sv-watch.
         text = notes["20261111_090000"].replace('"kind":"pr",', '"kind":"pr","status":{"state":"open","review":"none","ci":"none","ready":true},')
-        self.assertEqual(st.pr_status_poll(state, {"20261111_090000": text}, gh, {}, {}), [])
+        self.assertEqual(poll_status(state, {"20261111_090000": text}, gh, {}), [])
         merged = text.replace('"state":"open"', '"state":"merged"')
         gh.calls.clear()
-        self.assertEqual(st.pr_status_poll(state, {"20261111_090000": merged.replace('"kind":"pr",', '"kind":"pr","title":"Fix x",')},
-                                           gh, {}, {}), [])
+        self.assertEqual(poll_status(state, {"20261111_090000": merged.replace('"kind":"pr",', '"kind":"pr","title":"Fix x",')},
+                                           gh, {}), [])
         self.assertEqual(gh.calls, [])
         # A merged row without its title is read once more, for the title.
         gh.pr = dict(gh.pr, state="MERGED", title="Fix  x\n")
-        self.assertEqual(st.pr_status_poll(state, {"20261111_090000": merged}, gh, {}, {}),
+        self.assertEqual(poll_status(state, {"20261111_090000": merged}, gh, {}),
                          [f"pr-status: T-0030 {PRW} state=merged review=none ci=none ready=no title=Fix x"])
 
     def test_ci_failure_message(self):
@@ -7413,7 +7492,7 @@ class PrStatusTest(unittest.TestCase):
         notes, memo = {"20261111_090000": env.text("20261111_090000")}, {}
         at = "2026-12-01T00:00:00Z"
         gh = FakeGh(pr={"state": "OPEN", "headRefOid": "a", "statusCheckRollup": [dict(check("FAILURE"), completedAt=at)]})
-        poll = lambda memo: [m for m in st.pr_status_poll(env.state, notes, gh, memo, {}) if m.startswith("pr-ci:")]
+        poll = lambda memo: [m for m in poll_status(env.state, notes, gh, memo) if m.startswith("pr-ci:")]
         task = env.state["tasks"][0]
         task["user_hold"] = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
         self.assertEqual(poll(memo), [])
@@ -7434,7 +7513,7 @@ class PrStatusTest(unittest.TestCase):
         notes, memo = {"20261111_090000": env.text("20261111_090000")}, {}
         gh = FakeGh(pr={"state": "OPEN", "headRefOid": "a", "baseRefName": "main", "mergeable": "CONFLICTING",
                         "statusCheckRollup": [dict(check("FAILURE"), completedAt="2026-12-01T00:00:00Z")]})
-        poll = lambda memo: [m for m in st.pr_status_poll(env.state, notes, gh, memo, {}) if not m.startswith("pr-status:")]
+        poll = lambda memo: [m for m in poll_status(env.state, notes, gh, memo) if not m.startswith("pr-status:")]
         msg = lambda head, base: f"pr-conflict: T-0030 {PRW} head={head} base={base}"
         task = env.state["tasks"][0]
         task["user_hold"] = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
