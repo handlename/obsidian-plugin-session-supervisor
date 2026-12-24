@@ -40,8 +40,11 @@ export function guards(body: string[], tracked: boolean): Guards {
 	);
 	// A numbered subtask left unchecked keeps the task open as well: done/user would cancel it.
 	const subtasks = body.some((line) => /^- \[ \] \[ST-\d+\] /.test(line));
+	// Without an open completion ask the note does not show that the work is finished, and done/user may cancel it.
 	const waiting =
-		!subtasks && open.every((m) => /^<!-- sv auto=task_done /.test(m));
+		!subtasks &&
+		open.length > 0 &&
+		open.every((m) => /^<!-- sv auto=task_done /.test(m));
 	const doneProposed =
 		tracked &&
 		body.some(
