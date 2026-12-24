@@ -6,29 +6,35 @@ The full text of SKILL.md 6.4 (Reconciliation), run at the start of every superv
 
 When: at the start of every supervisor turn (the user's chat, a signal, a `sv-watch` message, a `/loop` turn), and right after the hook digest is injected.
 
-First, in every one of these turns, read the user's note changes and handle each event with 6.13 (a `sv-watch` `notes: <uid> ...` message only says that `notes-scan` has events; the uids are a hint):
+First, in every one of these turns, run `turn-start`. It reads everything this procedure needs and writes nothing. When a session's signal started the turn, add `--wait <id>` (`w-NNNN` or `p-NNNN`, repeatable): it first waits until that session stops working, because the signal is sent just before the final message.
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" notes-scan --state "<dir>/state.json"
+python3 "<dir>/.supervisor/state_tool.py" turn-start --state "<dir>/state.json" [--wait w-NNNN]
 ```
+
+It prints one JSON object with only the keys that hold something; `{}` means that there is nothing to handle here.
+
+| Key | What to do |
+| :--- | :--- |
+| `notes` | The output of `notes-scan`: handle each event with 6.13. A `sv-watch` `notes: <uid> ...` message only says that there are events; the uids are a hint |
+| `chat` | The output of `chat-inbox`: handle each entry with 6.14. It is read in every turn, because a `chat: C-NNNN` signal that came while `sv` was down, or during a turn that ended before reading it, is never sent again |
+| `sessions` | The `observe-hc` rows of the workers that a session rule below needs, each with the `recorded` observed state and, when the latest message is not the one in `last_report`, its `new_message` (the `message_ref`; read the text with `last-message`). A worker that is not printed needs nothing |
+| `managers` | Per project, the decisions of `manager-reconcile` (Project managers, below), left out when they only repeat the recorded state |
+| `waits` | The output of `stale-waits` (Stale waits, below) |
+| `queued` | The queued managers (`{project}`) and workers (`{id, task_id}`) of the last paragraph, without those on hold. `serial` is the `serial-check` result of a task with `after`; `cwd_busy: true` means that another worker holds the directory |
+| `warnings` | `sv-watch` is not running: start it again (Capability check step 4). The installed `state_tool.py` differs from the extracted skill: do step 5 of the Capability check. The sessions could not be listed: section 8 |
+
+The single commands print the same in full, for a closer look. A `state_tool.py` copy older than this text has no `turn-start`: do step 5 of the Capability check ([capability-check.md](capability-check.md)), which installs the new one, or run the single commands (`notes-scan`, `chat-inbox`, `observe-hc`, `manager-reconcile`, `stale-waits`, `serial-check`).
 
 `sv-watch` wakes `sv` for note changes, so no `/loop` is needed for notes.
 
 A `sv-watch` `pr-comments: T-xxxx ...` message is handled by 6.17 step 4 after this reconciliation, a `pr-status: T-xxxx ...` message by 6.18 step 2, and a `pr-ci: T-xxxx ...` or `pr-conflict: T-xxxx ...` message by 6.19.
 
-Then handle the chat requests that `chat-inbox` prints (6.14), in every one of these turns too: a `chat: C-NNNN` signal that came while `sv` was down, or during a turn that ended before reading it, is never sent again.
-
 Periodic reconciliation is a fallback for signals that never arrived (a crash of the core, a worker that ended its turn without `hc send <name_prefix>sv`): while at least one worker or manager is `running`, `idle`, or `needs_input`, keep a self-paced `/loop` about every 30 minutes that runs this procedure. Start it after a launch (6.2). Stop it once no such session remains: end the turn without scheduling the next one. A kept worker does not count (its next turn starts from a follow-up or the user's words in its session and ends with `hc send <name_prefix>sv`). When a turn cannot launch a subagent and defers that verification (section 8), the next turn that can handles it.
 
 A turn started only by the `exited` note (or the `sv-watch` message `worker: <name> finished`) of a session this supervisor terminated (its `intended_state` is `terminated`) records nothing more than reconciliation finds.
 
-List the sessions:
-
-```bash
-python3 "<dir>/.supervisor/state_tool.py" observe-hc --state "<dir>/state.json"
-```
-
-It prints one row per herdr worker and manager, matched by its terminal name (`<name_prefix><handle>`, the row's `terminal`; its `id` is the unprefixed `handle`). In the rules below, "listed as active" means `observed_state` `running`, `idle`, or `needs_input`; "listed as terminated" means `terminated` (finished while intended `terminated`) or, for a worker not intended `terminated`, a finished terminal (`observed_state: missing` with an `exit_code` or `reason`); "not listed" means `missing` without them. Cloud workers (`runtime: "cloud"`) are never in its output either; the mailbox poll observes them ([cloud-workers.md](cloud-workers.md)). Workers and managers without a `runtime` (started in the desktop app by an earlier version) are never in its output. They are not "not listed": leave them as they are, never mark them `missing`, never replace them with 6.8, and never `hc kill` them. The user finishes or terminates them in the app (section 7); when the user says one is done or terminated, record it in one candidate as `observed_state: terminated` with `intended_state: terminated` (no `termination_consent` is needed), after verifying its result as for "Listed as terminated" below when its task still needs one. Evaluate the first rule before "Listed as active":
+The sessions: `observe-hc` prints one row per herdr worker and manager, matched by its terminal name (`<name_prefix><handle>`, the row's `terminal`; its `id` is the unprefixed `handle`). In the rules below, "listed as active" means `observed_state` `running`, `idle`, or `needs_input`; "listed as terminated" means `terminated` (finished while intended `terminated`) or, for a worker not intended `terminated`, a finished terminal (`observed_state: missing` with an `exit_code` or `reason`); "not listed" means `missing` without them. Cloud workers (`runtime: "cloud"`) are never in its output either; the mailbox poll observes them ([cloud-workers.md](cloud-workers.md)). Workers and managers without a `runtime` (started in the desktop app by an earlier version) are never in its output. They are not "not listed": leave them as they are, never mark them `missing`, never replace them with 6.8, and never `hc kill` them. The user finishes or terminates them in the app (section 7); when the user says one is done or terminated, record it in one candidate as `observed_state: terminated` with `intended_state: terminated` (no `termination_consent` is needed), after verifying its result as for "Listed as terminated" below when its task still needs one. Evaluate the first rule before "Listed as active":
 
 - Replaced worker listed as active (it has `replaced_by`, 6.8):
   - Successor still `queued`: in one candidate, remove the successor, remove `replaced_by` from the old worker, set it to `intended_state: running`, remove its `no_result` entry if any, and update its observed state from the list. In the same candidate, read its latest message again and run `parse-report` on it; if it reports `needs_input`, `blocked`, or `failed`, add its guidance again (6.3 step 4), because 6.3 step 1 stops on the unchanged `message_ref`. From then on handle it as a live worker.
@@ -50,13 +56,9 @@ It prints one row per herdr worker and manager, matched by its terminal name (`<
   - Without `review`: verify as above, but when verified, request a review (6.3 step 5) instead of setting `intended_state: terminated`. Its `review.message_ref` is `last_report.message_ref`, or `external:<observed_at>` only when `last_report` is null. When not verified, replace it with 6.8 as above.
 - Not listed: a worker already intended `terminated` without `replaced_by` has its result verified and its artifacts recorded (or its task was cancelled): set `missing` only if it is not observed `terminated`, and never replace it (`commit` rejects `replaced_by` on it). Otherwise call `hc get` for its handle. If still not found, set `missing`, remove its guidance (6.3 step 4), and replace the worker with 6.8 in the same candidate (when the user said in this chat that the work should stop, follow 6.6 or 6.9 instead). Never treat it as done. A `missing` worker still intended `running` keeps its task active; 6.8 sets it to `intended_state: terminated`, which counts it as finished (no `hc kill`, no `termination_consent` needed); for cancel, see 6.6. If a worker you gave up as `missing` (intended `terminated`) shows up as active again, do not just update its observed state: either set it back to `intended_state: running` (removing its `no_result` entry if any, and re-adding its guidance as in "Successor still queued" above when its latest message reports `needs_input`, `blocked`, or `failed`) and handle it as a live worker, or verify its deliverables through an observer (`repo-side` or `verify-files`) and terminate it as in 6.3 step 6. A worker that has `replaced_by` follows the first rule above instead.
   - Project worker with `review.state` `requested`, `superseded`, or `rejected`: set `missing` and do not replace it with 6.8. When `rejected` without `replaced_by`, add the redo successor as above.
-- Project managers: for each project, when its `observe-hc` row is not `running`, read the manager's latest message (section 2, `--id p-NNNN`) for its `message_ref`. Then run (it reads `hc ls --all --json` itself; omit `--last-message-ref` while the manager is running or when no message could be read):
+- Project managers: `managers` of `turn-start`. The single command is `manager-reconcile --state "<dir>/state.json" --project P-0001 --last-message-ref "<message_ref>"` (omit the ref while the manager is running or when no message could be read).
 
-  ```bash
-  python3 "<dir>/.supervisor/state_tool.py" manager-reconcile --state "<dir>/state.json" --project P-0001 --last-message-ref "<message_ref>"
-  ```
-
-  Act on each decision it prints:
+  Act on each decision:
   - `update`: record the manager's `observed_state` and `observed_at`.
   - `handle_turn`: handle the manager's turn with 6.11.
   - `pending_approval`: add "Approve the pending tool request of the P-xxxx project manager in its session"; remove it once this decision is no longer printed.
@@ -66,14 +68,9 @@ It prints one row per herdr worker and manager, matched by its terminal name (`<
   - `stale_previous`: an id in `previous_session_ids` is still active; add "Please terminate the previous P-xxxx manager session in Herdr".
   - `foreign_session`: the manager started a terminal (the project's workers, which `launch-plan` starts under it, never count); add "Session `<name>` was started by the P-xxxx project manager; check it in Herdr".
   - Never process a turn or a report of a session in `previous_session_ids`.
-- Stale waits: run this every time and add, for each entry, the Hub wait (kind `hub`) or Review wait (kind `review`) user action of section 5 to the worker's task. With no entry, change nothing.
-
-  ```bash
-  python3 "<dir>/.supervisor/state_tool.py" stale-waits --state "<dir>/state.json"
-  ```
-
+- Stale waits: for each entry of `waits`, add the Hub wait (kind `hub`) or Review wait (kind `review`) user action of section 5 to the worker's task. With no entry, change nothing.
 - Send the project manager a Roster update after a candidate in which one of its project's workers became `terminated` or `missing`, or was replaced (6.8, 6.9).
 
 Run the state-change set only when something differs.
 
-In every turn, after reconciliation, start every `queued` project manager (6.12), then launch every startable `queued` worker with 6.2, replacement workers first, up to `max_workers`. Skip the tasks and projects with `user_hold` or `artifacts_quarantine`, and the queued tasks that `serial-check` prints as not `ready` (6.15).
+In every turn, after reconciliation, start every `queued` project manager (6.12), then launch every startable `queued` worker with 6.2, replacement workers first, up to `max_workers`. Skip the tasks and projects with `user_hold` or `artifacts_quarantine`, and the queued tasks whose `serial` is not `ready` (6.15); `queued` of `turn-start` lists the rest. Candidates of this turn can make another one startable: run `serial-check` or `check-cwd` for it then.

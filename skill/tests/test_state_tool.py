@@ -7235,6 +7235,129 @@ class ObserveHcTest(unittest.TestCase):
         self.assertEqual([(o["id"], o["observed_state"]) for o in json.loads(out)], [("w-0030", "idle")])
 
 
+class TurnStartTest(unittest.TestCase):
+    """What a turn has to handle (references/reconciliation.md 6.4)."""
+    NOTHING = {"events": [], "warnings": []}
+
+    def start(self, state, /, status="done", refs=None, chat=((), ()), scan=None, watch=True, **terminal):
+        """turn_start of a state whose workers and managers are all live with this status, unless terminal says else."""
+        terminals = [dict({"address": f"t{i}", "name": h, "state": "live", "status": status}, **terminal)
+                     for i, (h, _) in enumerate(st._herdr_sessions(state))]
+        terminals += [{"address": "t99", "name": "sv-watch", "state": "live"}] * watch
+        return st.turn_start(state, scan or self.NOTHING, chat, terminals, (refs or {}).get, NOW)
+
+    def worker(self, **kw):
+        state = fixture_state()
+        state["workers"], state["tasks"] = [], []
+        return state, herdr_worker(state, **dict({"intended_state": "running", "observed_state": "idle",
+                                                  "last_report": {"message_ref": "m1"}}, **kw))
+
+    def test_a_quiet_state_prints_nothing(self):
+        state, _ = self.worker()
+        self.assertEqual(self.start(state, refs={"w-0030": "m1"}), {})
+        self.assertEqual(self.start(self.worker(observed_state="running")[0], status="working"), {})
+
+    def test_sessions_that_a_rule_needs(self):
+        row = lambda state, /, **kw: [(r["id"], r["recorded"], r["observed_state"], r.get("new_message"))
+                                   for r in self.start(state, **kw).get("sessions", [])]
+        refs, gone = {"w-0030": "m1"}, {"state": "finished", "status": None}
+        cases = [
+            ("new message", {}, {"refs": {"w-0030": "m2"}}, ("idle", "idle", "m2")),
+            ("first message", {"last_report": None}, {"refs": refs}, ("idle", "idle", "m1")),
+            ("state changed", {"observed_state": "running"}, {"refs": refs}, ("running", "idle", None)),
+            ("waits for approval", {"observed_state": "needs_input"}, {"refs": refs, "status": "blocked"}, ("needs_input", "needs_input", None)),
+            ("should have ended", {"intended_state": "terminated"}, {"refs": refs}, ("idle", "idle", None)),
+            ("replaced but alive", {"replaced_by": "w-0031"}, {"refs": refs}, ("idle", "idle", None)),
+            ("ended by the user", {}, dict(gone, refs=refs), ("idle", "missing", None)),
+            ("ended as intended", {"intended_state": "terminated"}, dict(gone, refs=refs), ("idle", "terminated", None)),
+            ("missing, not replaced yet", {"observed_state": "missing"}, dict(gone, refs=refs), ("missing", "missing", None)),
+            ("ended with an approved review and a later message", {"intended_state": "terminated"}, dict(gone, refs={"w-0030": "m2"}),
+             ("idle", "terminated", "m2")),
+            ("back after it was given up", {"intended_state": "terminated", "observed_state": "missing"}, {"refs": refs}, ("missing", "idle", None)),
+            ("ended and recorded", {"intended_state": "terminated", "observed_state": "terminated"}, dict(gone, refs={"w-0030": "m2"}), None),
+            ("its review goes on", {"observed_state": "terminated"}, dict(gone, refs=refs), None),
+        ]
+        for name, worker, seen, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(row(self.worker(**worker)[0], **seen), [("w-0030", *expected)] if expected else [])
+
+    def test_queued_workers_and_managers(self):
+        state, w = self.worker(intended_state="queued", observed_state="none", last_report=None)
+        gone = {"state": "finished"}
+        self.assertEqual(self.start(state, **gone), {"queued": [{"id": "w-0030", "task_id": "T-0030"}]})
+        git_task(state, "T-0029", "w-0029")
+        state["tasks"][0]["after"] = "T-0029"
+        self.assertEqual(self.start(state, **gone)["queued"][0]["serial"]["waiting_for"], "T-0029")
+        w.update(kind="non-git", cwd="/work/x/sub")
+        state["workers"].append(dict(w, id="w-0028", handle="w-0028", cwd="/work/x", intended_state="running", observed_state="terminated"))
+        self.assertTrue(self.start(state, **gone)["queued"][0]["cwd_busy"])
+        state["tasks"][0]["user_hold"] = {"at": NOW}
+        self.assertNotIn("queued", self.start(state, **gone))
+        add_project(state)["manager"].update(runtime="herdr", intended_state="queued", observed_state="none", session_id=None)
+        self.assertEqual(self.start(state, **gone)["queued"], [{"project": "P-0001"}])
+
+    def test_managers(self):
+        state, _ = self.worker()
+        manager = add_project(state)["manager"]
+        manager.update(runtime="herdr", handle="p-0001", session_id=SID, last_report={"message_ref": "p1"})
+        decisions = lambda **kw: [d["decision"] for d in self.start(state, **kw).get("managers", {}).get("P-0001", [])]
+        self.assertEqual(decisions(refs={"w-0030": "m1", "p-0001": "p1"}), [])
+        self.assertEqual(decisions(refs={"p-0001": "p2"}), ["update", "handle_turn"])
+        self.assertEqual(decisions(status="working"), ["update"])
+        self.assertEqual(decisions(status="blocked", refs={"p-0001": "p1"}), ["pending_approval", "update"])
+        manager["intended_state"] = "terminated"
+        self.assertEqual(decisions(refs={"p-0001": "p1"}), ["update"])
+        del manager["runtime"]
+        self.assertEqual(decisions(refs={"p-0001": "p2"}), [])
+
+    def test_notes_chat_waits_and_the_watcher(self):
+        state, w = self.worker()
+        w["last_report"]["status"] = "awaiting_manager"
+        w["awaiting_since"], state["tasks"][0]["project_id"] = "2020-01-01T00:00:00+09:00", "P-0001"
+        scan, chat = {"events": [], "warnings": ["x"]}, ([{"id": "C-0001"}], [])
+        got = self.start(state, refs={"w-0030": "m1"}, scan=scan, chat=chat, watch=False)
+        self.assertEqual({k: got[k] for k in ("notes", "chat", "warnings")},
+                         {"notes": scan, "chat": {"entries": chat[0], "warnings": []}, "warnings": ["sv-watch is not running"]})
+        self.assertEqual([(x["kind"], x["worker_id"]) for x in got["waits"]], [("hub", "w-0030")])
+
+    def test_cli_waits_reads_the_transcript_and_survives_a_failing_hc(self):
+        env = VaultEnv(self)
+        env.add_task("T-0030", "w-0030", U1)
+        w = env.state["workers"][0]
+        w.update(runtime="herdr", handle="w-0030", session_id=SID, intended_state="running", observed_state="idle")
+        env.save()
+        (env.dir / "CLAUDE.md").write_text("## Locations\n- name_prefix: work-\n", encoding="utf-8")
+        folder = env.dir / "cfg/projects/x"
+        folder.mkdir(parents=True)
+        entry = lambda ref, text: json.dumps({"type": "assistant", "uuid": ref, "message": {"id": ref, "content": [{"type": "text", "text": text}]}})
+        filler = json.dumps({"type": "user", "message": {"content": "あ" * 700_000}}, ensure_ascii=False)
+        (folder / f"{SID}.jsonl").write_text("\n".join([entry("a1", "x"), filler, entry("a2", "y")]) + "\n", encoding="utf-8")
+        self.assertEqual(st._latest_ref(folder / f"{SID}.jsonl"), "a2")
+        (folder / "early.jsonl").write_text("\n".join([entry("a1", "x"), filler]) + "\n", encoding="utf-8")
+        self.assertEqual(st._latest_ref(folder / "early.jsonl"), "a1")
+        extracted = env.vault / ".obsidian/plugins/session-supervisor/skill/scripts/state_tool.py"
+        extracted.parent.mkdir(parents=True)
+        extracted.write_bytes(SCRIPT.read_bytes())
+        before = env.state_path.read_bytes()
+        hc = FakeHc([{"address": "t5", "name": "work-w-0030", "state": "live", "status": "done"},
+                     {"address": "t6", "name": "work-sv-watch", "state": "live"}])
+        argv = ("turn-start", "--state", str(env.state_path), "--wait", "w-0030", "--wait", "w-9999")
+        with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(env.dir / "cfg")), mock.patch.object(st, "_run_hc", hc):
+            code, out, err = env.run(*argv)
+        self.assertEqual(code, 0, err)
+        self.assertEqual({k: [r["new_message"] for r in v] for k, v in json.loads(out).items()}, {"sessions": ["a2"]})
+        self.assertEqual(hc.calls[0], ["hc", "wait", "work-w-0030", "--timeout", "60"])
+        self.assertEqual([c[1] for c in hc.calls], ["wait", "ls"])
+        extracted.write_text("old", encoding="utf-8")
+        with mock.patch.object(st, "_run_hc", lambda argv: subprocess.CompletedProcess(argv, 1, "", "core is down")):
+            code, out, err = env.run(*argv)
+        self.assertEqual((code, list(json.loads(out))), (0, ["warnings"]), err)
+        warnings = json.loads(out)["warnings"]
+        self.assertIn("core is down", warnings[0])
+        self.assertIn(str(extracted), warnings[1])
+        self.assertEqual(env.state_path.read_bytes(), before)
+
+
 class WatchVaultTest(unittest.TestCase):
     def test_messages_dedupe_and_parent_rule(self):
         scan = {"events": [{"uid": "u1", "event": "pickup", "ack": None}]}

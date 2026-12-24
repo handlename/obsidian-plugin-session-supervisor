@@ -6246,6 +6246,125 @@ def cmd_observe_hc(args):
     return 0
 
 
+def _gone(session):
+    return session.get("observed_state") in ("terminated", "missing")
+
+
+def _session_row(session, row, read_ref):
+    """The observe_hc row of a worker with what is recorded, or None when no rule of references/reconciliation.md 6.4
+    needs it: nothing changed, no new message, no approval waits, and the session is not one that should have ended."""
+    listed, intended = row["observed_state"] in ("running", "idle", "needs_input"), session.get("intended_state")
+    if not listed and (intended == "queued" or _gone(session) and (intended == "terminated" or session["observed_state"] == "terminated")):
+        return None
+    ref = None if row["observed_state"] == "running" else read_ref(row["id"])
+    new = ref if ref != (session.get("last_report") or {}).get("message_ref") else None
+    ended = intended == "terminated" or session.get("replaced_by")
+    if not (new or row["observed_state"] != session.get("observed_state") or row["observed_state"] in ("needs_input", "missing")
+            or listed and ended):
+        return None
+    return {k: v for k, v in dict(row, recorded=session.get("observed_state"), new_message=new).items() if v is not None}
+
+
+def _manager_decisions(view, terminals, rows, read_ref):
+    workers = {w.get("handle") for w in view.get("workers", []) if w.get("runtime") == "herdr"}
+    out = {}
+    for project in _projects(view):
+        manager, handle = project.get("manager") or {}, manager_handle(project)
+        if manager.get("runtime") != "herdr":
+            continue
+        own = manager_rows_from_hc(manager, handle, terminals, workers)
+        ref = read_ref(handle) if rows[handle]["observed_state"] in ("idle", "needs_input") else None
+        found = manager_reconcile(manager, own, {"last_message_ref": ref, "pending_approval": any(r.get("blocked") for r in own)})
+        # An update to what is recorded says nothing, except for a manager that should have ended.
+        ended = manager.get("intended_state") == "terminated" and not _gone(manager)
+        if ended or any(d != {"decision": "update", "observed_state": manager.get("observed_state")} for d in found):
+            out[project["id"]] = found
+    return out
+
+
+def _queued_starts(view):
+    """The queued workers and managers to start or to leave waiting, without those of a held or cancelled item."""
+    held = lambda item: any(item.get(k) for k in ("cancel", "user_hold", "artifacts_quarantine"))
+    tasks, out = {t["id"]: t for t in view.get("tasks", [])}, []
+    for p in _projects(view):
+        if (p.get("manager") or {}).get("intended_state") == "queued" and not held(p):
+            out.append({"project": p["id"]})
+    for w in view.get("workers", []):
+        task = tasks.get(w.get("task_id"))
+        if w.get("intended_state") != "queued" or w.get("observed_state") != "none" or task is None or held(task):
+            continue
+        row = {"id": w["id"], "task_id": task["id"]}
+        if task.get("after"):
+            row["serial"] = serial_status(view, task["id"], w.get("cwd"))
+        if w.get("kind") == "non-git" and w.get("cwd") and cwd_busy(view, _real(w["cwd"])):
+            row["cwd_busy"] = True
+        out.append(row)
+    return out
+
+
+def turn_start(view, scan, chat, terminals, read_ref, now, prefix=""):
+    """What a supervisor turn has to handle (references/reconciliation.md 6.4), with only the keys that hold something.
+    scan: notes_scan. chat: (pending entries, warnings). terminals: own_terminals, or None when hc could not be read.
+    read_ref(id): the message_ref of a session's latest message, or None."""
+    out = {"notes": scan if scan["events"] or scan["warnings"] else None,
+           "chat": {"entries": chat[0], "warnings": chat[1]} if any(chat) else None}
+    if terminals is not None:
+        rows = {r["id"]: r for r in observe_hc(view, terminals, prefix)}
+        workers = [w for w in view.get("workers", []) if w.get("runtime") == "herdr"]
+        out["sessions"] = [r for w in workers for r in [_session_row(w, rows[w["handle"]], read_ref)] if r]
+        out["managers"] = _manager_decisions(view, terminals, rows, read_ref)
+        if not any(t.get("name") == "sv-watch" and t.get("state") == "live" for t in terminals):
+            out["warnings"] = [f"{prefix}sv-watch is not running"]
+    out["waits"], out["queued"] = waits(view, now), _queued_starts(view)
+    return {k: v for k, v in out.items() if v}
+
+
+def _latest_ref(path):
+    """message_ref of last_assistant_message, from the end of the transcript when it is there: a transcript grows to
+    many megabytes, and every turn reads one per idle session."""
+    with open(path, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        for start in sorted({max(0, size - 1_000_000), 0}, reverse=True):
+            f.seek(start)
+            lines = f.read().decode("utf-8", "replace").split("\n")
+            found = last_assistant_message(lines[1:] if start else lines)
+            if found:
+                return found["message_ref"]
+    return None
+
+
+def cmd_turn_start(args):
+    state = _read_json(args.state)
+    _require_v3(state, args.state)
+    sup = os.path.dirname(os.path.abspath(args.state))
+    prefix = dir_name_prefix(sup)
+    warnings, terminals = [], None
+    try:
+        for handle in {h for h, _ in _herdr_sessions(state)} & set(args.wait):
+            _run_hc(["hc", "wait", prefix + handle, "--timeout", "60"])
+        terminals = own_terminals(_hc_json(_run_hc, ["hc", "ls", "--all", "--json"]).get("terminals", []), prefix)
+    except (StateError, OSError, ValueError) as e:
+        warnings.append(f"the sessions could not be listed: {e}")
+    vault, texts, uids = _vault_index(args.state)
+    view = join_view(state, _notes_by_uid(texts, uids))
+
+    def read_ref(ident):
+        _, session, cwd, _ = _herdr_target(state, ident)
+        try:
+            return _latest_ref(_transcript_path(cwd or "", session.get("session_id")))
+        except (StateError, OSError):
+            return None
+
+    out = turn_start(view, notes_scan(state, texts, uids, vault), _pending_chat(args.state), terminals, read_ref, _now(), prefix)
+    extracted = Path(vault_locations(sup)[0], os.path.dirname(PLUGIN_DATA), "skill/scripts/state_tool.py")
+    if extracted.is_file() and extracted.read_bytes() != Path(__file__).read_bytes():
+        warnings.append(f"the installed state_tool.py differs from the extracted skill ({extracted}): do step 5 of the Capability check")
+    if warnings:
+        out["warnings"] = out.get("warnings", []) + warnings
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
 WORKTREE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$")
 
 
@@ -7046,9 +7165,13 @@ def cmd_chat_send(args, runner=None):
     return 0
 
 
+def _pending_chat(state_path):
+    entries, warnings = chat_entries(state_path)
+    return [{k: e.get(k) for k in ("id", "at", "text", "context")} for e in entries if e.get("replied_at") is None], warnings
+
+
 def cmd_chat_inbox(args):
-    entries, warnings = chat_entries(args.state)
-    pending = [{k: e.get(k) for k in ("id", "at", "text", "context")} for e in entries if e.get("replied_at") is None]
+    pending, warnings = _pending_chat(args.state)
     print(json.dumps({"entries": pending, "warnings": warnings}, ensure_ascii=False))
     return 0
 
@@ -7466,6 +7589,13 @@ def build_parser():
     p.add_argument("--id", required=True, help="worker id (w-NNNN) or manager handle (p-NNNN)")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_last_message)
+
+    p = sub.add_parser("turn-start", help="print what a supervisor turn has to handle: note changes, chat requests, sessions, "
+                       "manager decisions, waits, queued starts (JSON, writes nothing)")
+    p.add_argument("--state", required=True)
+    p.add_argument("--wait", action="append", default=[], metavar="ID",
+                   help="first wait until this session (w-NNNN or p-NNNN), whose signal started the turn, stops working")
+    p.set_defaults(func=cmd_turn_start)
 
     p = sub.add_parser("observe-hc", help="map hc terminals to observed states of herdr workers and managers (reads only)")
     p.add_argument("--state", required=True)
