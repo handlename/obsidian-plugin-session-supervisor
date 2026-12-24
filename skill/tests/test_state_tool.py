@@ -384,25 +384,19 @@ class NextStateTest(unittest.TestCase):
         del find(cand["workers"], "w-0005")["last_report"]["error"]
         self.assertRejected(cand, "requires error")
 
-    def test_waiting_nongit_task_gets_start_action_when_cwd_frees(self):
+    def test_waiting_nongit_task_stays_waiting_when_cwd_frees(self):
         nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "terminated", "idle")
         find(self.current["tasks"], "T-0005")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/a.txt"}]
         cand = self.candidate()
         find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         new = st.next_state(self.current, cand, NOW)
         task = find(new["tasks"], "T-0004")
-        self.assertEqual(task["status"], "needs_user")
-        self.assertEqual(len(task["user_actions"]), 1)
-        ua = task["user_actions"][0]
-        self.assertEqual(ua["id"], "UA-0004")
-        self.assertEqual(ua["description"], st.waiting_start_description("T-0004", "ja"))
-        again = st.next_state(new, copy.deepcopy(new), NOW)
-        self.assertEqual(len(find(again["tasks"], "T-0004")["user_actions"]), 1)
-        find(self.current["tasks"], "T-0004")["request"] = "Fix the release notes"
-        cand = self.candidate()
-        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
-        ua = find(st.next_state(self.current, cand, NOW)["tasks"], "T-0004")["user_actions"][0]
-        self.assertIn("send any message", ua["description"])
+        self.assertEqual((task["status"], task["user_actions"]), ("waiting", []))
+        # The "can start now" action an earlier version added goes with the next commit.
+        for lang in st.WAITING_START:
+            task["user_actions"] = [{"id": "UA-0009", "description": st.waiting_start_description("T-0004", lang), "since": NOW}]
+            again = find(st.next_state(new, copy.deepcopy(new), NOW)["tasks"], "T-0004")
+            self.assertEqual((again["status"], again["user_actions"]), ("waiting", []))
 
     def test_note_lang_and_reserved_prefixes_in_both_languages(self):
         self.assertEqual([st.note_lang(t) for t in ("README を直して", "Fix the README", "", None, "漢字")],
@@ -424,15 +418,14 @@ class NextStateTest(unittest.TestCase):
                                 {"id": "UA-0102", "description": "レビュー待ち w-0004 (T-0003 x)", "since": NOW}]
         self.assertEqual(kinds(), [])
 
-    def test_waiting_start_action_cleared_on_start_and_task_archives(self):
-        # Start the waiting worker after the auto action, then finish it.
+    def test_waiting_task_starts_and_archives(self):
         nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "terminated", "idle")
         find(self.current["tasks"], "T-0005")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/a.txt"}]
         cand = self.candidate()
         find(cand["tasks"], "T-0005")["confirmed"] = {"at": NOW}
         find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         state = st.next_state(self.current, cand, NOW)
-        self.assertEqual(find(state["tasks"], "T-0004")["status"], "needs_user")
+        self.assertEqual(find(state["tasks"], "T-0004")["status"], "waiting")
 
         cand = copy.deepcopy(state)
         w7 = find(cand["workers"], "w-0007")
@@ -452,23 +445,6 @@ class NextStateTest(unittest.TestCase):
         state = st.next_state(state, cand, NOW)
         self.assertNotIn("T-0004", [t["id"] for t in state["tasks"]])
         self.assertEqual(state["history"][0]["id"], "T-0004")
-
-    def test_waiting_start_action_on_every_waiting_task_then_cleared_for_the_rest(self):
-        nongit_task(self.current, "T-0005", "w-0006", "/Users/handlename/notes", "terminated", "idle")
-        find(self.current["tasks"], "T-0005")["artifacts"] = [{"kind": "file", "path": "/Users/handlename/notes/a.txt"}]
-        nongit_task(self.current, "T-0006", "w-0008", "/Users/handlename/notes", "queued", "none", session_id=None)
-        cand = self.candidate()
-        find(cand["tasks"], "T-0005")["confirmed"] = {"at": NOW}
-        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
-        state = st.next_state(self.current, cand, NOW)
-        self.assertEqual(len(find(state["tasks"], "T-0004")["user_actions"]), 1)
-        self.assertEqual(len(find(state["tasks"], "T-0006")["user_actions"]), 1)
-        cand = copy.deepcopy(state)
-        find(cand["workers"], "w-0007").update(session_id="sess_7", intended_state="running", observed_state="running")
-        state = st.next_state(state, cand, NOW)
-        self.assertEqual(find(state["tasks"], "T-0004")["user_actions"], [])
-        self.assertEqual(find(state["tasks"], "T-0006")["user_actions"], [])
-        self.assertEqual(find(state["tasks"], "T-0006")["status"], "waiting")
 
     def test_malformed_shapes_rejected_without_exceptions(self):
         mutations = [
@@ -2793,7 +2769,7 @@ class ProjectStateTest(unittest.TestCase):
                                        [{"id": "review-pr", "text": "Review {label}", "close_on": "pr_closed"}], NOW)
         self.assertEqual(actions[0]["id"], "UA-0951")
 
-    def test_waiting_start_action_avoids_project_numbers(self):
+    def test_automatic_action_avoids_project_numbers(self):
         current = fixture_state()
         add_project(current)["user_actions"] = [{"id": "UA-0950", "description": "x", "since": NOW}]
         nongit_task(current, "T-0005", "w-0006", "/Users/handlename/notes", "terminated", "idle")
@@ -2801,7 +2777,7 @@ class ProjectStateTest(unittest.TestCase):
         cand = copy.deepcopy(current)
         find(cand["workers"], "w-0006")["observed_state"] = "terminated"
         new = st.next_state(current, cand, NOW)
-        ids = [ua["id"] for ua in find(new["tasks"], "T-0004")["user_actions"]]
+        ids = [ua["id"] for ua in find(new["tasks"], "T-0005")["user_actions"]]
         self.assertEqual(ids, ["UA-0951"])
 
     def test_approval_gate(self):
@@ -4612,40 +4588,22 @@ class ViewTest(unittest.TestCase):
                                  [("AA-0004", None, True), ("UA-0003", "task_done", False)])
                 self.assertNotIn("<!--", done[0]["body"])
 
-    def test_waiting_start_action_becomes_a_ua_add(self):
+    def test_waiting_start_action_of_an_earlier_version_is_acked(self):
         state, notes = v2_state()
-        nongit_task(state, "T-0005", "w-0006", "/Users/example/notes", "terminated", "idle")
         nongit_task(state, "T-0007", "w-0007", "/Users/example/notes", "queued", "none", session_id=None)
-        v2_note(notes, "u5", groups=[[{"n": 1, "kind": "file", "path": "/Users/example/notes/a.txt"}]])
         v2_note(notes, "u7")
-        to_v2(find(state["tasks"], "T-0005"), "tasks", "u5")
         to_v2(find(state["tasks"], "T-0007"), "tasks", "u7")
-        state["supervisor"]["last_action_number"] = 40
+        state["supervisor"]["last_action_number"] = 41
+        ua = {"id": "UA-0041", "description": st.waiting_start_description("T-0007"), "kind": "auto",
+              "detector": "start_possible", "since": NOW}
+        notes["u7"] = st.apply_note_ops(notes["u7"], [{"op": "ua_add", "ua": ua}], NOW, 2)[0]
         view = st.join_view(state, notes)
+        self.assertEqual(find(view["tasks"], "T-0007")["user_actions"][0]["id"], "UA-0041")
         cand = copy.deepcopy(view)
-        find(cand["workers"], "w-0006")["observed_state"] = "terminated"
-        new = st.next_state(view, cand, NOW)
-        out, ops = st.split_view(cand, new)
-        self.assertEqual(ops, {"u7": [{"op": "ua_add", "ua": {
-            "id": "UA-0041", "description": st.waiting_start_description("T-0007"), "kind": "auto",
-            "detector": "start_possible", "since": NOW}}],
-            "u5": [{"op": "ua_add", "ua": {"id": "UA-0042", "description": st.COMPLETION_ASK["en"], "kind": "auto",
-                                           "detector": "task_done", "since": NOW}}]})
-        self.assertEqual(out["supervisor"]["last_action_number"], 42)
-        self.assertEqual(find(out["tasks"], "T-0005")["uid"], "u5")
-        applied = dict(notes, u7=st.apply_note_ops(notes["u7"], ops["u7"], NOW, 2)[0])
-        self.assertEqual(find(st.join_view(out, applied)["tasks"], "T-0007")["user_actions"][0]["id"], "UA-0041")
-        # Paused or quarantined tasks start nothing, so they get no waiting-start action either.
-        for key, value in (("user_hold", {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}),
-                           ("artifacts_quarantine", {"at": NOW, "ua": "UA-0040"})):
-            held = copy.deepcopy(state)
-            find(held["tasks"], "T-0007")[key] = value
-            view = st.join_view(held, notes)
-            cand = copy.deepcopy(view)
-            find(cand["workers"], "w-0006")["observed_state"] = "terminated"
-            self.assertNotIn("u7", st.split_view(cand, st.next_state(view, cand, NOW))[1])
-            workers = {w["id"]: w for w in view["workers"]}
-            self.assertEqual(st._startable_workers(view, find(view["tasks"], "T-0007"), workers), [])
+        ops = st.split_view(cand, st.next_state(view, cand, NOW))[1]
+        self.assertEqual(ops["u7"], [{"op": "ua_ack", "id": "UA-0041"}])
+        done = st.parse_user_actions(note_section(st.apply_note_ops(notes["u7"], ops["u7"], NOW, 3)[0], "アクション"))
+        self.assertEqual([(u["id"], u["detector"], st.ua_open(u)) for u in done], [("UA-0041", "start_possible", False)])
 
     def test_held_worker_reads_as_a_read_action(self):
         self.task["awaiting_read"] = ["w-0020"]
@@ -5057,16 +5015,6 @@ class ArtifactDependencyTest(unittest.TestCase):
         del task["artifacts_quarantine"]
         self.assertEqual(st.validate(cand), [])
         st.next_state(current, cand, NOW)
-
-    def test_quarantined_task_starts_nothing(self):
-        view = self.quarantined()
-        view["workers"].append(dict(find(view["workers"], "w-0021"), id="w-0022", kind="non-git", delivery="files",
-                                    cwd="/Users/example/notes", intended_state="queued", observed_state="none"))
-        task = find(view["tasks"], "T-0020")
-        task["worker_ids"].append("w-0022")
-        self.assertEqual(st._startable_workers(view, task, {w["id"]: w for w in view["workers"]}), [])
-        del task["artifacts_quarantine"]
-        self.assertEqual(len(st._startable_workers(view, task, {w["id"]: w for w in view["workers"]})), 1)
 
     def test_revived_stub_keeps_only_rows_before_art_from(self):
         state, notes = v2_state()
