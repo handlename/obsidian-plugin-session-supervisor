@@ -27,7 +27,7 @@ With this rule, a verified PR `https://github.com/org/repo-a/pull/42` gets the u
 | :--- | :--- |
 | `on` | `pr`: the rule applies to every `pr` artifact newly recorded after verification. |
 | `text` | The user action's description. Not empty, 200 characters or fewer. The only placeholders are `{label}` and `{url}`. |
-| `close_on` | `pr_closed`: also removed when the PR is merged or closed (checked by the `pr-state` observer at the start of a user turn). `manual`: removed only when the user says it is done. |
+| `close_on` | `pr_closed`: also completed when the PR is merged or closed (`sv-watch` reports it). `manual`: removed only when the user says it is done. |
 
 ## Substitution
 
@@ -72,7 +72,7 @@ This mode does not compare with `state.json`, so it also re-adds follow-ups the 
 
 ## Completing follow-ups
 
-- `pr_closed`: at the start of a turn that begins with the user's message, the supervisor asks one `pr-state` observer for the state of every such PR and removes those reported `MERGED` or `CLOSED` ([observer-brief.md](observer-brief.md)).
+- `pr_closed`: when the PR is merged or closed, `sv-watch` sends its `pr-status:` message, and the note ops of `state_tool.py pr-status` ack the follow-up (queues-batches-prs.md 6.18).
 - Any follow-up: the user names it as done in the supervisor's chat, for example `T-0003 UA-0003 ("Review repo-a#42"): done`.
 
 ## Merge-ready

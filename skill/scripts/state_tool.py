@@ -6819,15 +6819,24 @@ def _pr_on_hold(task):
     return bool(task.get("user_hold") or task.get("artifacts_quarantine") or task.get("cancel"))
 
 
+def _pr_closed_actions(text, url):
+    """The open user actions of a note that end when the PR url is merged or closed (follow-ups, close_on: pr_closed)."""
+    actions = parse_user_actions(parse_sections(parse_frontmatter(text)[1]).get(UA_SECTION, ""))
+    return [ua for ua in actions if ua_open(ua) and ua["id"] and ua["detector"] == "pr_closed" and ua["url"] == url]
+
+
 def pr_status_rows(state, notes):
-    """(task, pr row) for each pr row of the live tasks to read: a merged or closed row that has its title is not read
-    again."""
-    return [(task, row) for task in state.get("tasks", []) for row in _pr_rows(notes.get(task.get("uid"), ""))
-            if not ((row.get("status") or {}).get("state") in ("merged", "closed") and row.get("title"))]
+    """(task, pr row) for each pr row of the live tasks to read: a merged or closed row that has its title is read
+    again only while an action waits for its end."""
+    return [(task, row) for task in state.get("tasks", [])
+            for text in [notes.get(task.get("uid"), "")] for row in _pr_rows(text)
+            if not ((row.get("status") or {}).get("state") in ("merged", "closed") and row.get("title"))
+            or _pr_closed_actions(text, row["url"])]
 
 
 def pr_status_poll(state, notes, prs, memo, rules):
-    """`pr-status:` messages for the pr rows of the live tasks whose status on GitHub differs from the row's, and
+    """`pr-status:` messages for the pr rows of the live tasks whose status on GitHub differs from the row's or whose
+    PR has ended while an action still waits for that, and
     `pr-conflict:` or `pr-ci:` messages for their merge conflicts and CI failures (of the first task not on hold when
     several name the PR), from prs (fetch_prs). memo keeps what was sent, so a status, a conflict, or a failure is sent
     once until sv records it."""
@@ -6841,8 +6850,9 @@ def pr_status_poll(state, notes, prs, memo, rules):
         status = pr_status(pr, merge_ready_rule(rules, url))
         title = " ".join(str(pr.get("title") or "").split()) or row.get("title")
         # Keyed by the row's status too, so a row rewritten without its status (a replaced group) gets it again.
-        pair, key = [row.get("status"), row.get("title"), status, title], f"{task['id']} {url}"
-        if (status, title) != (row.get("status"), row.get("title")) and sent.get(key) != pair:
+        due = status["state"] in ("merged", "closed") and bool(_pr_closed_actions(notes.get(task.get("uid"), ""), url))
+        pair, key = [row.get("status"), row.get("title"), status, title, due], f"{task['id']} {url}"
+        if (due or (status, title) != (row.get("status"), row.get("title"))) and sent.get(key) != pair:
             sent[key] = pair
             messages.append(pr_status_message(task["id"], url, status, title))
         if _pr_on_hold(task) or url in problem_read:
@@ -6859,8 +6869,8 @@ def pr_status_poll(state, notes, prs, memo, rules):
 
 def pr_status_ops(task_id, text, url, status, now, title=None):
     """Note ops that record one `pr-status:` message on a task note: art_set of the url's rows, a summary of every pr
-    row, and the merge-ready user action (auto=pr_ready), added when every open PR of the task is ready and acked
-    when that no longer holds."""
+    row, the merge-ready user action (auto=pr_ready), added when every open PR of the task is ready and acked when
+    that no longer holds, and the acks of the follow-ups that the end of the PR completes."""
     rows = _pr_rows(text)
     if not any(r["url"] == url for r in rows):
         raise StateError(f"{url} is not a pr row of {task_id}'s note")
@@ -6883,6 +6893,8 @@ def pr_status_ops(task_id, text, url, status, now, title=None):
                                                "description": PR_READY_ASK[lang].format(labels=labels)}})
     else:
         ops += [{"op": "ua_ack", "id": ua["id"]} for ua in open_ready]
+    if status["state"] in ("merged", "closed"):
+        ops += [{"op": "ua_ack", "id": ua["id"]} for ua in _pr_closed_actions(text, url)]
     return ops
 
 

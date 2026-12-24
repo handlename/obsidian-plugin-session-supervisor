@@ -64,7 +64,7 @@ Reserved headings: the user actions below are recognized by their heading, by th
 | "Answer the pending approval of w-xxxx in Herdr: `<status.msg>`" | `auto=approval_cleared` | 6.4 | Reconciliation observing the worker no longer `needs_input` |
 | Replacement limit reached (6.8) | `ask answer` | 6.8 | The user's instruction carried out |
 | "Tell w-xxxx in Herdr: ..." (send unavailable) | `ask` | Degraded modes | Any answer (e.g. 済み) and `agent` |
-| Follow-up (`rule=`, `url=`; wording from a `## Follow-ups` rule) | `auto=pr_closed` (`close_on: pr_closed`) or `ask` (`close_on: manual`) | Section 4 step 6 | `pr_closed`: the `pr-state` observer of 6.4 reporting `MERGED` or `CLOSED`. Any follow-up: the user marking it done (an answer + `agent`, or naming it in this chat) |
+| Follow-up (`rule=`, `url=`; wording from a `## Follow-ups` rule) | `auto=pr_closed` (`close_on: pr_closed`) or `ask` (`close_on: manual`) | Section 4 step 6 | `pr_closed`: the ops of `pr-status` (6.18) when the PR is merged or closed. Any follow-up: the user marking it done (an answer + `agent`, or naming it in this chat) |
 | Task: "PRs are ready to merge: <labels>" (`PR がマージ可能です: <labels>`) | `auto=pr_ready` | 6.18 step 2 (`pr-status`) | `pr-status` itself, when a PR of the task is no longer ready (a new commit, a failing check, merged, closed) |
 | Task: "Hub wait w-xxxx (...)" | `auto=worker_report` | 6.4 (`stale-waits`, kind `hub`) | The worker's next report, `replaced_by`, or cancel |
 | Task: "Review wait w-xxxx (...)" | `auto=review_state` | 6.4 (`stale-waits`, kind `review`) | `review.state` leaving `requested`, a new review id, `replaced_by`, or cancel |

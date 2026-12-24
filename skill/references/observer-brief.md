@@ -30,7 +30,7 @@ Write one JSON object with the fields of this purpose to the result file with th
 
 ## Result files
 
-- Path: `<dir>/.supervisor/observations/<purpose>-<id>.json`, where `<id>` is the worker id (the task id for `kind` and `locate`). For `pr-state` it depends on the mode: the fixed value `follow-ups` in the follow-ups mode (`target.urls`, which belongs to no worker or task), and the worker id in the branch mode (`target.branch`: the worker being started, or the worker that pushes). Each run overwrites the file.
+- Path: `<dir>/.supervisor/observations/<purpose>-<id>.json`, where `<id>` is the worker id (the task id for `kind` and `locate`). For `pr-state`, it is the worker being started or the worker that pushes. Each run overwrites the file.
 - User questions: `<dir>/.supervisor/observations/question-<UTC timestamp>.md`, e.g. `question-20261020T091500Z.md`.
 - Every JSON result has `purpose`, `target` (the target fields as given; `kind` has the list `targets` instead), `observed_at` (ISO 8601 with offset), and `errors` (a list of strings, empty when every command ran), plus the facts of its purpose.
 
@@ -160,25 +160,7 @@ Run `gh pr view` when `pr` is given; otherwise run `gh pr list`, with `<owner/na
 
 ### pr-state
 
-Two modes, told apart by the target: the follow-ups mode (`urls`) and the branch mode (`repo` and `branch`).
-
-Follow-ups mode: used by reconciliation.md 6.4, only at the start of a turn that begins with the user's message, while a follow-up with `close_on: pr_closed` exists. Target: `urls`, the PR URLs of every such follow-up as a one-line JSON array, e.g. `urls: ["https://github.com/org/repo-a/pull/42", "https://github.com/org/repo-b/pull/7"]`. Result file: `<dir>/.supervisor/observations/pr-state-follow-ups.json`.
-
-Run this once first, then one `gh pr view` per url:
-
-```bash
-gh auth status
-gh pr view "<url>" --json url,state
-```
-
-```json
-{"purpose": "pr-state", "auth_ok": true, "prs": [{"url": "https://github.com/org/repo-a/pull/42", "state": "MERGED"}]}
-```
-
-- `auth_ok`: `true` when `gh auth status` succeeded.
-- `prs`: one entry per target url, in target order. `state` is `OPEN`, `MERGED`, or `CLOSED` from `gh pr view`, or `null` when that command failed; the error goes into `errors`.
-
-Branch mode: used by task-changes.md 6.7 (the original branch of a follow-up, when its worker starts) and 6.3 step 7 (the `base_branch` of the worker that pushes). Target: `repo` (the `cwd`, an absolute repo root) and `branch` (a branch name without `origin/`). Result file: `<dir>/.supervisor/observations/pr-state-<worker id>.json`. Run one command in `<repo>` (read-only):
+Used by task-changes.md 6.7 (the original branch of a follow-up, when its worker starts) and 6.3 step 7 (the `base_branch` of the worker that pushes). Target: `repo` (the `cwd`, an absolute repo root) and `branch` (a branch name without `origin/`). Result file: `<dir>/.supervisor/observations/pr-state-<worker id>.json`. Run one command in `<repo>` (read-only):
 
 ```bash
 cd "<repo>" && gh pr view "<branch>" --json state,url,headRefName
