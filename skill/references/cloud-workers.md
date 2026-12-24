@@ -52,7 +52,7 @@ Fill [worker-prompt.md](worker-prompt.md) as usual, then change it as follows. `
 
 ## Mailbox poll
 
-While any cloud worker is intended `running` and not kept, or a kept one was sent a message and has not reported since, poll the mailbox every 3 minutes: create a session cron job (CronCreate) whose prompt is `cloud-poll`, and delete it (CronDelete) when no such worker is left. On each `cloud-poll` turn and on every user turn:
+While any cloud worker is intended `running` and not kept, or a kept one was sent a message and has not reported since, poll the mailbox every 10 minutes: create a session cron job (CronCreate) whose prompt is `cloud-poll`, and delete it (CronDelete) when no such worker is left. Replace a `cloud-poll` job that an earlier version created with another interval. On each `cloud-poll` turn and on every user turn:
 
 1. `db_query` the `mailbox` (collection `reports`, `orderBy` `-created_at`, `limit` 50).
 2. For each cloud worker, take its newest document whose `worker_id` and `task_id` are the worker's and whose `created_at` is not before the worker's start (worker ids are reused, so an older document can be another task's). When its id differs from the worker's `last_report.message_ref`, it is a new turn end: write its `message` to `<dir>/.supervisor/last-message.txt` and handle it as in 6.3 from step 1, with the document id as `message_ref` in place of what `last-message` gives.
