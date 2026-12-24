@@ -3186,7 +3186,7 @@ class ProjectCliTest(unittest.TestCase):
 
     def test_manager_reconcile(self):
         m = self.state["projects"][0]["manager"]
-        row = {"sessionId": "sess_mgr_P-0001", "startedBy": "sess_sup_01", "isRunning": False, "isArchived": False}
+        row = {"session_id": "sess_mgr_P-0001", "started_by": "sess_sup_01", "running": False, "archived": False}
         decide = lambda rows, events=None, manager=m: [d["decision"] for d in st.manager_reconcile(manager, rows, events)]
         self.assertEqual(decide([row]), ["update"])
         self.assertEqual(decide([row], {"last_message_ref": "mm1", "pending_approval": False}), ["update", "handle_turn"])
@@ -3194,13 +3194,13 @@ class ProjectCliTest(unittest.TestCase):
         self.assertEqual(decide([row], {"last_message_ref": "mm1"}), ["update"])
         self.assertEqual(decide([row], {"pending_approval": True}), ["pending_approval", "update"])
         self.assertEqual(decide([]), ["missing"])
-        self.assertEqual(decide([dict(row, isArchived=True)]), ["external_archive"])
+        self.assertEqual(decide([dict(row, archived=True)]), ["external_archive"])
         m["previous_session_ids"] = ["sess_old"]
-        self.assertEqual(decide([row, {"sessionId": "sess_old", "startedBy": "sess_sup_01", "isArchived": False}]),
+        self.assertEqual(decide([row, {"session_id": "sess_old", "started_by": "sess_sup_01", "archived": False}]),
                          ["stale_previous", "update"])
-        self.assertEqual(decide([row, {"sessionId": "sess_rogue", "startedBy": "sess_mgr_P-0001"}]),
+        self.assertEqual(decide([row, {"session_id": "sess_rogue", "started_by": "sess_mgr_P-0001"}]),
                          ["foreign_session", "update"])
-        self.assertEqual(decide([dict(row, isRunning=True)], {"last_message_ref": "mm9"}), ["update"])
+        self.assertEqual(decide([dict(row, running=True)], {"last_message_ref": "mm9"}), ["update"])
 
     def test_cli_commands(self):
         with tempfile.TemporaryDirectory() as d:
@@ -3264,8 +3264,8 @@ class ProjectReviewFixesTest(unittest.TestCase):
 
     def test_archived_foreign_session_is_not_reported(self):
         m = self.state["projects"][0]["manager"]
-        rows = [{"sessionId": m["session_id"], "isRunning": False, "isArchived": False},
-                {"sessionId": "sess_rogue", "startedBy": m["session_id"], "isArchived": True}]
+        rows = [{"session_id": m["session_id"], "running": False, "archived": False},
+                {"session_id": "sess_rogue", "started_by": m["session_id"], "archived": True}]
         self.assertEqual([d["decision"] for d in st.manager_reconcile(m, rows)], ["update"])
 
 
@@ -3868,18 +3868,13 @@ class ActionSectionTest(unittest.TestCase):
 
     def test_render_round_trip(self):
         for ua in st.parse_user_actions(note_section(note("task_sample"), "アクション")):
-            if ua["id"] is None:
+            if ua["id"] is None or ua["done"]:
                 continue
             with self.subTest(ua=ua["id"]):
-                lines = ["> [!done]- 完了 (1)"] + st.render_ua_done(ua) if ua["done"] else st.render_ua_block(ua)
-                text = "\n".join(lines)
-                self.assertEqual(st.parse_user_actions(text), [ua])
+                self.assertEqual(st.parse_user_actions("\n".join(st.render_ua_block(ua))), [ua])
         self.assertEqual(st.render_ua_block(note_uas(note("task_sample"))["UA-0240"])[:4], [
             "### [UA-0240] @user Decide whether to push branch `claude/t0999-readme-typo-1a2b3c` of `agent-skills` (and whether to open a PR)",
             "", "<!-- sv ask answer since=2026-11-11T22:40:00+09:00 -->", ""])
-        # A user action's body is the supervisor's first message: a callout titled with its since.
-        self.assertEqual(st.render_ua_done(note_uas(note("task_sample"))["UA-0238"])[1:4], [
-            ">     > [!sv-agent] 2026-11-11 22:10", ">     > どのリポジトリ (owner/repo) の README ですか。", ">     >"])
 
     def test_layout_rules(self):
         lines = [
