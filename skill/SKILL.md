@@ -10,7 +10,7 @@ description: Run a single supervisor session (Claude Code in a Herdr terminal na
 One supervisor session, Claude Code running in the Herdr terminal `sv` in a dedicated non-git directory (the supervisor directory, default `~/supervisor`), is the user's point of contact for tasks; the user answers a worker's questions in the task note (the supervisor relays them) or, when a conversation is really needed, in that worker's terminal (6.3 step 4); every result reaches the user in the task note. Workers and project managers are Claude Code sessions in `hc` terminals that the supervisor starts as its children. This file names terminals without the `name_prefix` of `## Locations`: with one, every `hc` terminal of this supervisor is named `<name_prefix><name>`, and `hc` commands take the `terminal` value that `observe-hc` and `digest` print ([references/setup.md](references/setup.md), Terminal names and spaces). For each task the user gives it, the supervisor:
 
 1. splits the task by directory and starts one worker session per directory (git: inside a worktree under `worktree_root`; non-git: at most one running worker per directory tree), in any turn, as soon as the rules allow it,
-2. detects when a worker's turn ends (the worker's `hc send <name_prefix>sv` report signal, `hc`'s notes about blocked and exited children, the `sv-watch` forwarder, and a slow `/loop` fallback),
+2. detects when a worker's turn ends (the worker's `hc send <name_prefix>sv` report signal, `hc`'s notes about blocked and exited children, and `sv-watch`, which also finds missed signals),
 3. verifies the result through an observer subagent: a committed branch (pushed / PR, by a worker, only when the user explicitly allowed it in this chat or told that worker to in its own session), or result files recorded under the directory,
 4. keeps the verified worker's session open for follow-ups (6.7 (a)) instead of starting a new session for each small request, and terminates the task's workers without asking once the user confirms the task complete (or cancels it), based on the user's one-time termination consent, and
 5. records every state change in `state.json` and in the task and project notes of the Obsidian vault, whose kanban note (default `Supervisor.md`) is the dashboard.
@@ -98,7 +98,6 @@ The procedures use these commands; the words in the left column are the verbs us
 | Read the latest message | First `hc wait <terminal> --timeout 60`: a session sends its report signal as its last tool call, just before its final message, so wait until it stops working. Then `python3 "<dir>/.supervisor/state_tool.py" last-message --state "<dir>/state.json" --id <worker id or p-NNNN> --out "<dir>/.supervisor/last-message.txt"`: the last assistant message of the session's Claude transcript (found by `session_id` and `cwd`), and its `message_ref` (the entry's uuid). When the transcript cannot be read, `hc read --lines 200 <terminal>` with `message_ref` `hc:<handle>:<turn>` | Reading the report block (6.3, 6.11) |
 | Send a message | `hc send <terminal> "<text>"`; several lines: `state_tool.py send` | Nudges, resubmission requests, follow-up and push messages, answers (blockers too, 6.3 step 4) |
 | Terminate a session | `hc kill <terminal>`, then `hc rm <terminal>`, then for a git worker `remove-worktree --path <worktree_path>` (6.3 step 6) | Finishing workers and managers |
-| Recurring self-paced turns | `/loop`, about every 30 minutes, as a fallback for missed signals | Periodic reconciliation (6.4) |
 | Run a subagent with a brief and a `model` | `Agent` | Observation and investigation (6.0) |
 | Watch notes and forwarded session changes | The `sv-watch` terminal (section 3) | Waking `sv` on note changes and on notes `hc` sent to an earlier `sv` |
 | Watch PR comments | The same `sv-watch`, through read-only `gh api`, for the user's own PRs (6.17) | Waking `sv` with `pr-comments:` messages |
@@ -196,7 +195,7 @@ Any open user action keeps its task `needs_user` and the note `in progress` / `u
 
 ### 6. Procedures
 
-Turn outline: every turn (the user's chat, a signal, a `sv-watch` message, a `/loop` turn) starts with reconciliation (6.4): note events (6.13), chat requests (6.14), the session list, and the workers it finds changed go to 6.3 (managers to 6.11); then queued sessions start (6.2, 6.12). A signal's text is only a cue (section 1).
+Turn outline: every turn (the user's chat, a signal, a `sv-watch` message) starts with reconciliation (6.4): note events (6.13), chat requests (6.14), the session list, and the workers it finds changed go to 6.3 (managers to 6.11); then queued sessions start (6.2, 6.12). A signal's text is only a cue (section 1).
 
 #### 6.0 Observation and investigation
 
@@ -240,7 +239,7 @@ A report's results always reach the note (Result text); never tell the user to r
 
 #### 6.4 Reconciliation
 
-At the start of every supervisor turn (the user's chat, a signal, a `sv-watch` message, a `/loop` turn) and right after the hook digest, follow [references/reconciliation.md](references/reconciliation.md): run `turn-start` (with `--wait <id>` for the session whose signal started the turn) and handle what it prints: `notes` (6.13), `chat` (6.14), `sessions` by the rules for replaced, active, intended terminated, kept, externally terminated, and not-listed workers, `managers`, `waits`, `queued`, and `warnings`. Run the state-change set only when something differs. A `pr-comments:` message goes to 6.17 step 4, a `pr-status:` message to 6.18 step 2, and a `pr-ci:` or `pr-conflict:` message to 6.19 afterwards. Keep a self-paced `/loop` about every 30 minutes while any worker other than a kept one, or any manager, is `running`, `idle`, or `needs_input`, and stop it when none remains.
+At the start of every supervisor turn (the user's chat, a signal, a `sv-watch` message) and right after the hook digest, follow [references/reconciliation.md](references/reconciliation.md): run `turn-start` (with `--wait <id>` for the session whose signal started the turn) and handle what it prints: `notes` (6.13), `chat` (6.14), `sessions` by the rules for replaced, active, intended terminated, kept, externally terminated, and not-listed workers, `managers`, `waits`, `queued`, and `warnings`. Run the state-change set only when something differs. A `pr-comments:` message goes to 6.17 step 4, a `pr-status:` message to 6.18 step 2, and a `pr-ci:` or `pr-conflict:` message to 6.19 afterwards. An `attention:` message of `sv-watch` names what stayed unhandled for 5 minutes, for example after a lost signal; keep no `/loop` for that.
 
 In every turn, after reconciliation, start every `queued` project manager (6.12), then launch every startable `queued` worker with 6.2, replacement workers first, up to `max_workers`. Skip the tasks and projects with `user_hold` or `artifacts_quarantine`, and the queued tasks that `serial-check` prints as not `ready` (6.15).
 
@@ -320,15 +319,14 @@ Then:
 
 1. Run the Capability check ([references/capability-check.md](references/capability-check.md)). A re-created supervisor runs in a new `hc` terminal that must again be named `sv` ([references/setup.md](references/setup.md), Starting the supervisor): workers report to that name, and `sv-watch` forwards the `hc` notes that still go to the old `sv` terminal.
 2. Run reconciliation, project managers included (the digest has a `projects:` section). Workers and managers with `runtime: "herdr"` are taken over as they are, whatever terminal started them. Workers and managers without `runtime` were started in the desktop app by an earlier version: tell the user once to finish or terminate them in the app. Reconciliation leaves them untouched until the user says they are done (6.4).
-3. If any worker or manager is `running`, `idle`, or `needs_input`, restart periodic reconciliation.
-4. Launch every startable `queued` worker and manager (6.4, last paragraph).
-5. Handle the chat requests that `chat-inbox` prints (6.14).
-6. Before building a brief (6.2 step 4) or a Follow-up message (6.7), read the task's `redos` and `proposal` from `state.json`, and its `request` and `requests` (the follow-ups) from its note (`note-show`).
+3. Launch every startable `queued` worker and manager (6.4, last paragraph).
+4. Handle the chat requests that `chat-inbox` prints (6.14).
+5. Before building a brief (6.2 step 4) or a Follow-up message (6.7), read the task's `redos` and `proposal` from `state.json`, and its `request` and `requests` (the follow-ups) from its note (`note-show`).
 7. Resend what a lost send may have dropped: one Roster update to each open project's manager, a Review request for each `requested` review, and the Redo message to each worker whose `review.state` is `rejected`, whose `last_report.message_ref` still equals `review.message_ref`, and that is observed `idle` or `needs_input` (a `running` one is working on the redo).
 
 ### 8. Degraded modes
 
-When `hc`, `launch-plan`, `prepare-worktree`, `prepare-dir`, `hc kill`, a send, reading a report, `origin/HEAD`, or a subagent fails, or the target cannot be resolved, follow the table in [references/degraded-modes.md](references/degraded-modes.md). Never fall back to starting `claude` another way, observing yourself, or running an argv by hand. When a subagent cannot be launched, do not verify and do not terminate: set `next_action` to `verify w-xxxx on the next user message`.
+When `hc`, `launch-plan`, `prepare-worktree`, `prepare-dir`, `hc kill`, a send, reading a report, `origin/HEAD`, or a subagent fails, or the target cannot be resolved, follow the table in [references/degraded-modes.md](references/degraded-modes.md). Never fall back to starting `claude` another way, observing yourself, or running an argv by hand. When a subagent cannot be launched, do not verify and do not terminate: set `next_action` to `verify w-xxxx in the next turn`.
 
 ### 9. Uninstall
 

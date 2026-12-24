@@ -34,7 +34,7 @@ A dashboard or `## タスク` section from before external waits (6.20) has no k
 
 ## Uninstall
 
-1. Confirm no worker or manager is `running`, `idle`, or `needs_input` (reconcile first), stop periodic reconciliation, and end `sv-watch` (`hc kill <name_prefix>sv-watch`, `hc rm <name_prefix>sv-watch`). Ask the user to end `sv-chat` themselves, or `sv` and `sv-chat` together with `<dir>/sv.sh stop` once this turn is over.
+1. Confirm no worker or manager is `running`, `idle`, or `needs_input` (reconcile first), and end `sv-watch` (`hc kill <name_prefix>sv-watch`, `hc rm <name_prefix>sv-watch`). Ask the user to end `sv-chat` themselves, or `sv` and `sv-chat` together with `<dir>/sv.sh stop` once this turn is over.
 2. Ask the user to delete the supervisor directory themselves. The agent never deletes it.
 3. Leftover worktrees (kept for uncommitted changes, or from desktop-app workers of earlier versions) can be listed and removed by the user:
 

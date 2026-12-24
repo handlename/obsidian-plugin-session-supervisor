@@ -1544,7 +1544,7 @@ class DigestTest(unittest.TestCase):
         text = st.digest(fixture_state(), "/Users/handlename/supervisor/state.json")
         self.assertLessEqual(len(text), 10000)
         for needle in ("/Users/handlename/supervisor/state.json",
-                       "sess_sup_01", "sess_sup_02", "periodic reconciliation", "UA-0002", "T-0004", "w-0004 idle"):
+                       "sess_sup_01", "sess_sup_02", "UA-0002", "T-0004", "w-0004 idle"):
             self.assertIn(needle, text)
         self.assertNotIn("sess_abc123", text)
 
@@ -7415,6 +7415,72 @@ class WatchVaultTest(unittest.TestCase):
         self.assertEqual(st.watch_tick(str(env.state_path), "sv", hc, memo), sent)
         self.assertEqual(hc.sent(), sent)
         self.assertEqual(st.watch_tick(str(env.state_path), "sv", hc, memo), [])
+
+    def test_attention_names_what_a_lost_signal_leaves_unhandled(self):
+        env = VaultEnv(self)
+        env.add_task("T-0030", "w-0030", U1)
+        w = env.state["workers"][0]
+        w.update(runtime="herdr", handle="w-0030", session_id=SID, intended_state="running", observed_state="running", last_report=None)
+        env.save()
+        log = env.dir / "cfg/projects/x" / f"{SID}.jsonl"
+        log.parent.mkdir(parents=True)
+        entry = lambda ref: json.dumps({"type": "assistant", "uuid": ref, "message": {"id": ref, "content": [{"type": "text", "text": "x"}]}}) + "\n"
+        log.write_text(entry("a1"), encoding="utf-8")
+        row = {"address": "t5", "name": "w-0030", "state": "live", "status": "working", "parent": "t1"}
+        hc, memo, now = FakeHc([row]), {}, [0]
+        run, read = lambda at: (now.__setitem__(0, at), st.watch_tick(str(env.state_path), "sv", hc, memo, clock=lambda: now[0]))[1], st._latest_ref
+        with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(env.dir / "cfg")), mock.patch.object(st, "_latest_ref", side_effect=read) as reads:
+            self.assertEqual(run(0) + run(1000), [])
+            row["status"] = "done"
+            unread = ["attention: w-0030 has an unread message"]
+            self.assertEqual([run(t) for t in (1010, 1300, 1310, 1320, 4900, 4910, 12000, 12110)],
+                             [[], [], unread, [], [], unread, [], unread])
+            self.assertEqual(reads.call_count, 1)
+            with log.open("a", encoding="utf-8") as f:
+                f.write(entry("a2"))
+            self.assertEqual([run(12120), run(12420)], [[], unread])
+            state = env.load()
+            state["workers"][0].update(last_report={"message_ref": "a2"}, observed_state="idle")
+            env.state_path.write_text(st.serialize(state), encoding="utf-8")
+            self.assertEqual([run(12430), run(99999)], [[], []])
+            self.assertEqual(memo["attention"], {})
+        with contextlib.redirect_stderr(io.StringIO()) as err, mock.patch.object(st, "turn_start", side_effect=KeyError("x")):
+            row.update(status="blocked", parent="t9")
+            self.assertEqual(run(100000), ["worker: w-0030 blocked (hc read t5)"])
+        self.assertIn("attention: KeyError", err.getvalue())
+
+    def test_attention_conditions(self):
+        state = fixture_state()
+        state["workers"], state["tasks"] = [], []
+        w = herdr_worker(state, intended_state="running", observed_state="idle")
+        add_project(state)
+        labels = lambda **found: list(st.attention(found, state).values())
+        row = lambda observed, recorded, **kw: dict({"id": "w-0030", "observed_state": observed, "recorded": recorded}, **kw)
+        for name, r, expected in (
+            ("blocked", row("needs_input", "running"), ["w-0030 needs_input"]),
+            ("approval already recorded", row("needs_input", "needs_input"), []),
+            ("a report before the approval", row("needs_input", "needs_input", new_message="m2"), ["w-0030 has an unread message"]),
+            ("ended", row("missing", "running"), ["w-0030 missing"]),
+            ("works", row("running", "idle"), []),
+        ):
+            with self.subTest(name):
+                self.assertEqual(labels(sessions=[r]), expected)
+        update = lambda observed: {"decision": "update", "observed_state": observed}
+        approval = [{"decision": "pending_approval", "session_id": SID}, update("needs_input")]
+        self.assertEqual(labels(managers={"P-0001": [update("running")]}), [])
+        self.assertEqual(labels(managers={"P-0001": [update("idle"), {"decision": "handle_turn", "message_ref": "p2"}]}), ["p-0001 handle_turn"])
+        self.assertEqual(labels(managers={"P-0001": approval}), ["p-0001 pending_approval"])
+        state["projects"][0]["manager"]["observed_state"] = "needs_input"
+        self.assertEqual(labels(managers={"P-0001": approval}), [])
+        self.assertEqual(labels(chat={"entries": [{"id": "C-0007"}]}, waits=[{"worker_id": "w-0030", "kind": "hub", "since": NOW}]),
+                         ["chat C-0007", "w-0030 waits for its manager"])
+        queued = [{"id": "w-0031"}, {"id": "w-0032", "cwd_busy": True}, {"id": "w-0033", "serial": {"ready": False}}, {"project": "P-0002"}]
+        self.assertEqual(labels(queued=queued), ["w-0031 can start", "P-0002 can start"])
+        self.assertEqual(list(st.attention({"queued": queued}, state, max_workers=1).values()), ["P-0002 can start"])
+        for action, expected in (("verify w-0030 in the next turn", 1), ("verify w-0030 on the next user message", 1),
+                                 ("approve R-0001 of w-0030 in the next turn", 1), ("w-0030 の完了待ち", 0)):
+            state["tasks"][0]["next_action"] = action
+            self.assertEqual(len(labels()), expected, action)
 
     def test_an_unexpected_answer_does_not_end_sv_watch(self):
         env = VaultEnv(self)
