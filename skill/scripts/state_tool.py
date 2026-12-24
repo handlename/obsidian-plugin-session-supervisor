@@ -264,12 +264,15 @@ GIT_ALLOW_ACTIONS = {
     "submodule": frozenset({"status", "summary"}),
 }
 GIT_TAG_FLAGS = ("-d", "-a", "-s", "-f", "-m")
+GIT_TAG_LIST_FLAGS = ("--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at")
 GIT_BRANCH_FLAGS = ("-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-f", "--force", "-u",
                     "--set-upstream-to", "--unset-upstream", "--edit-description")
+# With a name after the format, `git branch --format` creates that branch: it is no list flag.
+GIT_BRANCH_VALUE_OPTIONS = ("--format", "--sort")
 GIT_BRANCH_LIST_FLAGS = ("--list", "-l", "--contains", "--merged", "--no-merged", "--points-at")
 GIT_CONFIG_WRITE_FLAGS = ("--unset", "--unset-all", "--add", "--replace-all", "--rename-section", "--remove-section", "-e", "--edit")
 JJ_DENY = frozenset({
-    "commit", "describe", "desc", "new", "edit", "squash", "split", "abandon", "rebase", "restore", "resolve",
+    "commit", "ci", "describe", "desc", "new", "edit", "squash", "split", "abandon", "rebase", "restore", "resolve",
     "duplicate", "backout", "revert", "absorb", "diffedit", "fix", "sign", "unsign", "parallelize",
     "simplify-parents", "metaedit", "undo", "redo", "init", "git",
 })
@@ -279,16 +282,18 @@ JJ_DENY_ACTIONS = {
 }
 JJ_ALLOW_ACTIONS = {
     "bookmark": frozenset({"list"}),
+    "b": frozenset({"list"}),
     "branch": frozenset({"list"}),
     "tag": frozenset({"list"}),
     "op": frozenset({"log", "show", "diff"}),
+    "operation": frozenset({"log", "show", "diff"}),
     "workspace": frozenset({"list", "root"}),
 }
 GH_DENY_ACTIONS = {
-    "pr": frozenset({"create", "merge", "edit", "close", "reopen", "comment", "review", "ready", "lock", "unlock", "checkout", "update-branch"}),
-    "issue": frozenset({"create", "edit", "close", "reopen", "comment", "delete", "transfer", "pin", "unpin", "lock", "unlock", "develop"}),
-    "repo": frozenset({"create", "edit", "delete", "fork", "clone", "rename", "archive", "unarchive", "sync", "set-default"}),
-    "release": frozenset({"create", "edit", "delete", "upload", "delete-asset"}),
+    "pr": frozenset({"create", "new", "merge", "edit", "close", "reopen", "comment", "review", "ready", "lock", "unlock", "checkout", "update-branch"}),
+    "issue": frozenset({"create", "new", "edit", "close", "reopen", "comment", "delete", "transfer", "pin", "unpin", "lock", "unlock", "develop"}),
+    "repo": frozenset({"create", "new", "edit", "delete", "fork", "clone", "rename", "archive", "unarchive", "sync", "set-default"}),
+    "release": frozenset({"create", "new", "edit", "delete", "upload", "delete-asset"}),
     "label": frozenset({"create", "edit", "delete", "clone"}),
     "secret": frozenset({"set", "delete"}),
     "variable": frozenset({"set", "delete"}),
@@ -435,8 +440,9 @@ def _strip_redirections(segment):
     return words
 
 
-def _positionals(args):
-    return [a for a in args if not a.startswith("-")]
+def _positionals(args, value_options=()):
+    """The arguments that are neither options nor the separate value of one of value_options."""
+    return [a for i, a in enumerate(args) if not a.startswith("-") and not (i and args[i - 1] in value_options)]
 
 
 def _has_flag(args, flags):
@@ -466,9 +472,10 @@ def _git_violation(sub, args):
     found = _action_violation(sub, pos[0] if pos else None, GIT_DENY_ACTIONS, GIT_ALLOW_ACTIONS)
     if found:
         return found
-    if sub == "tag" and (pos or _has_flag(args, GIT_TAG_FLAGS)):
+    if sub == "tag" and (_has_flag(args, GIT_TAG_FLAGS) or (pos and not _has_flag(args, GIT_TAG_LIST_FLAGS))):
         return "tag (creates or deletes a tag)"
-    if sub == "branch" and (_has_flag(args, GIT_BRANCH_FLAGS) or (pos and not _has_flag(args, GIT_BRANCH_LIST_FLAGS))):
+    if sub == "branch" and (_has_flag(args, GIT_BRANCH_FLAGS) or (_positionals(args, GIT_BRANCH_VALUE_OPTIONS)
+                                                                  and not _has_flag(args, GIT_BRANCH_LIST_FLAGS))):
         return "branch (creates, renames or deletes a branch)"
     if sub == "config" and _git_config_writes(args, pos):
         return "config (writes configuration)"
@@ -486,11 +493,18 @@ def _jj_violation(sub, args):
 
 def _gh_violation(sub, args):
     if sub == "api":
-        method = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-X", "--method")), None)
-        if method is not None:
-            return None if method == "GET" else f"api -X {method} (non-GET request)"
+        words = []
+        for a in args:
+            # -XPOST, -X=POST, --method=POST, -fK=V and -iXPOST (-i takes no value) as two words.
+            a = re.sub(r"^(--method=|-i+X)", "-X", re.sub(r"^-i+(?=[fF])", "-", a))
+            words += [a[:2], a[2:].lstrip("=")] if a[:2] in ("-X", "-f", "-F") and len(a) > 2 else [a]
+        args = words
+        methods = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-X", "--method")]
+        if methods:
+            method = next((m for m in methods if m != "GET"), None)
+            return f"api -X {method} (non-GET request)" if method else None
         return "api (fields without -X GET make gh send POST)" if _has_flag(args, GH_API_FIELD_FLAGS) else None
-    pos = _positionals(args)
+    pos = _positionals(args, GUARD_VALUE_OPTIONS["gh"])
     return _action_violation(sub, pos[0] if pos else None, GH_DENY_ACTIONS, {})
 
 
