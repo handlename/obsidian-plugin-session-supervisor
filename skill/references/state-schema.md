@@ -258,6 +258,7 @@ Optional (absent counts as an empty list). A project groups tasks under one proj
 | `pr_comment_watch` | Optional. `{action, at}` on a task whose agent action asked the agent to respond to the review comments of its PR (queues-batches-prs.md 6.17): `action` is that `AA-NNNN`, `at` when the supervisor recorded it. Set only in the candidate that numbers or adds that agent action (or reads a follow-up in its thread); `sv-watch` polls the task's `pr` artifacts while it is present. Not copied into the `history` stub. |
 | `pr_comments_seen` | Optional. `{<pr url>: {inline?, issue?, review?}}`: per PR, the highest GitHub comment id of each kind already handed to `sv` (the `seen` marks of a `pr-comments:` message, queues-batches-prs.md 6.17 step 4). `sv-watch` sends only comments with higher ids. Not copied into the `history` stub. |
 | `pr_ci` | Optional. `{<pr url>: {head, at, tries}}`: per PR, the last CI failure handed to `sv` (the values of a `pr-ci:` message, queues-batches-prs.md 6.19 step 2): the failed head, the completion time of its latest failed check, and the number of earlier heads that failed since CI last passed. The entry is removed when CI passes. Not copied into the `history` stub. |
+| `external_wait` | Optional. `{at, for}` (non-empty strings): the user said that the task waits for someone who is neither the user nor an agent, and `for` says for what (queues-batches-prs.md 6.20). `commit` removes it when a user action other than the completion ask or `auto=pr_closed` is added. A wait for the review of a PR is derived and not recorded here. Not copied into the `history` stub. |
 | `pr_conflict` | Optional. `{<pr url>: {head, base}}`: per PR, the last merge conflict handed to `sv` (the values of a `pr-conflict:` message, queues-batches-prs.md 6.19, Merge conflicts): the head and the base branch that conflict. The next conflict replaces the entry. Not copied into the `history` stub. |
 
 ### workers[]
@@ -337,7 +338,7 @@ Revival (task-changes.md 6.7 (c)):
   - `branch` / `commit`: rows of notes written before work branches left `## 成果物`; `ref` is required, `url` optional. They still parse, but the view turns them into `branches` entries (see Work branches) and leaves them out of `artifacts`.
 - `task.branches[]` / `history[].branches[]`: `{ref, head, pushed?}`: `ref` is `<absolute cwd>#<branch>`, `head` a non-empty sha string, `pushed` a boolean (absent means false)
 - `task.status`: `needs_user` | `running` | `waiting` | `done` (derived)
-- Note `status`: `backlog` | `in progress` | `pending` | `done` | `archived`; note `assignee`: `user` | `agent`. `state_tool` never writes `pending` / `agent`, and writes `done` / `agent` only for a batch member that waits for its batch confirmation task (Note props).
+- Note `status`: `backlog` | `in progress` | `waiting` | `pending` | `done` | `archived`; note `assignee`: `user` | `agent` | `external` (task notes only, written only as `waiting` / `external`; the note status `waiting` is not the task status `waiting` above). `state_tool` never writes `pending` / `agent`, and writes `done` / `agent` only for a batch member that waits for its batch confirmation task (Note props).
 - `user_hold.reason`: `pause` | `invalid`
 
 ## last_report
@@ -381,11 +382,14 @@ A project with `confirmed`, no `close`, and no live task left gets `close = {at,
 | `user_hold` | not written |
 | project `done_proposed` | `in progress` / `user` (the user confirms with `done` / `user` or rejects with `in progress` / `agent`) |
 | task derived `done` | `done` / `user` |
+| task derived `needs_user` with `external_wait`, or whose finished work waits only for the review of its PRs (`external_wait()`, queues-batches-prs.md 6.20) | `waiting` / `external`, and `waiting_for` = what it waits for |
 | batch member (`batch`) whose only open user action is the completion ask | `done` / `agent` (it waits for its batch confirmation task, queues-batches-prs.md 6.16) |
 | task derived `needs_user` (held read actions and the completion ask included) / project with open user actions | `in progress` / `user` |
 | otherwise | `in progress` / `agent` |
 
 When the written `status` becomes `done` or `archived`, `commit` also writes the properties of that line of `## Note props` in `<dir>/CLAUDE.md` (default: `completed_at` / `archived_at` with the time as `YYYY-MM-DD HH:mm:ss`); a `{now}` value is written only when the property is empty. When it becomes anything else, every property named in `## Note props` is reset (`para` to `Project`, `aliases` to `[]`, the others to null).
+
+`waiting_for` is written with the props: emptied whenever they are not `waiting` / `external`, and left alone when the props are not written.
 
 Props are written only when the note's current values equal the candidate's `note_seen`; otherwise the note is reported in `notes_deferred` and handled by the next scan. Stubs get no `status` / `assignee`.
 
@@ -421,18 +425,18 @@ Note ops (all idempotent): `st_adopt {st: {text, id?}}` numbers the first unnumb
 | 1 | untracked (tagged `supervised`; other untracked notes are ignored) | backlog/agent | | `pickup` |
 | 2 | untracked | assignee not agent | | `none` |
 | 3 | untracked | agent with another status | | `invalid` |
-| 4 | tracked | unknown status / assignee, pending/agent, unreadable frontmatter, duplicate uid | | `invalid` |
-| 5 | in progress/agent | in progress/user, backlog/user, pending/user | active | `pause` |
+| 4 | tracked | unknown status / assignee, pending/agent, waiting/agent, external with a status other than waiting, done, archived, waiting or external on a project, unreadable frontmatter, duplicate uid | | `invalid` |
+| 5 | in progress/agent, waiting/external | in progress/user, backlog/user, pending/user | active | `pause` |
 | 6 | in progress/user | pending/user, backlog/user | active | `pause` |
-| 7 | in progress/agent or in progress/user | the user values of #5 / #6 | not active | `pause` |
+| 7 | in progress/agent, waiting/external, or in progress/user | the user values of #5 / #6 | not active | `pause` |
 | 8 | paused | in progress/agent, backlog/agent | | `resume` |
 | 9 | paused | another user value | | `none` |
 | 10 | in progress/user | only `## アクション` changed (answers, requests) | open user actions | `none` |
-| 11 | in progress/user | in progress/agent, backlog/agent | | `resume` |
+| 11 | in progress/user, waiting/external | in progress/agent, backlog/agent | | `resume` |
 | 12 | in progress/agent | backlog/agent | | `restore` |
-| 13 | done/agent; in progress/* with only held read actions or the completion ask open, or with nothing open and every worker finished (the user checked the last `@user` subtask); an unchecked numbered subtask counts as open | done/user | task | `confirm` |
+| 13 | done/agent; in progress/* or waiting/external with only held read actions or the completion ask open, or with nothing open and every worker finished (the user checked the last `@user` subtask); an unchecked numbered subtask counts as open | done/user | task | `confirm` |
 | 14 | done/agent, in progress/*, pending/user (paused) | done/user | project | `confirm` |
-| 15 | in progress/*, paused | done/user, done/agent | task, except #13 | `cancel` |
+| 15 | in progress/*, waiting/external, paused | done/user, done/agent | task, except #13 | `cancel` |
 | 16 | done/agent, done/user; or any value but archived on a stub (a task that is not live) | backlog/agent; also in progress/agent on a stub | | `reopen` |
 | 17 | tracked | archived | task | `cancel` |
 | 18 | tracked | archived | project | `close` |
@@ -444,9 +448,12 @@ Note ops (all idempotent): `st_adopt {st: {text, id?}}` numbers the first unnumb
 | 24 | in progress/user | in progress/agent | project with `done_proposed` | `reject_done` |
 | 25 | any row whose event is `none` | an open numbered item with `- [x] 完了にする` in its `answer` | | `ua_done` |
 | 26 | only the sections of `doc_shas` changed | same values | project | `project_edit` (with `sections`, the changed section names) |
-| 27 | any row whose event is `none`, in progress/agent without `user_hold` | an open unnumbered `### @agent` request | live task | `request` |
+| 27 | any row whose event is `none`, in progress/agent or waiting/external without `user_hold` | an open unnumbered `### @agent` request | live task | `request` |
+| 28 | in progress/*, paused | waiting/external, waiting/user | live task | `wait` (with `waiting_for`, the note's property) |
 
 An ack of a status event or of #22 keeps the seen `art_sha` / `doc_shas` when that section changed too, so the next scan reports it; `commit` accepts such an ack. `notes-scan` holds a `project_edit` and a `request` back until the note has not been modified for 60 seconds (`PROJECT_EDIT_SETTLE`), so neither the manager nor a worker reads a note the user is still typing. A `request` is printed by every scan until its requests are numbered (`ua_adopt`), so the supervisor can leave it unacked while the worker is mid-turn. `commit` acks the supervisor's own writes of those sections (`kn_set`) as it does for `## アクション`.
+
+`done` / `external` (a card dragged to `done` on the kanban of external waits) counts as `done` / `user`.
 
 The stub case of #16 is checked right after #19 and before the rows that look at a hold or a worker (#8, #11, #12), so a stub set to in progress/agent or backlog/agent is always `reopen` (task-changes.md 6.7 (c)). A change to the same values as before stays `none`.
 

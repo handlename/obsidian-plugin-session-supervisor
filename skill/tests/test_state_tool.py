@@ -3637,7 +3637,7 @@ class FrontmatterTest(unittest.TestCase):
     def test_reads_json_shapes(self):
         props, _, errors = st.parse_frontmatter(note("task_managed"))
         self.assertEqual(errors, [])
-        self.assertEqual(list(props), [k for k in st.NOTE_KEYS if k not in ("summary", "subtasks", "task_id", "project_id", "proposed_by", "follows")])
+        self.assertEqual(list(props), [k for k in st.NOTE_KEYS if k not in ("waiting_for", "summary", "subtasks", "task_id", "project_id", "proposed_by", "follows")])
         self.assertEqual((props["uid"], props["aliases"], props["tags"]), ("20261109_221500", [], ["task", "oss"]))
         self.assertEqual((props["status"], props["assignee"], props["parent"]), ("in progress", "user", "[[20261101_090000]]"))
         self.assertEqual(props["created_at"], "2026-11-09 22:15:00")
@@ -3697,7 +3697,7 @@ class NoteTemplateTest(unittest.TestCase):
                                         'tags: ["supervised"]\n'))
         props, body, errors = st.parse_frontmatter(text)
         self.assertEqual(errors, [])
-        self.assertEqual(list(props), [k for k in st.NOTE_KEYS if k not in ("subtasks", "task_id", "project_id", "proposed_by", "follows")])
+        self.assertEqual(list(props), [k for k in st.NOTE_KEYS if k not in ("waiting_for", "subtasks", "task_id", "project_id", "proposed_by", "follows")])
         self.assertEqual((props["status"], props["assignee"], props["parent"]), ("in progress", "agent", "[[20261101_090000]]"))
         self.assertFalse(re.search(r"^# ", body, re.M))
         sections = st.parse_sections(body)
@@ -3714,8 +3714,8 @@ class NoteTemplateTest(unittest.TestCase):
         self.assertEqual(list(sections), ["概要", "タスク", "知見", "関連ノート", "関連資料", "ログ"])
         self.assertIn("    - 'parent == this'\n", sections["タスク"])
         self.assertNotIn("inFolder", sections["タスク"])
-        self.assertEqual(sections["タスク"].count(st.TASK_SORT + "\n"), 2)
-        self.assertEqual(sections["タスク"].count(st.PRIORITY_FORMULA + "\n"), 2)
+        self.assertEqual(sections["タスク"].count(st.TASK_SORT + "\n"), 3)
+        self.assertEqual(sections["タスク"].count(st.PRIORITY_FORMULA + "\n"), 3)
         self.assertIn("summary, priority,", sections["タスク"])
         user, agent = sections["タスク"].split("### エージェントの番")
         self.assertTrue(user.lstrip("\n").startswith("### ユーザーの番\n"))
@@ -4685,11 +4685,69 @@ class NotePropsTest(unittest.TestCase):
         self.assertEqual(st.validate(new), [])
 
 
+class ExternalWaitTest(unittest.TestCase):
+    """Tasks that wait for someone other than the user and the agents (references/queues-batches-prs.md 6.20)."""
+    WAIT = {"at": NOW, "for": "A 社の\n回答"}
+
+    def test_recorded_wait_shows_once_no_worker_is_at_work(self):
+        ask = {"id": "UA-0001", "description": "q", "since": NOW}
+        rows = [
+            (item(external_wait=self.WAIT, user_actions=[ask]), wk(), ("waiting", "external")),
+            (item(external_wait=self.WAIT), wk(), ("in progress", "agent")),
+            (item(external_wait=self.WAIT, user_actions=[ask], user_hold={"at": NOW, "reason": "pause"}), wk(), None),
+        ]
+        for task, workers, expected in rows:
+            with self.subTest(task=task):
+                self.assertEqual(st.note_props("task", task, workers), expected)
+        self.assertEqual(st.external_wait(rows[0][0], wk()), "A 社の 回答")
+
+    def test_review_wait_gives_way_to_anything_else_that_is_open(self):
+        ask = lambda n, **kw: dict({"id": f"UA-000{n}", "description": "q", "since": NOW}, **kw)
+        done = ask(1, detector="task_done")
+        task = item(kept=["w-0020"], review_prs=["o/r#1"], user_actions=[done])
+        waits = lambda **kw: st.external_wait(dict(task, **kw), wk())
+        self.assertEqual(waits(), "Review of o/r#1")
+        self.assertEqual(waits(request="直して"), "PR のレビュー: o/r#1")
+        self.assertIsNotNone(waits(user_actions=[done, ask(2, detector="pr_closed")]))
+        for kw in ({"user_actions": [done, ask(2)]}, {"user_actions": [ask(2, follow_up={"rule": "r"})]},
+                   {"user_actions": [ask(2, detector="pr_ready")]}, {"subtasks": [{"id": "ST-0001", "done": False}]},
+                   {"batch": "T-0020"}, {"review_prs": []}, {"kept": []}):
+            with self.subTest(kw=kw):
+                self.assertIsNone(waits(**kw))
+
+    def test_user_wait_through_scan_commit_and_a_new_action(self):
+        env = VaultEnv(self)
+        env.add_task("T-0020", "w-0020", U1, uas=[{"id": "UA-0001", "kind": "ask", "description": "どうしますか", "since": NOW}])
+        env.save()
+        code, _, err = env.commit()
+        self.assertEqual(code, 0, err)
+        env.put(U1, st.set_props(env.text(U1), {"status": "waiting", "assignee": "user", "waiting_for": "A 社の回答"}))
+        event, = env.scan()["events"]
+        self.assertEqual((event["event"], event["row"], event["waiting_for"]), ("wait", 28, "A 社の回答"))
+        cand = env.load()
+        cand["tasks"][0].update(note_seen=event["ack"], external_wait={"at": NOW, "for": event["waiting_for"]})
+        code, _, err = env.commit(cand)
+        self.assertEqual(code, 0, err)
+        props = lambda: tuple(st.parse_frontmatter(env.text(U1))[0].get(k) for k in ("status", "assignee", "waiting_for"))
+        self.assertEqual(props(), ("waiting", "external", "A 社の回答"))
+        self.assertEqual(env.scan()["events"], [])
+        # A new question is the user's turn: it ends the wait.
+        code, _, err = env.commit(ops={U1: [{"op": "ua_add", "ua": {"kind": "ask", "description": "別の質問"}}]})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(props(), ("in progress", "user", None))
+        self.assertNotIn("external_wait", env.load()["tasks"][0])
+
+    def test_shape(self):
+        for bad in ({"at": NOW}, {"at": NOW, "for": ""}, "x"):
+            self.assertTrue(st._runtime_shape_errors("tasks T-0020", {"external_wait": bad}))
+
+
 def nv(status, assignee, ua="u0", art="a0", doc=None):
     return {"status": status, "assignee": assignee, "ua_sha": ua, "art_sha": art, "doc_shas": doc}
 
 
 IPA, IPU, PU, BU, BA = nv("in progress", "agent"), nv("in progress", "user"), nv("pending", "user"), nv("backlog", "user"), nv("backlog", "agent")
+WE, WU = nv("waiting", "external"), nv("waiting", "user")
 DA, DU, AR, PA = nv("done", "agent"), nv("done", "user"), nv("archived", "agent"), nv("pending", "agent")
 LIVE = {"tracked": True, "live": True, "kind": "task"}
 PROJ = {"tracked": True, "live": True, "kind": "project"}
@@ -4761,6 +4819,22 @@ class UserTransitionTest(unittest.TestCase):
         (IPA, nv("in progress", "agent", ua="u1"), LIVE, "none", 0),
         (nv("in progress", "agent", doc='{"知見": "a"}'), nv("in progress", "agent", doc='{"知見": "b"}'), PROJ, "project_edit", 26),
         (nv("in progress", "user", doc='{"概要": "a"}'), nv("in progress", "user", doc='{"概要": "a", "メモ": "b"}'), dict(PROJ, hold="pause"), "project_edit", 26),
+        # Waiting for someone else: entered from the user's or the agent's turn, or from a pause.
+        (IPU, WE, dict(LIVE, open_ua=True), "wait", 28),
+        (IPU, WU, LIVE, "wait", 28),
+        (IPA, WE, dict(LIVE, active=True), "wait", 28),
+        (PU, WE, PAUSED, "wait", 28),
+        (WE, IPU, LIVE, "pause", 7),
+        (WE, PU, dict(LIVE, active=True), "pause", 5),
+        (WE, IPA, LIVE, "resume", 11),
+        (WE, BA, LIVE, "resume", 11),
+        (WE, DU, dict(LIVE, confirmable=True), "confirm", 13),
+        (WE, nv("done", "external"), dict(LIVE, confirmable=True), "confirm", 13),
+        (WE, DU, LIVE, "cancel", 15),
+        (WE, nv("archived", "external"), LIVE, "cancel", 17),
+        (WE, nv("in progress", "external"), LIVE, "invalid", 4),
+        (IPA, nv("waiting", "agent"), LIVE, "invalid", 4),
+        (IPA, WE, PROJ, "invalid", 4),
         # A note_seen written before doc_shas existed reports no edit.
         (IPA, nv("in progress", "agent", doc='{"知見": "b"}'), PROJ, "none", 0),
     ]
@@ -4772,11 +4846,11 @@ class UserTransitionTest(unittest.TestCase):
                 self.assertEqual((got["event"], got["row"]), (event, row))
         rows = {row for *_, row in self.ROWS}
         # Row 25 (ua_done) is set by notes_scan, not user_transition.
-        expected = set(range(1, 25)) | {26}
+        expected = set(range(1, 25)) | {26, 28}
         self.assertTrue(expected <= rows, expected - rows)
 
     def test_unlisted_combinations_are_invalid(self):
-        for seen, cur, ctx in ((DU, IPU, LIVE), (DU, PU, LIVE), (DA, IPA, LIVE), (IPA, DA, PROJ), (BU, IPA, LIVE),
+        for seen, cur, ctx in ((DU, IPU, LIVE), (DU, WE, LIVE), (DU, WE, STUB), (DU, PU, LIVE), (DA, IPA, LIVE), (IPA, DA, PROJ), (BU, IPA, LIVE),
                                (PU, PA, PAUSED), (BU, DU, dict(PROJ, hold="pause"))):
             with self.subTest(seen=seen, cur=cur, ctx=ctx):
                 got = st.user_transition(seen, cur, ctx)
@@ -5527,9 +5601,10 @@ def pair_values(value):
 class StatusShortcutTest(unittest.TestCase):
     CTX = {"untracked": {"tracked": False}, "active": dict(LIVE, active=True), "idle": LIVE, "paused": PAUSED, "stub": STUB,
            "project": dict(PROJ, active=True), "project_idle": PROJ, "project_paused": dict(PROJ, hold="pause"),
-           "held": dict(LIVE, open_ua=True, confirmable=True), "not_confirmable": dict(LIVE, open_ua=True, not_confirmable=True), "project_done": dict(PROJ, active=True, open_ua=True, done_proposed=True),
+           "held": dict(LIVE, open_ua=True, confirmable=True), "waiting": dict(LIVE, open_ua=True), "not_confirmable": dict(LIVE, open_ua=True, not_confirmable=True), "project_done": dict(PROJ, active=True, open_ua=True, done_proposed=True),
            "project_open": dict(PROJ, active=True, not_proposed=True), "project_open_paused": dict(PROJ, hold="pause", not_proposed=True)}
     CANCEL_FROM = ("backlog/user", "backlog/agent", "in progress/user", "in progress/agent", "pending/user", "pending/agent")
+    WAITING = "waiting/external"
     CASES = [
         # (kind, label, from, ctx, event, row)
         ("task", "agent に渡す", "backlog/user", "untracked", "pickup", 1),
@@ -5557,6 +5632,14 @@ class StatusShortcutTest(unittest.TestCase):
         ("task", "保留", "in progress/agent", "untracked", "none", 2),
         ("task", "保留", "backlog/user", "untracked", "none", 2),
         ("task", "保留", "backlog/agent", "untracked", "none", 2),
+        ("task", "外部の対応待ちにする", "in progress/user", "idle", "wait", 28),
+        ("task", "外部の対応待ちにする", "pending/user", "paused", "wait", 28),
+        ("task", "agent に渡す", WAITING, "waiting", "resume", 11),
+        ("task", "自分に引き取る", WAITING, "waiting", "pause", 7),
+        ("task", "保留", WAITING, "waiting", "pause", 7),
+        ("task", "完了確認", WAITING, "held", "confirm", 13),
+        ("task", "完了にする(残りの作業は取り消し)", WAITING, "not_confirmable", "cancel", 15),
+        ("task", "取り消す", WAITING, "waiting", "cancel", 17),
         ("task", "完了確認", "in progress/user", "held", "confirm", 13),
         ("task", "完了確認", "done/agent", "idle", "confirm", 13),
         ("task", "完了確認", "done/agent", "stub", "confirm", 13),
@@ -5611,7 +5694,7 @@ class StatusShortcutTest(unittest.TestCase):
             for value in m["from"] + [m["to"]]:
                 status, assignee = value.split("/")
                 self.assertIn(status, st.NOTE_STATUSES)
-                self.assertIn(assignee, st.ASSIGNEES)
+                self.assertIn(assignee, st.NOTE_ASSIGNEES)
 
 class RequestOriginalTest(unittest.TestCase):
     ORIGINAL = "README の typo を直して。\n> 引用した行\n\n  先頭の空白。push して PR まで"
@@ -5906,11 +5989,29 @@ class SetupVaultTest(unittest.TestCase):
             self.assertIn(f"exists: {dashboard}", proc.stdout)
             self.assertEqual(dashboard.read_text(encoding="utf-8"), "mine\n")
 
+    def test_dashboard_without_external_waits_is_migrated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "sup"
+            board = target / "vault" / "Supervisor.md"
+            board.parent.mkdir(parents=True)
+            setup = lambda: subprocess.run([sys.executable, str(SCRIPT), "setup", "--dir", str(target)],
+                                           capture_output=True, text=True).stdout
+            old = st.dashboard_note("_templates", external=False)
+            self.assertNotIn("external", old)
+            board.write_text(old, encoding="utf-8")
+            self.assertIn(f"updated: {board}\n", setup())
+            self.assertEqual(board.read_text(encoding="utf-8"), st.dashboard_note("_templates"))
+            self.assertIn(f"exists: {board}\n", setup())
+            # An edited dashboard is only reported.
+            board.write_text("mine\n" + old, encoding="utf-8")
+            self.assertIn(f"outdated: {board} (", setup())
+            self.assertEqual(board.read_text(encoding="utf-8"), "mine\n" + old)
+
     def test_task_kanbans_sort_by_priority_then_last_change(self):
         note = st.dashboard_note("_templates")
         tasks, projects = note.split("## プロジェクト")
-        self.assertEqual(tasks.count(st.TASK_SORT + "\n"), 2)
-        self.assertEqual(tasks.count(st.PRIORITY_FORMULA + "\n"), 2)
+        self.assertEqual(tasks.count(st.TASK_SORT + "\n"), 3)
+        self.assertEqual(tasks.count(st.PRIORITY_FORMULA + "\n"), 3)
         self.assertEqual(tasks.count(st.TASK_ORDER), 2)
         self.assertNotIn("sort:", projects)
         self.assertNotIn("priority", projects)
@@ -5923,10 +6024,12 @@ class SetupVaultTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             vault = target / "vault"
             dashboard = (vault / "Supervisor.md").read_text(encoding="utf-8")
-            self.assertEqual(dashboard.count("type: kanban"), 3)
+            self.assertEqual(dashboard.count("type: kanban"), 4)
+            self.assertIn("""'assignee == "external"'""", dashboard)
+            self.assertIn("groupOrder: [waiting, done, archived]", dashboard)
             self.assertIn("""'assignee == "user"'""", dashboard)
             self.assertIn("""'assignee == "agent"'""", dashboard)
-            self.assertEqual(dashboard.count("""'!file.hasTag("project")'"""), 2)
+            self.assertEqual(dashboard.count("""'!file.hasTag("project")'"""), 3)
             self.assertIn("## プロジェクト", dashboard)
             self.assertIn("order: [formula.title, summary, project_id, assignee]\n", dashboard)
             self.assertIn("groupOrder: [backlog, in progress, pending, done, archived]", (vault / "Supervisor.md").read_text(encoding="utf-8"))
@@ -7384,6 +7487,35 @@ class PrStatusTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("Open · 承認済み · CI 実行中 <!-- sv-art", env.text(uid))
 
+    def status(self, env, line):
+        notes = env.dir / "state.next.notes.json"
+        notes.unlink(missing_ok=True)
+        code, _, err = env.run("pr-status", "--state", str(env.state_path), "--notes", str(notes), f"pr-status: T-0030 {PRW} {line}")
+        self.assertEqual(code, 0, err)
+        ops = json.loads(notes.read_text(encoding="utf-8"))
+        ops["20261111_090000"].append({"op": "report_set", "text": "done"})
+        code, _, err = env.commit(ops=ops)
+        self.assertEqual(code, 0, err)
+        props = st.parse_frontmatter(env.text("20261111_090000"))[0]
+        return props["status"], props["assignee"], props.get("waiting_for")
+
+    def test_finished_task_waits_for_the_review_of_its_pr(self):
+        env = self.env()
+        env.state["tasks"][0]["kept"] = ["w-0030"]
+        env.state["workers"][0]["last_report"] = {"message_ref": "m1", "status": "done", "summary": "s", "next_action": "", "at": NOW}
+        env.save()
+        for line, expected in (
+            ("state=open review=review_required ci=success ready=no", ("waiting", "external", "Review of org/repo-a#42")),
+            ("state=open review=changes_requested ci=success ready=no", ("in progress", "user", None)),
+            ("state=open review=review_required ci=pending ready=no", ("waiting", "external", "Review of org/repo-a#42")),
+            ("state=open review=approved ci=success ready=yes", ("in progress", "user", None)),
+            ("state=open review=none ci=success ready=no", ("waiting", "external", "Review of org/repo-a#42")),
+            ("state=draft review=review_required ci=success ready=no", ("in progress", "user", None)),
+            ("state=merged review=approved ci=success ready=no", ("in progress", "user", None)),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(self.status(env, line), expected)
+
     def test_title_is_shown_in_the_row_link(self):
         env = self.env()
         uid, notes = "20261111_090000", env.dir / "state.next.notes.json"
@@ -7920,7 +8052,7 @@ class SharedVaultRootTest(unittest.TestCase):
                                 "assignee": "agent", "request": "t", "parent": project_note["uid"]}]})
         self.assertEqual(code, 0, err)
         project_text = (self.v / "sv1" / project_note["path"]).read_text(encoding="utf-8")
-        self.assertEqual(project_text.count(st.PROJECT_TASKS_FILTER), 2)
+        self.assertEqual(project_text.count(st.PROJECT_TASKS_FILTER), 3)
         props = st.parse_frontmatter((self.v / "sv1" / task_note["path"]).read_text(encoding="utf-8"))[0]
         self.assertTrue(props["parent"].startswith(f"[[{project_note['uid']}"), props["parent"])
         self.assertFalse((self.v / project_note["path"]).exists())
@@ -7965,8 +8097,8 @@ class SharedVaultRootTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         board = (self.v / "sv1/Supervisor.md").read_text(encoding="utf-8")
         self.assertEqual(board, st.dashboard_note("_templates", root="sv1"))
-        self.assertEqual(board.count("type: kanban"), 3)
-        self.assertEqual(board.count('    - file.inFolder("sv1")\n'), 3)
+        self.assertEqual(board.count("type: kanban"), 4)
+        self.assertEqual(board.count('    - file.inFolder("sv1")\n'), 4)
         self.assertFalse((self.v / "Supervisor.md").exists())
         self.assertNotIn("inFolder(\"sv1\")", st.dashboard_note("_templates"))
 

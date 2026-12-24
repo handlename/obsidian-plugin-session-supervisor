@@ -299,6 +299,44 @@ describe("changeStatus", () => {
 	});
 });
 
+describe("changeStatus to waiting", () => {
+	it("asks what the task waits for and writes it as one line", async () => {
+		const fm: Fm = { tags: ["supervised"] };
+		const file = fakeFile("sv/work/2026/11/t.md", fm);
+		const app = {
+			workspace: {
+				getActiveFile: () => file,
+				getActiveViewOfType: () => null,
+			},
+			metadataCache: { getFileCache: () => ({ frontmatter: fm }) },
+			vault: {
+				read: async () =>
+					"---\ntags: supervised\nstatus: in progress\nassignee: user\ntask_id: T-0001\n---\n",
+			},
+			fileManager: {
+				processFrontMatter: async (_f: unknown, fn: (front: Fm) => void) =>
+					fn(fm),
+			},
+		};
+		const choose = async (_app: unknown, items: { to: string }[]) =>
+			items.find((m) => m.to === "waiting/external");
+		pick.mockImplementationOnce(choose);
+		askReason.mockResolvedValueOnce(null);
+		// biome-ignore lint/suspicious/noExplicitAny: a minimal fake of App
+		await changeStatus(app as any);
+		expect(fm).not.toHaveProperty("status");
+		pick.mockImplementationOnce(choose);
+		askReason.mockResolvedValueOnce(" A 社の\n回答 ");
+		// biome-ignore lint/suspicious/noExplicitAny: a minimal fake of App
+		await changeStatus(app as any);
+		expect(fm).toMatchObject({
+			status: "waiting",
+			assignee: "external",
+			waiting_for: "A 社の 回答",
+		});
+	});
+});
+
 describe("openNote", () => {
 	beforeEach(() => pick.mockReset());
 

@@ -75,6 +75,19 @@ describe("availableMoves", () => {
 		);
 	});
 
+	it("offers to wait for someone else, and to end that wait", () => {
+		expect(labels("task-ua-open", "in progress", "user")).toContain(
+			"外部の対応待ちにする(waiting/external)",
+		);
+		expect(labels("task-done-only", "waiting", "external")).toEqual([
+			"agent に渡す(in progress/agent)",
+			"自分に引き取る(in progress/user)",
+			"保留(pending/user)",
+			"完了確認(done/user)",
+			"取り消す(archived/user)",
+		]);
+	});
+
 	it("follows tracked on an untracked task", () => {
 		expect(labels("task-ua-open", "in progress", "user", false)).toEqual([
 			"agent に渡す(backlog/agent)",

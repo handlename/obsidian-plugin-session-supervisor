@@ -30,6 +30,8 @@ formulas:
 
 The task kanbans of an earlier dashboard show the bare `project_id` on each card. To show the project as the titled link of the task note's `parent` instead, replace `project_id` with `parent` in the `order:` line of each task kanban of an edited dashboard (an unedited one, `setup` brings up to date); keep `project_id` in the `## プロジェクト` kanban, where it is the project's own id.
 
+A dashboard or `## タスク` section from before external waits (6.20) has no kanban for `assignee: external`, so tasks in `waiting` / `external` are on none of its kanbans. `setup` replaces a dashboard that is exactly the previous layout and reports an edited one as `outdated`. Then tell the user, and with their consent add the section `## 外部の対応待ち` of a newly created dashboard (as above) between `## エージェントの番` and `## プロジェクト`, with the `file.inFolder` filter lines of the other kanbans (the dashboard is a vault file outside `commit`: when the guard blocks the edit, give the user the section to paste). For project notes, replace the `## タスク` section as described above, in each open project's note and in the project template. The notes and `state.json` need no migration: `commit` writes the new values when it next writes a task's props.
+
 ## Uninstall
 
 1. Confirm no worker or manager is `running`, `idle`, or `needs_input` (reconcile first), stop periodic reconciliation, and end `sv-watch` (`hc kill <name_prefix>sv-watch`, `hc rm <name_prefix>sv-watch`). Ask the user to end `sv-chat` themselves, or `sv` and `sv-chat` together with `<dir>/sv.sh stop` once this turn is over.

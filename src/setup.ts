@@ -97,7 +97,7 @@ export class SetupSettingTab extends PluginSettingTab {
 		new Setting(el)
 			.setName("Directory")
 			.setDesc(
-				"Run setup places CLAUDE.md, sv.sh, and the hooks in this directory, with this vault as vault, and creates the root folder and dashboard of its ## Locations. Run it first, and again after editing ## Locations or updating the plugin: it only adds what is missing and keeps your values.",
+				"Run setup places CLAUDE.md, sv.sh, and the hooks in this directory, with this vault as vault, and creates the root folder and dashboard of its ## Locations. Run it first, and again after editing ## Locations or updating the plugin: it only adds what is missing, updates a dashboard you have not edited, and keeps your values.",
 			)
 			.addText((t) =>
 				t

@@ -176,6 +176,7 @@ class ReasonModal extends Modal {
 		private title: string,
 		private initial: string,
 		private resolve: (reason: string | null) => void,
+		private field: string,
 	) {
 		super(app);
 	}
@@ -189,7 +190,7 @@ class ReasonModal extends Modal {
 		};
 		this.setTitle(this.title);
 		new Setting(this.contentEl)
-			.setName("理由")
+			.setName(this.field)
 			.setDesc("任意。Ctrl/Cmd+Enter で確定")
 			.setClass("sv-note-title")
 			.addTextArea((text) => {
@@ -221,8 +222,9 @@ export function askReason(
 	app: App,
 	title: string,
 	initial: string,
+	field = "理由",
 ): Promise<string | null> {
 	return new Promise((resolve) =>
-		new ReasonModal(app, title, initial, resolve).open(),
+		new ReasonModal(app, title, initial, resolve, field).open(),
 	);
 }

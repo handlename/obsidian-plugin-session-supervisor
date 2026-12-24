@@ -48,6 +48,7 @@
 }
 
 .bases-kanban-card-property.mod-title[data-property] .bases-kanban-card-line,
+.bases-kanban-card-property[data-property="note.waiting_for"] .bases-kanban-card-line,
 .bases-kanban-card-property[data-property="note.summary"] .bases-kanban-card-line {
   height: auto;
   line-height: var(--sv-kanban-line);
@@ -60,6 +61,10 @@
 
 .bases-kanban-card-property.mod-title[data-property] .bases-kanban-card-line {
   -webkit-line-clamp: var(--sv-kanban-title-lines);
+}
+
+.bases-kanban-card-property[data-property="note.waiting_for"] .bases-kanban-card-line {
+  -webkit-line-clamp: 2;
 }
 
 .callout[data-callout="sv-agent"] {
@@ -152,6 +157,15 @@
 .sv-info-chip[data-status="in progress"] {
   background: var(--interactive-accent);
   color: var(--text-on-accent);
+}
+
+.sv-info-chip[data-status="waiting"] {
+  background: rgba(var(--color-yellow-rgb), 0.25);
+}
+
+.sv-info-waiting {
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
 }
 
 /* The status of a PR artifact. The label keeps the normal text color, so it stays readable on every tint. */

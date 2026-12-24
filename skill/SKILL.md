@@ -36,7 +36,7 @@ Reference files. Sections 4 to 8 keep in this file what every turn needs and a s
 - [references/maintenance.md](references/maintenance.md): sections 9 and 10, and updating dashboards and kanbans from earlier versions (6.5)
 - [references/state-change-details.md](references/state-change-details.md): section 4 details (artifacts, work branches, completion report, `follow-ups`, figures, explainer pages)
 - [references/user-actions.md](references/user-actions.md): section 5 details
-- [references/intake-launch.md](references/intake-launch.md) (6.1-6.2.2), [references/turn-end.md](references/turn-end.md) (6.3), [references/reconciliation.md](references/reconciliation.md) (6.4), [references/task-changes.md](references/task-changes.md) (6.6-6.9), [references/projects.md](references/projects.md) (6.10-6.12), [references/note-events.md](references/note-events.md) (6.13-6.14), [references/queues-batches-prs.md](references/queues-batches-prs.md) (6.15-6.19), [references/cloud-workers.md](references/cloud-workers.md) (cloud workers), [references/degraded-modes.md](references/degraded-modes.md) (section 8), [references/verification.md](references/verification.md) (Verification)
+- [references/intake-launch.md](references/intake-launch.md) (6.1-6.2.2), [references/turn-end.md](references/turn-end.md) (6.3), [references/reconciliation.md](references/reconciliation.md) (6.4), [references/task-changes.md](references/task-changes.md) (6.6-6.9), [references/projects.md](references/projects.md) (6.10-6.12), [references/note-events.md](references/note-events.md) (6.13-6.14), [references/queues-batches-prs.md](references/queues-batches-prs.md) (6.15-6.20), [references/cloud-workers.md](references/cloud-workers.md) (cloud workers), [references/degraded-modes.md](references/degraded-modes.md) (section 8), [references/verification.md](references/verification.md) (Verification)
 - [assets/chat-CLAUDE.md](assets/chat-CLAUDE.md): the brief of `sv-chat` (6.14), copied to `<dir>/chat/CLAUDE.md`; [assets/sv.sh](assets/sv.sh): the user's script that starts, restarts, and stops `sv`, `sv-watch`, and `sv-chat`, copied to `<dir>/sv.sh`
 
 In the commands below, `<skill-dir>` is the directory containing this SKILL.md and `<dir>` is the supervisor directory.
@@ -278,7 +278,7 @@ A manager whose terminal is gone is resumed (`launch-plan --resume`, not a repla
 
 #### 6.13 Note events
 
-Handle each event that `notes-scan` prints in one candidate per note, copying its `ack` into `note_seen`, by the table of reactions in [references/note-events.md](references/note-events.md) (`pickup`, `pause`, `resume`, `restore`, `confirm`, `cancel`, `close`, `reopen`, `reject_done`, `ua_done`, `request`, `artifacts_edit`, `project_edit`, `artifacts_broken`, `invalid`). Only the user confirms that a task is complete.
+Handle each event that `notes-scan` prints in one candidate per note, copying its `ack` into `note_seen`, by the table of reactions in [references/note-events.md](references/note-events.md). Only the user confirms that a task is complete.
 
 #### 6.14 Chat requests
 
@@ -303,6 +303,10 @@ Only an agent action asking to respond to a PR's review comments automatically s
 #### 6.19 CI failure and conflict response
 
 When CI fails on a tracked PR (`pr-ci:`) or it conflicts with its base (`pr-conflict:`), record it in the task's `pr_ci` / `pr_conflict` and send it to the task's worker, which fixes it, or merges the base, and pushes to the PR branch without asking. After two failed CI fixes in a row, or when a conflict needs a decision, the user decides. Procedure: [references/queues-batches-prs.md](references/queues-batches-prs.md).
+
+#### 6.20 External waits
+
+A task that waits for a PR review or another third party shows `waiting` / `external`. Procedure: the same reference.
 
 ### 7. Recovery (compact / resume / clear / re-creation)
 

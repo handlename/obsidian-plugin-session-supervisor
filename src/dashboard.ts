@@ -7,6 +7,10 @@ const TASK_SORT =
 	"\n      - property: file.mtime\n        direction: DESC";
 const TASK_ORDER =
 	"[formula.title, summary, priority, subtasks, task_id, parent]";
+const EXTERNAL_ORDER =
+	"[formula.title, waiting_for, summary, priority, subtasks, task_id, parent]";
+const GROUPS = "[backlog, in progress, pending, done, archived]";
+const EXTERNAL_GROUPS = "[waiting, done, archived]";
 const PROJECT_ORDER = "[formula.title, summary, project_id, assignee]";
 const NOT_PROJECT = `'!file.hasTag("project")'`;
 const assigneeIs = (who: string) => `'assignee == "${who}"'`;
@@ -19,6 +23,7 @@ function kanbanBase(
 	sort: string,
 	formulas: string,
 	root: string | undefined,
+	groups = GROUPS,
 ): string {
 	const all = [
 		...(root ? [`file.inFolder("${root}")`] : []),
@@ -39,7 +44,7 @@ views:
       property: status
       direction: ASC
     order: ${order}${sort}
-    groupOrder: [backlog, in progress, pending, done, archived]
+    groupOrder: ${groups}
     hideEmptyGroups: false
 \`\`\`
 `;
@@ -50,15 +55,21 @@ export function dashboardNote(opts: {
 	templates?: string;
 }): string {
 	const { root, templates } = opts;
-	const task = (name: string, who: string) =>
+	const task = (
+		name: string,
+		who: string,
+		order = TASK_ORDER,
+		groups = GROUPS,
+	) =>
 		kanbanBase(
 			name,
 			[NOT_PROJECT, assigneeIs(who)],
 			templates,
-			TASK_ORDER,
+			order,
 			TASK_SORT,
 			PRIORITY_FORMULA,
 			root,
+			groups,
 		);
 	const project = kanbanBase(
 		"プロジェクト",
@@ -69,7 +80,7 @@ export function dashboardNote(opts: {
 		"",
 		root,
 	);
-	return `## ユーザーの番\n\n${task("ユーザー", "user")}\n## エージェントの番\n\n${task("エージェント", "agent")}\n## プロジェクト\n\n${project}`;
+	return `## ユーザーの番\n\n${task("ユーザー", "user")}\n## エージェントの番\n\n${task("エージェント", "agent")}\n## 外部の対応待ち\n\n${task("外部", "external", EXTERNAL_ORDER, EXTERNAL_GROUPS)}\n## プロジェクト\n\n${project}`;
 }
 
 /** The dashboard note setup offers for root: <root>/Supervisor.md. */
