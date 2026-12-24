@@ -114,7 +114,7 @@ NOTE_ASSIGNEES = ASSIGNEES + ("external",)
 EXTERNAL_PAIR = ("waiting", "external")
 REVIEW_WAIT_TEXT = {"ja": "PR のレビュー: {labels}", "en": "Review of {labels}"}
 NOTE_KEYS = ("uid", "title", "para", "aliases", "created_at", "archived_at", "tags", "start_date", "due_date",
-             "pending_until", "completed_at", "status", "assignee", "waiting_for", "summary", "subtasks", "task_id", "project_id", "parent", "proposed_by",
+             "pending_until", "started_at", "completed_at", "status", "assignee", "waiting_for", "summary", "subtasks", "task_id", "project_id", "parent", "proposed_by",
              "follows")
 NOTE_RAW_KEYS = ("created_at", "archived_at")
 NOTE_SUMMARY_MAX = 80
@@ -2633,7 +2633,7 @@ def new_note_text(uid, title, kind, status, assignee, now, request="", parent=No
         "archived_at": None,
         "tags": list(NOTE_TAGS[kind]) + project_tags(list(parent_tags or ())),
         "start_date": None, "due_date": None, "pending_until": None,
-        "completed_at": None, "status": status, "assignee": assignee, "summary": None,
+        "started_at": None, "completed_at": None, "status": status, "assignee": assignee, "summary": None,
         "parent": f"[[{parent}{alias}]]" if parent else None, "follows": f"[[{follows}]]" if follows else None,
         "proposed_by": proposed_by,
     }
@@ -4754,7 +4754,9 @@ def _replay_journal(state, vault, texts, uids, warnings):
         text = texts.get(rel)
         new_text, _, _ = apply_note_ops(text or "", entry.get("ops", []), entry.get("at") or _now(), _entry_rev(entry, journal))
         if entry.get("props") and _pair(note_values(text or new_text)) == _pair(entry.get("before") or note_values(new_text)):
-            new_text = set_props(new_text, entry["props"])
+            # A start the user corrected right after the commit is kept, not taken for an unwritten one.
+            started = parse_frontmatter(new_text)[0].get("started_at")
+            new_text = set_props(new_text, {k: v for k, v in entry["props"].items() if k != "started_at" or not started})
         try:
             _write_note(os.path.join(vault, rel), new_text)
         except OSError as e:
@@ -4888,6 +4890,22 @@ def _reset_props(props, conf):
     return {k: NOTE_PROP_RESET.get(k) for k in sorted(keys) if props.get(k) not in (None, "", NOTE_PROP_RESET.get(k))}
 
 
+def _just_started(kind, item, workers, current):
+    """Whether this commit records the first start of a live task (a worker's session) or project (its manager's).
+    Only the step itself counts, so work that started before `started_at` existed never gets a made-up time, and a
+    revived task (`art_from`) or a replaced manager is no first start."""
+    if kind == "project":
+        sessions, revived = [item.get("manager") or {}], bool((item.get("manager") or {}).get("previous_session_ids"))
+        before = [p.get("manager") or {} for p in current.get("projects", []) if p["id"] == item["id"]]
+    else:
+        sessions, revived = [workers.get(wid, {}) for wid in item.get("worker_ids", [])], "art_from" in item
+        ids = {wid for t in current.get("tasks", []) if t["id"] == item["id"] for wid in t.get("worker_ids", [])}
+        before = [w for w in current.get("workers", []) if w["id"] in ids]
+    # A launch given up as missing never started, but a missing session seen before may have.
+    return (not revived and any(s.get("observed_state", "none") not in ("none", "missing") for s in sessions)
+            and all(s.get("observed_state", "none") == "none" for s in before))
+
+
 def _commit_v3(args, current):
     now = _now()
     note_conf = _note_props_for(args.state)
@@ -4991,6 +5009,16 @@ def _commit_v3(args, current):
             try:
                 after[uid] = set_props(after[uid], changes)
                 props[uid] = changes
+            except StateError as e:
+                problems.append(f"{paths[uid]}: props not written ({e})")
+    # Unlike status / assignee, the start is written on a held or deferred note too: it happens in one commit only.
+    for kind, item, workers in targets:
+        uid = item.get("uid")
+        if after.get(uid) and _just_started(kind, item, workers, current) and not parse_frontmatter(after[uid])[0].get("started_at"):
+            changes = {"started_at": _format_now(now, note_conf["now_format"])}
+            try:
+                after[uid] = set_props(after[uid], changes)
+                props[uid] = dict(props.get(uid, {}), **changes)
             except StateError as e:
                 problems.append(f"{paths[uid]}: props not written ({e})")
     task_uids = {t.get("uid") for key in ("tasks", "history") for t in view_new.get(key, [])}
