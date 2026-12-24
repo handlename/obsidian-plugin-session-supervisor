@@ -6863,6 +6863,9 @@ class HerdrSchemaTest(unittest.TestCase):
             self.assertTrue(any("handle" in e for e in st.validate(state)), bad)
 
 
+BRIEF = "Fix it.\n```supervisor-report\n{}\n```"
+
+
 class LaunchPlanTest(unittest.TestCase):
     def test_worker_argv(self):
         state = fixture_state()
@@ -6999,13 +7002,13 @@ class LaunchPlanTest(unittest.TestCase):
         herdr_worker(state)
         env.state_path.write_text(st.serialize(state), encoding="utf-8")
         (env.dir / "CLAUDE.md").write_text("## Herdr\n- max_workers: 4\n", encoding="utf-8")
-        (env.dir / "prompt.md").write_text("Fix it.\nThen report.", encoding="utf-8")
+        (env.dir / "prompt.md").write_text(BRIEF, encoding="utf-8")
         code, out, err = env.run("launch-plan", "--state", str(env.state_path), "--claude-md", str(env.dir / "CLAUDE.md"),
                                  "--worker", "w-0030", "--prompt-file", str(env.dir / "prompt.md"))
         self.assertEqual(code, 0, err)
         argv = json.loads(out)["argv"]
         figures = str(env.dir / ".supervisor/figures/w-0030")
-        self.assertEqual((argv[-1], argv[argv.index("--add-dir") + 1]), ("Fix it.\nThen report.", figures))
+        self.assertEqual((argv[-1], argv[argv.index("--add-dir") + 1]), (BRIEF, figures))
         self.assertFalse(os.path.exists(figures))
         with mock.patch.object(st.subprocess, "run", return_value=subprocess.CompletedProcess([], 3)) as run:
             code, out, err = env.run("launch-plan", "--state", str(env.state_path), "--claude-md", str(env.dir / "CLAUDE.md"),
@@ -7013,9 +7016,58 @@ class LaunchPlanTest(unittest.TestCase):
         self.assertEqual(code, 3, err)
         self.assertEqual(out, "")
         self.assertEqual(run.call_args.args[0][:2], ["hc", "run"])
-        self.assertEqual(run.call_args.args[0][-1], "Fix it.\nThen report.")
+        self.assertEqual(run.call_args.args[0][-1], BRIEF)
         self.assertTrue(os.path.isdir(figures))
 
+
+    def rules_env(self, **worker):
+        env = VaultEnv(self)
+        uid = "20261120_090000"
+        env.add_task("T-0020", "w-0020", uid)
+        find(env.state["workers"], "w-0020").update(dict(runtime="herdr", session_id=SID, handle="w-0020", title="fix",
+                                                         worktree_path="/trees/a/fix"), **worker)
+        add_project(env.state)
+        env.state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
+        env.save()
+        (env.dir / "prompt.md").write_text("Fix it.\n", encoding="utf-8")
+        launch = lambda ident, *more: env.run("launch-plan", "--state", str(env.state_path), "--claude-md", str(env.dir / "CLAUDE.md"),
+                                              "--worker", ident, "--prompt-file", str(env.dir / "prompt.md"), *more)
+        return env, launch
+
+    def test_rules_are_added_to_the_prompt_of_a_worker(self):
+        env, launch = self.rules_env()
+        code, out, err = launch("w-0020", "--rules")
+        self.assertEqual(code, 0, err)
+        prompt = json.loads(out)["argv"][-1]
+        code, rules, err = env.run("worker-rules", "--state", str(env.state_path), "--worker", "w-0020")
+        self.assertEqual((code, prompt), (0, "Fix it.\n\n" + rules), err)
+        self.assertEqual(re.findall(r"\{[a-z_.]+\}", rules), [])
+        for phrase in ("take precedence over every other rule", "asks you to push, open a pull request", "Sign every commit with GPG",
+                       "Start every pull request body", "Do not commit documents you wrote", "use git, never jj",
+                       "Do not write outside /trees/a/fix ", "Use a figure when", "Draw every figure from text",
+                       f"SVG file in `{env.dir}/.supervisor/figures/w-0020`", "as an explainer page", "do not guess: end the turn",
+                       "Resolve what you can yourself", "write above the report block", "and `summary` in English",
+                       "Never wait for an answer", "says in this session that the work is complete", "The user reads the task note",
+                       "take permission to push", "plan of your work as `subtasks_plan`", "End each turn with status",
+                       '{"task_id": "T-0020", "worker_id": "w-0020", "status": "done"', "`awaiting_manager` (project workers only)",
+                       "`artifacts.docs`", "`answered`", "`subtasks_done`", "`result` (optional"):
+            self.assertEqual(rules.count(phrase), 1, phrase)
+        env.put("20261120_090000", env.text("20261120_090000").replace("fix the LICENSE year", "年を直して"))
+        self.assertIn("and `summary` in Japanese", st.worker_rules(env.load(), str(env.state_path), "w-0020"))
+
+    def test_a_worker_never_starts_without_the_report_format(self):
+        _, launch = self.rules_env()
+        code, _, err = launch("w-0020")
+        self.assertEqual(code, 1)
+        self.assertIn("--rules", err)
+        code, _, err = launch("p-0001", "--rules")
+        self.assertEqual(code, 1)
+        self.assertIn("p-0001 is no worker", err)
+        self.assertEqual(launch("p-0001")[0], 0)
+        _, launch = self.rules_env(runtime="cloud", session_id=None)
+        code, _, err = launch("w-0020", "--rules")
+        self.assertEqual(code, 1)
+        self.assertIn("cloud", err)
 
     def test_worker_prompt_must_hold_every_done_criterion(self):
         state = fixture_state()
@@ -7044,7 +7096,7 @@ class LaunchPlanTest(unittest.TestCase):
                                                      worktree_path="/trees/a/fix")
         env.save()
         claude_md, prompt_file = str(env.dir / "CLAUDE.md"), env.dir / "prompt.md"
-        prompt_file.write_text("Fix it.\nDone when:\n- committed\n", encoding="utf-8")
+        prompt_file.write_text(BRIEF + "\nDone when:\n- committed\n", encoding="utf-8")
         run = lambda: env.run("launch-plan", "--state", str(env.state_path), "--claude-md", claude_md,
                               "--worker", "w-0020", "--prompt-file", str(prompt_file))
         code, out, err = run()
@@ -7056,7 +7108,7 @@ class LaunchPlanTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("T-0020", err)
         self.assertIn("error:   - テストが通る\nerror:   - コメントが Hide されている", err)
-        prompt_file.write_text("Fix it.\nDone when:\n- テストが通る\n- コメントが Hide されている\n- committed\n",
+        prompt_file.write_text(BRIEF + "\nDone when:\n- テストが通る\n- コメントが Hide されている\n- committed\n",
                                encoding="utf-8")
         code, out, err = run()
         self.assertEqual(code, 0, err)
@@ -7075,12 +7127,12 @@ class LaunchPlanTest(unittest.TestCase):
                 .replace("## 関連ノート\n", "## 関連ノート\n\n- [[設計メモ]]\n"))
         run = lambda: env.run("launch-plan", "--state", str(env.state_path), "--claude-md", claude_md,
                               "--worker", "w-0020", "--prompt-file", str(prompt_file))
-        prompt_file.write_text("Fix it.\n- [[設計メモ]] (/v/設計メモ.md)\n", encoding="utf-8")
+        prompt_file.write_text(BRIEF + "\n- [[設計メモ]] (/v/設計メモ.md)\n", encoding="utf-8")
         code, _, err = run()
         self.assertEqual(code, 1)
         self.assertIn("## 関連資料", err)
         self.assertIn("error:   - https://example.com/spec", err)
-        prompt_file.write_text("Fix it.\n- [[設計メモ]] (/v/設計メモ.md)\n- https://example.com/spec\n", encoding="utf-8")
+        prompt_file.write_text(BRIEF + "\n- [[設計メモ]] (/v/設計メモ.md)\n- https://example.com/spec\n", encoding="utf-8")
         code, _, err = run()
         self.assertEqual(code, 0, err)
 
@@ -9158,12 +9210,13 @@ class NamePrefixTest(unittest.TestCase):
         (self.dir / "state.json").write_text(st.serialize(state), encoding="utf-8")
         self.write_md()
         (self.dir / "prompt.md").write_text("Fix it.", encoding="utf-8")
-        code, out, err = self.run_cli("launch-plan", "--state", str(self.dir / "state.json"), "--claude-md",
-                                      str(self.dir / "CLAUDE.md"), "--worker", "w-0030", "--prompt-file", str(self.dir / "prompt.md"))
+        code, out, err = self.run_cli("launch-plan", "--state", str(self.dir / "state.json"), "--claude-md", str(self.dir / "CLAUDE.md"),
+                                      "--worker", "w-0030", "--prompt-file", str(self.dir / "prompt.md"), "--rules")
         self.assertEqual(code, 0, err)
         argv = json.loads(out)["argv"]
         self.assertIn("work-w-0030", argv)
         self.assertIn("--allowedTools=Bash(hc send work-sv:*)", argv)
+        self.assertIn('`hc send work-sv "report: w-0030"`', argv[-1])
 
     def project_state(self):
         state = fixture_state()

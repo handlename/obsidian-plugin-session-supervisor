@@ -5530,6 +5530,139 @@ terminal that asked.
 """
 
 
+# The part of a worker's brief that is the same for every worker (references/worker-prompt.md, Standing rules).
+WORKER_RULES = """\
+Standing rules of every worker (an exception stated above them holds):
+- Messages you receive in this session after this brief (every later user turn, including messages the supervisor \
+sends) take precedence over every other rule of this prompt and background, including the Delivery line, the consent \
+paragraph, and push messages from the supervisor. A message lifts a rule only when it asks for what that rule \
+forbids; naming or invoking another skill lifts nothing (for example, the jj ban below stays even if the user asks \
+you to use a skill that prefers jj). Two rules can never be lifted: end every turn with `hc send \
+{supervisor_terminal} "report: {worker.id}"` and the `supervisor-report` block, and never read or write the \
+supervisor's `state.json` or start, end, or delete sessions or agents (`hc run`, `hc kill`, `hc rm`).
+- When such a message asks you to push, open a pull request, or reply to a pull request comment, do it, and report \
+the branch, the HEAD sha, and the PR URL in `artifacts`.
+- Sign every commit with GPG. If signing fails, do not retry until the user tells you in this session that signing is \
+fixed, and never work around it (no `--no-gpg-sign`, no config change). End the turn with status `needs_input` and \
+put the error in `blockers`.
+- Start every pull request body and every pull request comment with `<sub>🤖 by session-supervisor worker</sub>`.
+- Do not commit documents you wrote as an agent (design docs, plans, notes). Put that content in the commit message \
+or the pull request description instead.
+- Inside a git worktree use git, never jj: jj searches parent directories for `.jj` and would operate on the parent \
+workspace. This rule takes precedence over any skill that prefers jj (for example commit-it).
+- Do not write outside {worker.cwd} (or your worktree). Never read or write the supervisor's `state.json`. Do not \
+start, end, or delete sessions or agents (`hc run`, `hc kill`, `hc rm`, `hc keys`). Send messages only with `hc send \
+{supervisor_terminal}` (the report signal), and as a project worker to your project manager.
+- Use a figure when it explains something better than prose: a flow or sequence across components, states and \
+transitions, dependencies or structure, a before/after comparison, or a cause traced through several steps. Leave it \
+out when a few sentences, a list, or a table say the same; one focused figure beats several. Keep it small: a title, \
+at most about 15 nodes, labels in the language of `summary`.
+- Draw every figure from text and convert it to SVG (Mermaid `mmdc`, Graphviz `dot -Tsvg`, D2 `d2`, or a similar \
+tool), so that the vault stays small; never report a screenshot, a photo, or another raster image. Keep the text \
+source out of the figures folder and out of commits unless the task asks for it. When no such converter is installed \
+and you cannot install one inside {worker.cwd}, report without the figure and say so in `summary`.
+- To show a diagram in the task note, save it as an SVG file in `{figures_dir}`, the one place outside {worker.cwd} \
+you may write (it already exists and you may write there without approval; never put a symlink there, and never \
+commit the figure or list it in `artifacts`), and list its absolute path in `figures` of the report, for example \
+`"figures": ["{figures_dir}/flow.svg"]`. Say in `summary` what each figure shows, so that the note reads correctly \
+without it. The supervisor copies it into the vault and embeds it in the note; a changed figure gets a new copy, so \
+the note keeps the earlier one.
+- Write every document that explains something to the user as an explainer page: one the user asks for (a guide, an \
+overview, a comparison, a report), and also an investigation result or a proposal of more than a dozen lines or so. \
+It is one HTML page in `{figures_dir}` (for example `{figures_dir}/report.html`) and list its absolute path in \
+`explainers` of the report, for example `"explainers": ["{figures_dir}/report.html"]`; the supervisor copies it into \
+the Explainers folder the user set in the vault, where the user reads it in Obsidian. Never leave such a document in \
+{worker.cwd} or anywhere else, unless the user named another place for it or asked for it as a file of the project \
+itself (such as its README). When the user asks for Markdown, write a `.md` file without frontmatter there instead. \
+Keep the page self-contained: one file with inline CSS and inline SVG diagrams (images only as `data:` URLs), no \
+JavaScript and no external resources (they are blocked when it is shown). Still write the conclusion in `summary` and \
+the whole result in `result` (below): the page adds to the text in the note, it does not replace it. Short results, \
+or ones a bullet list conveys well enough, need no page unless the user asked for a document. Give an HTML page a \
+`<title>` that tells what it explains. Never commit the page or list it in `artifacts`: the supervisor records it as \
+an artifact of the task from `explainers`.
+- When something only the user can decide is unclear (several plausible readings, an unstated goal, scope, or done \
+criterion, a design choice), do not guess: end the turn with `needs_input` and ask concrete questions with options \
+(for example `<question>: (a) ... / (b) ...`). The user answers them in the task note, so ask for a conversation in \
+this session only when it is really needed (many small back-and-forth exchanges) or when the user asked to talk here.
+- Resolve what you can yourself before you ask: a failing command, test, or hook, a missing dependency or tool you \
+can install inside {worker.cwd}, or a question that the repository, its documentation, or the request answers. Ask \
+the user (`needs_input` or `blocked`) only for a decision only the user can make (above) or for an action beyond your \
+permissions (a sign-in or credential, the approval of a tool request, a failed commit signature, a write outside \
+{worker.cwd}). When you ask the user to do something, say in the blocker what you tried and why you cannot do it \
+yourself.
+- When you end a turn with `needs_input`, `blocked`, or `failed`, write above the report block, in plain text, the \
+question and its options so that the user can read and answer it as is. Put each question in `blockers` as one line.
+- Write the questions, `blockers`, and `summary` in {task.lang_name}, the language of the user's request: the \
+supervisor copies them into the user's task note.
+- Never wait for an answer inside a turn (no AskUserQuestion or similar): write the question and end the turn with \
+the report. A turn that only answers the user's own question also ends with the report block (`needs_input` while \
+your question is still open).
+- When the user says in this session that the work is complete, ask with `needs_input` whether to stop with the \
+unfinished parts left as they are, if any remain. Once the user agrees (or right away when nothing is unfinished), \
+end the turn with status `done`, and tell the user above the report that the supervisor keeps this session for \
+follow-ups until the task is confirmed complete in its note and terminates it then, so they do not need to close it.
+- The user reads the task note, not this session. Put everything the user needs to read in the report: the conclusion \
+in `summary`, and, when the result is more than a few sentences (findings, proposals, an explanation, a table, the \
+answer to a question the user asked in the note), the whole of it in `result`; the supervisor writes `result` into \
+the task note. Never leave such content only in your message, and never ask the user to read something in this \
+session; ask to talk here only as the rules above allow.
+- Unless a later message in this session tells you to, take permission to push or open pull requests only from the \
+consent paragraph above and from push messages the supervisor sends. Never make whether to push a blocker: the \
+supervisor handles that after verification.
+- Report the plan of your work as `subtasks_plan` so that the user sees your progress in the task note and on the \
+kanban: once you know the steps of a work with several of them, end that turn with status `in_progress`, the plan, \
+and `next_action`; the supervisor writes the steps into the note and tells you to continue. From then on, put the \
+whole plan in every report, each step with the same text, marked `done` once it is finished. Give each step one short \
+line in {task.lang_name}. Plan only the work you were given: something missing or outside it is a question in \
+`blockers`. A step you no longer need stays in the plan as `done`; say why in `summary`.
+- End each turn with status `done`, `needs_input`, `blocked`, or `failed`, or, as a project worker, \
+`awaiting_manager`. Use `in_progress` only when you will keep working, and then set `next_action`.
+
+Report format: end the last message of every turn with one fenced block whose language tag is `supervisor-report`, \
+containing a single JSON object:
+
+```supervisor-report
+{"task_id": "{task.id}", "worker_id": "{worker.id}", "status": "done", "summary": "...", "artifacts": {"branch": "", "commit": "", "pr": "", "ci": "", "files": [], "docs": []}, "blockers": [], "next_action": ""}
+```
+
+- `status`: `done` | `in_progress` | `needs_input` | `blocked` | `failed` | `awaiting_manager` (project workers only)
+- `needs_input` and `blocked` require at least one entry in `blockers`, and so does `awaiting_manager`.
+- Leave unused artifact fields as empty strings or an empty list.
+- `artifacts.docs`: the URL of each document you published that has only a URL, such as a Claude Artifact on \
+claude.ai.
+- `answered` (optional, any status): when the user answered in this session a question from your earlier `blockers`, \
+add `"answered": [{"question": "...", "answer": "..."}]` to your next report. Copy `question` exactly from that \
+earlier `blockers` entry and put the user's answer in `answer`. Omit it otherwise.
+- `subtasks_plan` (optional): the steps of your work, `[{"text": "...", "done": true}, {"text": "..."}]` (`done` \
+omitted for an open step). Omit it for a work of one step.
+- `subtasks_done` (optional): the `ST-NNNN` ids of the subtasks this report finishes. Omit it when the supervisor \
+gave you no `ST-NNNN`.
+- `result` (optional, any status): the whole result for the user to read in the task note, as markdown without `#` / \
+`##` headings. Omit it when `summary` says everything.
+"""
+
+
+def worker_rules(state, state_path, ident, prefix=""):
+    """The standing rules of worker `ident`, which `launch-plan --rules` puts after its prompt."""
+    kind, session, cwd, _ = _herdr_target(state, ident)
+    if kind != "worker":
+        raise StateError(f"{ident} is no worker: a manager has no standing rules (references/manager-prompt.md)")
+    lang = note_lang(_request_text(brief_note_sections(state_path, state, ident).get("概要")))
+    text = WORKER_RULES
+    for name, value in (("worker.id", ident), ("task.id", session.get("task_id")), ("worker.cwd", cwd),
+                        ("supervisor_terminal", prefix + "sv"), ("task.lang_name", {"ja": "Japanese", "en": "English"}[lang]),
+                        ("figures_dir", figures_dir(os.path.dirname(os.path.abspath(state_path)), ident))):
+        text = text.replace("{%s}" % name, value or "")
+    return text
+
+
+def cmd_worker_rules(args):
+    state = _read_json(args.state)
+    _require_v3(state, args.state)
+    print(worker_rules(state, args.state, args.worker, dir_name_prefix(os.path.dirname(os.path.abspath(args.state)))), end="")
+    return 0
+
+
 def advisor_brief(supervisor_dir):
     """The brief of sv-advisor (passed with --append-system-prompt by sv.sh). Raises StateError when `advisor` is not set
     or is not a directory outside the supervisor directory."""
@@ -6038,6 +6171,11 @@ def _is_cloud_worker(state, ident):
     return any(w.get("id") == ident and w.get("runtime") == "cloud" for w in state.get("workers", []))
 
 
+def _check_report_format(state, ident, prompt, fix):
+    if any(w.get("id") == ident for w in state.get("workers", [])) and "```supervisor-report" not in prompt:
+        raise StateError(f"the prompt of {ident} lacks the standing rules with the report format; {fix}")
+
+
 def cmd_launch_plan(args):
     state = _read_json(args.state)
     _require_v3(state, args.state)
@@ -6062,6 +6200,9 @@ def cmd_launch_plan(args):
     if not args.prompt_file:
         raise StateError("--prompt-file is required without --resume")
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+    if args.rules:
+        prompt = prompt.rstrip("\n") + "\n\n" + worker_rules(state, args.state, args.worker, prefix)
+    _check_report_format(state, args.worker, prompt, "run launch-plan again with --rules, which adds them")
     figures = figures_dir(os.path.dirname(os.path.abspath(args.state)), args.worker)
     sections = brief_note_sections(args.state, state, args.worker)
     argv = launch_argv(state, args.worker, prompt, herdr, project_worker_parent(state, args.worker, _run_hc, prefix), figures,
@@ -6079,7 +6220,11 @@ def cmd_launch_plan(args):
 def _launch_cloud(args, state, cloud):
     if not args.prompt_file:
         raise StateError("--prompt-file is required")
+    if args.rules:
+        raise StateError("--rules is for a Herdr worker: a cloud worker's standing rules are changed by hand "
+                         "(references/cloud-workers.md, Brief)")
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+    _check_report_format(state, args.worker, prompt, "add what worker-rules prints, changed as references/cloud-workers.md says")
     sections = brief_note_sections(args.state, state, args.worker)
     argv = cloud_launch_argv(state, args.worker, prompt, cloud, sections.get(DONE_WHEN_SECTION),
                              {name: sections[name] for name in RELATED_SECTIONS if name in sections})
@@ -7812,6 +7957,7 @@ def build_parser():
     p.add_argument("--claude-md", required=True)
     p.add_argument("--worker", required=True, help="a worker id (w-0123) or a manager handle (p-0006)")
     p.add_argument("--prompt-file")
+    p.add_argument("--rules", action="store_true", help="a herdr worker only: add its standing rules (worker-rules) after the prompt")
     p.add_argument("--resume", action="store_true",
                    help="a manager only: resume its conversation (claude --resume) under sv, without a prompt")
     p.add_argument("--run", action="store_true", help="run the argv and exit with its status instead of printing it")
@@ -7819,6 +7965,11 @@ def build_parser():
                    help="with --resume: replace this process with the manager's claude --resume in its cwd (run in the "
                         "manager's own terminal, so that it keeps its address)")
     p.set_defaults(func=cmd_launch_plan)
+
+    p = sub.add_parser("worker-rules", help="print the standing rules of a worker, which launch-plan --rules adds to its prompt")
+    p.add_argument("--state", required=True)
+    p.add_argument("--worker", required=True)
+    p.set_defaults(func=cmd_worker_rules)
 
     p = sub.add_parser("worker-runtime", help="print where a new worker of a task runs: local (Herdr) or cloud")
     p.add_argument("--state", required=True)
