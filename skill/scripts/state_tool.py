@@ -7198,7 +7198,7 @@ def pr_status_poll(state, notes, prs, memo, rules):
     PR has ended while an action still waits for that, and
     `pr-conflict:` or `pr-ci:` messages for their merge conflicts and CI failures (of the first task not on hold when
     several name the PR), from prs (fetch_prs). memo keeps what was sent, so a status, a conflict, or a failure is sent
-    once until sv records it."""
+    once until sv records it. A PR whose CI only started again keeps its row, unless that changes ready (ADR 36)."""
     sent, messages = memo.setdefault("pr_status", {}), []
     problem_sent, problem_read = memo.setdefault("pr_problem", {}), set()
     for task, row in pr_status_rows(state, notes):
@@ -7211,7 +7211,8 @@ def pr_status_poll(state, notes, prs, memo, rules):
         # Keyed by the row's status too, so a row rewritten without its status (a replaced group) gets it again.
         due = status["state"] in ("merged", "closed") and bool(_pr_closed_actions(notes.get(task.get("uid"), ""), url))
         pair, key = [row.get("status"), row.get("title"), status, title, due], f"{task['id']} {url}"
-        if (due or (status, title) != (row.get("status"), row.get("title"))) and sent.get(key) != pair:
+        ci_started = status["ci"] == "pending" and title == row.get("title") and status == dict(row.get("status") or {}, ci="pending")
+        if (due or (status, title) != (row.get("status"), row.get("title")) and not ci_started) and sent.get(key) != pair:
             sent[key] = pair
             messages.append(pr_status_message(task["id"], url, status, title))
         if _pr_on_hold(task) or url in problem_read:
