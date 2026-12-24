@@ -7139,6 +7139,42 @@ class WatchVaultTest(unittest.TestCase):
         self.assertEqual([c[:3] for c in hc.calls if c[1] == "send"], [["hc", "send", "sv"]] * 2)
         self.assertEqual(st.watch_tick(str(env.state_path), "sv", hc, memo), [])
 
+    def test_a_note_event_that_only_remains_is_not_sent_again(self):
+        event, memo = lambda uid: {"uid": uid, "event": "pickup", "ack": None}, {}
+        notes = lambda *uids: st.watch_messages({"events": [event(u) for u in uids]}, [], "t1", memo)
+        self.assertEqual(notes("A", "B"), ["notes: A B"])
+        self.assertEqual(notes("B"), [])
+        self.assertEqual(notes("B", "C"), ["notes: C"])
+        self.assertEqual(notes("A", "B", "C"), ["notes: A"])
+
+    def test_a_message_that_cannot_be_sent_is_kept_for_the_next_tick(self):
+        env = VaultEnv(self)
+        herdr_worker(env.state)
+        env.save()
+        env.put("20261111_090000", st.new_note_text("20261111_090000", "Fix README", "task", "backlog", "agent", NOTE_NOW,
+                                                    request="Fix the README typo."))
+        tab = {"id": "tb1", "name": "w-0030", "terminals": [{"terminal": "t5", "name": "w-0030"}]}
+        hc = FakeHc([{"address": "t4", "name": "w-0009", "state": "finished", "parent": "t2"}], spaces=[{"tabs": [tab]}])
+        blocked = lambda argv: subprocess.CompletedProcess(argv, 1, "", "blocked") if argv[:2] == ["hc", "send"] else hc(argv)
+        memo = {}
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(st.watch_tick(str(env.state_path), "sv", blocked, memo), [])
+            self.assertEqual(st.watch_tick(str(env.state_path), "sv", blocked, memo), [])
+        self.assertIn("2 message(s) kept: blocked", err.getvalue())
+        self.assertTrue([c for c in hc.calls if c[:3] == ["herdr-app", "do", "tab.rename"]])
+        sent = ["notes: 20261111_090000", "worker: w-0009 finished (hc read t4)"]
+        self.assertEqual(st.watch_tick(str(env.state_path), "sv", hc, memo), sent)
+        self.assertEqual(hc.sent(), sent)
+        self.assertEqual(st.watch_tick(str(env.state_path), "sv", hc, memo), [])
+
+    def test_an_unexpected_answer_does_not_end_sv_watch(self):
+        env = VaultEnv(self)
+        env.save()
+        args = st.build_parser().parse_args(["watch-vault", "--state", str(env.state_path), "--once"])
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(st.cmd_watch_vault(args, runner=lambda argv: subprocess.CompletedProcess(argv, 0, '{"terminals": null}', "")), 0)
+        self.assertIn("warning: TypeError", err.getvalue())
+
     def test_tab_renames_only_tabs_named_after_their_session(self):
         state = fixture_state()
         herdr_worker(state)
@@ -7477,6 +7513,13 @@ class PrStatusTest(unittest.TestCase):
         env.state["rev"] = 5
         env.save()
         return env
+
+    def test_two_tasks_with_the_same_pr_both_get_its_status(self):
+        note = PR_NOTE["20261111_090000"]
+        state, memo = {"tasks": [{"id": "T-0001", "uid": "a"}, {"id": "T-0002", "uid": "b"}]}, {}
+        sent = poll_status(state, {"a": note, "b": note}, FakeGh(), memo)
+        self.assertEqual([m.split()[1] for m in sent], ["T-0001", "T-0002"])
+        self.assertEqual(poll_status(state, {"a": note, "b": note}, FakeGh(), memo), [])
 
     def test_poll_sends_a_changed_status_once_and_skips_merged_rows(self):
         env = self.env()

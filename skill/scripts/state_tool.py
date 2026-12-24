@@ -6548,14 +6548,15 @@ def _notes_signature(scan):
 def watch_messages(scan, terminals, notify_address, memo):
     """Messages for the supervisor from one watch tick. memo carries what was already sent between ticks.
 
-    Notes: one message when the scan's events changed and are not empty. Sessions: one message per newly blocked or
-    finished herdr terminal whose parent is not the current supervisor terminal (hc tells its own children's parent).
+    Notes: one message that names the notes with an event that the last tick did not have. Sessions: one message per
+    newly blocked or finished herdr terminal whose parent is not the current supervisor terminal (hc tells its own
+    children's parent).
     """
     messages = []
     sig = _notes_signature(scan)
-    if sig and sig != memo.get("notes"):
-        uids = sorted({e.get("uid") for e in scan.get("events", []) if e.get("uid")})
-        messages.append("notes: " + " ".join(uids))
+    new = set(sig) - set(memo.get("notes") or [])
+    if new:
+        messages.append("notes: " + " ".join(sorted({uid for uid, *_ in map(json.loads, new) if uid})))
     memo["notes"] = sig
     forwarded = memo.setdefault("sessions", {})
     for t in terminals:
@@ -6801,9 +6802,9 @@ def pr_status_poll(state, notes, prs, memo, rules):
         status = pr_status(pr, merge_ready_rule(rules, url))
         title = " ".join(str(pr.get("title") or "").split()) or row.get("title")
         # Keyed by the row's status too, so a row rewritten without its status (a replaced group) gets it again.
-        pair = [row.get("status"), row.get("title"), status, title]
-        if (status, title) != (row.get("status"), row.get("title")) and sent.get(url) != pair:
-            sent[url] = pair
+        pair, key = [row.get("status"), row.get("title"), status, title], f"{task['id']} {url}"
+        if (status, title) != (row.get("status"), row.get("title")) and sent.get(key) != pair:
+            sent[key] = pair
             messages.append(pr_status_message(task["id"], url, status, title))
         if _pr_on_hold(task) or url in problem_read:
             continue
@@ -6881,8 +6882,8 @@ def rename_tabs(state, runner, prefix=""):
 
 def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.monotonic):
     """One tick of watch-vault: scan notes, read hc, send the messages, read the tracked PRs (at most every
-    pr_interval seconds), name the Herdr tabs of kept sessions. Writes nothing of the supervisor. Returns the messages
-    sent."""
+    pr_interval seconds), name the Herdr tabs of kept sessions. Writes nothing of the supervisor. A message stays in
+    memo["outbox"] until its send succeeds (hc refuses while notify shows a dialog). Returns the messages sent."""
     state = _read_json(state_path)
     _require_v3(state, state_path)
     prefix = dir_name_prefix(os.path.dirname(os.path.abspath(state_path)))
@@ -6891,20 +6892,31 @@ def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.mon
     scan = notes_scan(state, texts, uids, vault)
     terminals = own_terminals(_hc_json(runner, ["hc", "ls", "--all", "--json"]).get("terminals", []), prefix)
     target = _hc_json(runner, ["hc", "get", notify, "--json"]).get("address")
-    messages = watch_messages(scan, terminals, target, memo)
+    outbox = memo.setdefault("outbox", [])
+
+    def queue(messages):
+        outbox.extend(m for m in messages if m not in outbox)
+
+    queue(watch_messages(scan, terminals, target, memo))
     if clock() - memo.get("pr_at", float("-inf")) >= pr_interval:
         memo["pr_at"] = clock()
         notes = _notes_by_uid(texts, uids)
         try:
             prs = fetch_prs(runner, [row["url"] for _, row in pr_status_rows(state, notes)])
-            messages += pr_comment_poll(state, notes, prs, runner, memo)
-            messages += pr_status_poll(state, notes, prs, memo, _read_merge_ready_rules(state_path))
+            queue(pr_comment_poll(state, notes, prs, runner, memo))
+            queue(pr_status_poll(state, notes, prs, memo, _read_merge_ready_rules(state_path)))
         except (StateError, ValueError, OSError) as e:
             print(f"warning: {e}", file=sys.stderr)
-    for text in messages:
-        _hc_json(runner, ["hc", "send", notify, text])
+    sent = []
+    while outbox:
+        proc = runner(["hc", "send", notify, outbox[0]])
+        if proc.returncode != 0:
+            print(f"warning: hc send {notify} exited with {proc.returncode}, {len(outbox)} message(s) kept: "
+                  f"{(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
+            break
+        sent.append(outbox.pop(0))
     rename_tabs(state, runner, prefix)
-    return messages
+    return sent
 
 
 def cmd_watch_vault(args, runner=None, sleep=time.sleep):
@@ -6913,8 +6925,8 @@ def cmd_watch_vault(args, runner=None, sleep=time.sleep):
     while True:
         try:
             watch_tick(args.state, args.notify, runner, memo, args.pr_interval)
-        except (StateError, OSError, ValueError) as e:
-            print(f"warning: {e}", file=sys.stderr)
+        except Exception as e:  # sv-watch must outlive any single bad note or answer
+            print(f"warning: {type(e).__name__}: {e}", file=sys.stderr)
         if args.once:
             return 0
         sleep(args.interval)
