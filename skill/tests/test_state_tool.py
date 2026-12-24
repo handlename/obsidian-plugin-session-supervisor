@@ -7921,7 +7921,7 @@ class ChatSessionTest(unittest.TestCase):
             (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n{out}\nexit 0\n', encoding="utf-8")
             (bin_dir / name).chmod(0o755)
         env["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
-        proc = subprocess.run([str(launcher), "restart"], capture_output=True, text=True, env=env)
+        proc = subprocess.run([str(launcher), "restart"], capture_output=True, text=True, env=env, cwd=target)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         calls = log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(calls[:4], ["hc kill sv-watch", "hc rm sv-watch", "hc kill sv", "hc rm sv"])
@@ -7933,7 +7933,7 @@ class ChatSessionTest(unittest.TestCase):
         self.assertNotIn("warning", proc.stderr)
         self.assertFalse(any("sv-chat" in c for c in calls))
         log.unlink()
-        proc = subprocess.run([str(launcher), "start"], capture_output=True, text=True, env=env)
+        proc = subprocess.run([str(launcher), "start"], capture_output=True, text=True, env=env, cwd=target)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("use restart", proc.stderr)
         self.assertEqual(log.read_text(encoding="utf-8").splitlines(), ["hc get sv"])
@@ -8961,12 +8961,16 @@ class LauncherPrefixTest(unittest.TestCase):
         for name, body in (("hc", hc), ("herdr-app", herdr)):
             (self.bin / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{self.log}"\n{body}\nexit 0\n', encoding="utf-8")
             (self.bin / name).chmod(0o755)
+        # sv.sh waits 0.5 s between its tries; the fakes answer the same however long it waits.
+        (self.bin / "sleep").write_text("#!/bin/sh\n", encoding="utf-8")
+        (self.bin / "sleep").chmod(0o755)
 
     def run_sh(self, *argv, locations=""):
         self.md.write_text(self.base_md.replace("## Locations\n", "## Locations\n" + locations, 1), encoding="utf-8")
         if self.log.exists():
             self.log.unlink()
-        proc = subprocess.run([str(self.target / "sv.sh"), *argv], capture_output=True, text=True, env=self.env)
+        proc = subprocess.run([str(self.target / "sv.sh"), *argv], capture_output=True, text=True, env=self.env,
+                              cwd=self.target)
         return proc, self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
 
     def test_start_with_prefix_creates_and_selects_the_space(self):
@@ -9152,10 +9156,6 @@ class LauncherPrefixTest(unittest.TestCase):
         self.assertEqual(calls, ["hc kill work-sv-watch", "hc rm work-sv-watch", "hc kill work-sv", "hc rm work-sv",
                                  "hc kill work-sv-chat", "hc rm work-sv-chat", "hc kill work-sv-advisor",
                                  "hc rm work-sv-advisor", "hc ls"])
-
-if __name__ == "__main__":
-    unittest.main()
-
 
 REGEN = os.environ.get("SV_REGEN_FIXTURES") == "1"
 
