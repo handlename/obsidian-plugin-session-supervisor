@@ -130,6 +130,19 @@ describe("withReason", () => {
 		expect(got).toBe(cancel(note, "b"));
 	});
 
+	it("replaces a reason with a heading-like line in a code block as a whole", () => {
+		const reason = "次の手順:\n\n```sh\n# install\nnpm ci\n```\n\n以上";
+		const held = withReason(note, HOLD_REASON_SECTION, reason);
+		expect(reasonOf(held, HOLD_REASON_SECTION)).toBe(reason);
+		expect(withReason(held, HOLD_REASON_SECTION, "")).toBe(note);
+	});
+
+	it("keeps the later sections when the reason has an unclosed code block", () => {
+		const held = withReason(note, HOLD_REASON_SECTION, "```\n# x");
+		expect(reasonOf(held, HOLD_REASON_SECTION)).toBe("```\n# x");
+		expect(withReason(held, HOLD_REASON_SECTION, "")).toBe(note);
+	});
+
 	it("appends to a note without the later sections", () => {
 		expect(cancel("---\na: 1\n---\n## 概要\n\nx\n", "r")).toBe(
 			"---\na: 1\n---\n## 概要\n\nx\n\n## 取り消し理由\n\nr\n",
