@@ -59,3 +59,18 @@ export function setFolder(
 	const { [root]: _, ...rest } = settings[key];
 	return { ...settings, [key]: value ? { ...rest, [root]: value } : rest };
 }
+
+/** The roots to list in the settings tab: those of tracked notes, and those with a folder set. */
+export function settingRoots(
+	settings: SupervisorSettings,
+	tracked: string[],
+): string[] {
+	const { attachments, explainers } = settings;
+	return [
+		...new Set([
+			...tracked,
+			...Object.keys(attachments),
+			...Object.keys(explainers),
+		]),
+	].sort();
+}

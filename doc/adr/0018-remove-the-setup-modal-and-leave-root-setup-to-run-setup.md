@@ -8,6 +8,8 @@ Accepted
 
 Supersedes [6. Keep no setting values in the plugin](0006-keep-no-setting-values-in-the-plugin.md)
 
+Amended by [38. Leave dashboards to setup and remove Re-run](0038-leave-dashboards-to-setup-and-remove-re-run.md)
+
 ## Context
 
 ADR 6 made a Setup button the only item of the settings tab: a Modal asking for root, templates, and dashboard, which creates the root folder and the dashboard when it is missing. Since then the settings tab gained **Supervisor directory** (Run setup, which runs `state_tool.py setup`), **Supervisor sessions** (`sv.sh`), and the **Roots** list with Re-run and per-root folders. `state_tool.py setup` also creates the root folder and the dashboard of `## Locations`, and Re-run does the same for each root the vault holds. The Setup button stayed beside them without saying which root it acts on, and the user could not tell it from Run setup.
