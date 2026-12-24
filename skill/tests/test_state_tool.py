@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 import uuid
 from datetime import datetime
@@ -8437,6 +8438,76 @@ class WorktreeTest(unittest.TestCase):
                                     "--branch", "claude/y", "--base", "main")
         self.assertEqual(code, 1)
         self.assertIn("not a git repository", err)
+
+    def push_only(self, spoil=lambda origin, cloud: None):
+        """Run the order of worker-prompt.md for a commit only on origin, after a cloud worker's push and `spoil`."""
+        text = (SKILL / "references" / "worker-prompt.md").read_text(encoding="utf-8")
+        order = text.split("\n## Push-only worker\n")[1].split("\n## Push follow-up\n")[0]
+        normal, fetched = order.split("\n### Branch only on origin\n")
+        blocks = [re.findall(r"```bash\n(.*?)```", part, re.S) for part in (normal, fetched)]
+        (check, push), (take,) = blocks
+        self.assertNotIn("force", push + take)
+        out = lambda *argv, cwd: subprocess.run(["git", *argv], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+        ident = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+        origin, cloud, branch = self.root / "origin.git", self.root / "cloud", "claude/t0001-cloud"
+        git("clone", "-q", "--bare", str(self.repo), str(origin), cwd=self.root)
+        git("remote", "add", "origin", str(origin), cwd=self.repo)
+        self.assertEqual(self.prepare(branch)[0], 0)
+        git("clone", "-q", str(origin), str(cloud), cwd=self.root)
+        git(*ident, "commit", "-q", "--allow-empty", "-m", "work", cwd=cloud)
+        git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=cloud)
+        commit = out("rev-parse", "HEAD", cwd=cloud)
+        spoil(origin, cloud)
+        before = out("for-each-ref", cwd=origin)
+        code, printed, err = self.prepare("claude/push-1")
+        self.assertEqual(code, 0, err)
+        tree = json.loads(printed)["path"]
+        start = out("rev-parse", "HEAD", cwd=tree)
+
+        def run(block):
+            block = textwrap.dedent(block).replace("{branch}", branch).replace("{commit}", commit)
+            return subprocess.run(["bash", "-c", block], cwd=tree, capture_output=True, text=True)
+        self.assertNotIn(commit, run(check).stdout, "the local branch never gets the commits of a cloud worker")
+        took = run(take)
+        self.assertEqual(out("status", "--porcelain", cwd=tree), "")
+        head = out("rev-parse", "HEAD", cwd=tree)
+        if took.returncode == 0:
+            self.assertEqual((head, took.stdout.split()[-1]), (commit, commit))
+            pushed = run(push)
+            self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        else:
+            self.assertEqual(head, start)
+        self.assertEqual(out("for-each-ref", cwd=origin), before)
+        return took
+
+    def test_push_only_worker_takes_over_a_branch_only_on_origin(self):
+        self.assertEqual(self.push_only().returncode, 0)
+
+    def test_push_only_worker_takes_over_without_a_local_branch(self):
+        def spoil(origin, cloud):
+            git("worktree", "remove", str(self.trees / "repo-a" / "t0001-cloud"), cwd=self.repo)
+            git("branch", "-D", "claude/t0001-cloud", cwd=self.repo)
+        self.assertEqual(self.push_only(spoil).returncode, 0)
+
+    def test_push_only_worker_stops_when_the_fetched_head_differs(self):
+        def spoil(origin, cloud):
+            git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q",
+                "--allow-empty", "-m", "later", cwd=cloud)
+            git("push", "-q", "origin", "HEAD:refs/heads/claude/t0001-cloud", cwd=cloud)
+        took = self.push_only(spoil)
+        self.assertNotEqual(took.returncode, 0)
+        self.assertEqual(len(took.stdout.split()), 1, "the fetched commit is printed for the blocker")
+
+    def test_push_only_worker_stops_when_the_branch_is_not_on_origin(self):
+        took = self.push_only(lambda origin, cloud: git("branch", "-D", "claude/t0001-cloud", cwd=origin))
+        self.assertNotEqual(took.returncode, 0)
+        self.assertIn("claude/t0001-cloud", took.stderr)
+
+    def test_push_only_worker_stops_when_the_local_branch_has_other_commits(self):
+        took = self.push_only(lambda origin, cloud: git(
+            "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q",
+            "--allow-empty", "-m", "local", cwd=self.trees / "repo-a" / "t0001-cloud"))
+        self.assertNotEqual(took.returncode, 0)
 
     def test_remove_only_under_worktree_root(self):
         code, _, err = self.run_cli("remove-worktree", "--claude-md", str(self.md), "--path", str(self.repo))

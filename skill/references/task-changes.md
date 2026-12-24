@@ -68,7 +68,7 @@ A worker that went missing (6.4 "Not listed") or was terminated outside the supe
    - set the old worker to `intended_state: terminated` with `replaced_by: <new worker id>`;
    - remove the old worker's guidance (6.3 step 4); the new worker asks again in its own report;
    - add a new worker with `intended_state: queued`, `observed_state: none`, copying from the old worker `kind`, `cwd`, `delivery`, `base_branch`, `title`, and its brief type (normal, push-only, or follow-up); a push-only worker also copies `branch` (the pushed branch) and `{commit}`. Do not copy `model`: 6.2.1 chooses it again from the inherited brief type when the worker is launched;
-   - its `source_branch`, decided when it is launched (6.2): the pushed branch for a push-only worker; otherwise the old worker's branch when a `base` observation reports that it exists (`branch_head`), else the same start condition as the old worker;
+   - its `source_branch`, decided when it is launched (6.2): for a push-only worker as in 6.3 step 7, New push worker (the pushed branch, or the remote default branch and the brief for a commit only on origin); otherwise the old worker's branch when a `base` observation reports that it exists (`branch_head`), else the same start condition as the old worker;
    - its brief gets the same `{investigation only: ...}` rules and `{derived from an investigation only: ...}` block as the old worker's, from the task's `investigation` and `derived_from`, and it copies `interactive` from the old worker;
    - set the task's `next_action` to `start w-xxxx` and add no user action.
 

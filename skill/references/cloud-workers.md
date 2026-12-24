@@ -82,11 +82,15 @@ The user allowed a pull request for your branch `{branch}`: `> {task.push_consen
 Make no new commits. End the turn and write your report as your brief says, with `branch` = `{branch}`, `commit` = `{commit}`, and the pull request's URL in `pr`.
 ````
 
+When the session is gone (`cloud-send` answers `ok: false`, or the worker is observed `terminated` or `missing`), do not replace the worker, whose result is verified: mark it finished (`intended_state: terminated`, and `observed_state: missing` when the send failed) and add a push-only worker in Herdr (6.3 step 7, New push worker). The local branch is still at the commit the cloud worker started from, so it gets the brief for a commit only on origin: it fetches the branch, checks it against the verified head, and opens the pull request.
+
 Verify it as below, and confirm the pull request with `observe` (6.0, purpose `pr-state`, target `repo` = `cwd`, `branch`).
 
 ## Verification (6.3 step 5)
 
 The worker's commits are on origin, not in the worktree. Run `observe` (6.0, purpose `verify-remote`, target `repo` = `cwd`, `branch`, `base_branch`): `remote_sha` is the head, `ahead_by` the commit count, and `files` the changed files; the worktree checks (uncommitted changes, local `HEAD`) do not apply. A verified head is pushed: its `branches` entry has `pushed: true` and no push decision is added. Do not fail a commit for being unsigned or authored by Claude.
+
+A `remote_sha` of `null` with empty `errors` means that the branch was never pushed (or was deleted): the verification fails, no `branches` entry is made, and so no push-only worker can follow. While the session answers, the Verification failed message asks it to push. When the session is gone too, its commits exist nowhere the supervisor or a worker can fetch them from: say so in the failed-verification user action (6.3 step 5), with the `cloud_url`, and ask whether to do the work again with a new worker. When the branch is deleted or moved only after the verification, the fetch or the check of the push-only worker fails and it asks the user.
 
 ## Successors of a cloud worker
 
