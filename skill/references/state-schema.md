@@ -166,7 +166,7 @@ Runtime fields:
 | `art_from` | Integer >= 1, required on a revived task: its generation's first row number. |
 | `artifacts_quarantine` | `{at, ua}`: the user removed or broke rows something depends on (see Artifact quarantine). Queued workers are not started while it is set. |
 | `done_proposed` | `{at, summary}` (project): the manager proposed that the project is done. |
-| `note_journal` | `{rev, entries}`: note ops written with the state and not yet confirmed in the notes. Each entry keeps the `rev` of the commit that made its ops, also when it is carried over after a failed write, and is replayed and checked under that rev. |
+| `note_journal` | `{rev, entries}`: note ops written with the state and not yet confirmed in the notes. Each entry keeps the `rev` of the commit that made its ops, also when it is carried over after a failed write, and is replayed and checked under that rev. `before_sha` and `after_sha` are the hashes of the note text before and after the write; `before_sha` tells a write that did not happen from a change the user made after it. An entry whose note is gone is dropped with a warning, unless its ops create the note. |
 
 In the view, an open user action also carries `detector` (for `auto=<detector>` items) and `needs_answer: true` (for `ask answer` items).
 
