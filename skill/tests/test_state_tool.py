@@ -5651,6 +5651,30 @@ class NotesScanCliTest(unittest.TestCase):
         self.assertEqual(shown["lang"], "en")
         self.assertEqual([(u["id"], u["description"], u["body"]) for u in shown["requests"]], [(None, "追加", "本文")])
 
+    def test_done_actions_and_the_log_are_printed_short(self):
+        state = self.env.load()
+        ops = [{"op": "ua_add", "ua": {"kind": "ask", "description": f"q{n}", "body": "本文"}} for n in range(2)]
+        code, _, err = self.env.commit(state, {U1: ops})
+        self.assertEqual(code, 0, err)
+        asks = [u["id"] for u in st.parse_user_actions(note_section(self.env.text(U1), "アクション")) if u["description"] in ("q0", "q1")]
+        ops = [{"op": "ua_answer", "id": asks[0], "text": "はい"}, {"op": "ua_ack", "id": asks[0]}]
+        code, _, err = self.env.commit(self.env.load(), {U1: ops + [{"op": "log", "text": f"entry {n}"} for n in range(12)]})
+        self.assertEqual(code, 0, err)
+        show = lambda *flags: json.loads(self.env.run("note-show", "--state", str(self.env.state_path), "--uid", U1, *flags)[1])
+        short, full = show(), show("--full")
+        by_id = lambda actions: {u["id"]: u for u in actions}
+        done = {"id": asks[0], "kind": "ask", "description": "q0", "done": True}
+        self.assertEqual(by_id(short["user_actions"])[asks[0]], done)
+        self.assertEqual((by_id(full["user_actions"])[asks[0]]["body"], by_id(full["user_actions"])[asks[0]]["answer"]), ("本文", "はい"))
+        self.assertEqual(by_id(short["user_actions"])[asks[1]], by_id(full["user_actions"])[asks[1]])
+        self.assertEqual(set(full["sections"]) - set(short["sections"]), {"アクション", "成果物", "サブタスク"})
+        log = [line for line in full["sections"]["ログ"].split("\n") if line.strip()]
+        self.assertGreater(len(log), 10)
+        self.assertEqual((short["sections"]["ログ"].split("\n"), short["log_lines"]), (log[-10:], len(log)))
+        self.assertNotIn("log_lines", full)
+        self.env.put(U1, self.env.text(U1).replace('assignee: "user"', 'assignee: "agent"'))
+        self.assertEqual(by_id(self.env.scan()["events"][0]["actions"])[asks[0]], done)
+
     def test_request_on_a_running_task_is_read_once_settled(self):
         self.env.put(U1, self.env.text(U1).replace("## 成果物", "### @agent CHANGELOG も直す\n\nUnreleased に 1 行\n\n## 成果物"))
         self.assertEqual(self.env.scan()["events"], [])

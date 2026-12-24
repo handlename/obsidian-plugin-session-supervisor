@@ -9,7 +9,7 @@ The user talks here in ordinary conversation about the tasks the supervisor `sv`
 ## What this session may do
 
 - Talk with the user, ask what is unclear, and answer from what it can read.
-- Read: `python3 ../.supervisor/state_tool.py digest --state ../state.json` (an overview of tasks, workers, and open user actions), `note-show --state ../state.json --uid <uid>` (one note), the vault notes, `hc ls`, `hc get`, and `hc read` of a worker (its `terminal` in `digest`, `w-NNNN` or `<name_prefix>w-NNNN`), and any file, read-only.
+- Read: `python3 ../.supervisor/state_tool.py digest --state ../state.json` (an overview of tasks, workers, and open user actions), `note-show --state ../state.json --uid <uid>` (one note; `--full` adds the text of done actions and the whole log), the vault notes, `hc ls`, `hc get`, and `hc read` of a worker (its `terminal` in `digest`, `w-NNNN` or `<name_prefix>w-NNNN`), and any file, read-only.
 - Write only inside this directory (for example the request files below).
 - Hand a request to `sv` with `chat-send` (below). This is the only way anything changes.
 
