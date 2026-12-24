@@ -40,7 +40,7 @@ Choosing to run a task's worker in the cloud is the user's consent to push its w
 
 ## Brief
 
-Fill [worker-prompt.md](worker-prompt.md) as usual, then change it as follows. `{mailbox}` is the `mailbox` URL, `{git.name}` and `{git.email}` are `git config user.name` / `user.email` read by an observer in the repository (the user's own identity, credited as co-author so that the commits keep Claude as committer and GitHub can show them as Verified, ADR 20).
+Fill [worker-prompt.md](worker-prompt.md) as usual, then change it as follows. `{mailbox}` is the `mailbox` URL, `{git.name}` and `{git.email}` are `git config user.name` / `user.email` from `observe` (6.0, purpose `git-identity`) (the user's own identity, credited as co-author so that the commits keep Claude as committer and GitHub can show them as Verified, ADR 20).
 
 - In the first paragraph of `prompt`, replace the two sentences about Herdr terminals with: "You run as a Claude Code cloud session. The supervisor runs on the user's computer and reads the report you leave in its mailbox at the end of every turn."
 - For a project worker, replace the `{project only: ...}` paragraph and the two project bullets of `background` with: "You belong to project {project.id} ({project.name}). You cannot reach its project manager: put a question about other work of the project in `blockers` and end the turn with `needs_input`."
@@ -70,7 +70,7 @@ The Interactive message has no cloud form: a cloud worker is never interactive.
 
 ## Verification (6.3 step 5)
 
-The worker's commits are on origin, not in the worktree. Brief the observer to check the remote: `git ls-remote origin refs/heads/<branch>` for the head, and `gh api repos/<owner>/<repo>/compare/<base_branch>...<branch>` for `ahead_by` (the commit count) and the files; the worktree checks (uncommitted changes, local `HEAD`) do not apply. A verified head is pushed: its `branches` entry has `pushed: true` and no push decision is added. Do not fail a commit for being unsigned or authored by Claude.
+The worker's commits are on origin, not in the worktree. Run `observe` (6.0, purpose `verify-remote`, target `repo` = `cwd`, `branch`, `base_branch`): `remote_sha` is the head, `ahead_by` the commit count, and `files` the changed files; the worktree checks (uncommitted changes, local `HEAD`) do not apply. A verified head is pushed: its `branches` entry has `pushed: true` and no push decision is added. Do not fail a commit for being unsigned or authored by Claude.
 
 ## Successors of a cloud worker
 

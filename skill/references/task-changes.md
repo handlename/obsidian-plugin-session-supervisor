@@ -31,7 +31,7 @@ Record a follow-up from this chat as an agent action (section 5): `ua_add {ua: {
 **Original branch** (decided once, when the follow-up worker starts): for the target `cwd`, scan the `branches` of the task (of the stub in (c)) in array order and take the last entry whose `ref` starts with `<cwd>#`. Revived stubs keep "old, then new" order, so this is always the newest generation.
 
 - Original commit: that entry's `head` (as for "Expected sha" in 6.3 step 7).
-- Original PR: never read from the artifacts (`pr` artifacts are appended later and name no branch). Run one observer (6.0, purpose `pr-state`, target `repo` = `cwd`, `branch` = the original branch).
+- Original PR: never read from the artifacts (`pr` artifacts are appended later and name no branch). Run `observe` (6.0, purpose `pr-state`, target `repo` = `cwd`, `branch` = the original branch).
 
 Start of a follow-up worker in (b) and (c):
 
@@ -39,7 +39,7 @@ Start of a follow-up worker in (b) and (c):
 | :--- | :--- | :--- |
 | `ok: true`, `state: OPEN` | The original branch | The original branch |
 | `ok: true`, `state: MERGED` or `CLOSED` | Not passed (the default branch) | The default branch |
-| `ok: true`, `state: null` (no PR) | The original branch when it exists locally (`branch_head` of the `base` observer), otherwise not passed | The original branch, or the default branch |
+| `ok: true`, `state: null` (no PR) | The original branch when it exists locally (`branch_head` of a `base` observation), otherwise not passed | The original branch, or the default branch |
 | `ok: false` (could not confirm) | Not passed (the default branch) | The default branch |
 
 With no original branch for the target `cwd`, do not pass `source_branch`.
@@ -68,7 +68,7 @@ A worker that went missing (6.4 "Not listed") or was terminated outside the supe
    - set the old worker to `intended_state: terminated` with `replaced_by: <new worker id>`;
    - remove the old worker's guidance (6.3 step 4); the new worker asks again in its own report;
    - add a new worker with `intended_state: queued`, `observed_state: none`, copying from the old worker `kind`, `cwd`, `delivery`, `base_branch`, `title`, and its brief type (normal, push-only, or follow-up); a push-only worker also copies `branch` (the pushed branch) and `{commit}`. Do not copy `model`: 6.2.1 chooses it again from the inherited brief type when the worker is launched;
-   - its `source_branch`, decided when it is launched (6.2): the pushed branch for a push-only worker; otherwise the old worker's branch when the `base` observer reports it exists (`branch_head`), else the same start condition as the old worker;
+   - its `source_branch`, decided when it is launched (6.2): the pushed branch for a push-only worker; otherwise the old worker's branch when a `base` observation reports that it exists (`branch_head`), else the same start condition as the old worker;
    - its brief gets the same `{investigation only: ...}` rules and `{derived from an investigation only: ...}` block as the old worker's, from the task's `investigation` and `derived_from`, and it copies `interactive` from the old worker;
    - set the task's `next_action` to `start w-xxxx` and add no user action.
 

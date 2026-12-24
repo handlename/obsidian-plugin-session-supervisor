@@ -7235,6 +7235,132 @@ class ObserveHcTest(unittest.TestCase):
         self.assertEqual([(o["id"], o["observed_state"]) for o in json.loads(out)], [("w-0030", "idle")])
 
 
+class ObserveTest(unittest.TestCase):
+    """The fixed commands and result fields of references/observer-brief.md."""
+    SHA, URL = "3f2a9c1e0d", "https://github.com/org/repo-a"
+    PR = {"url": URL + "/pull/42", "headRefOid": SHA, "state": "MERGED"}
+
+    def observe(self, purpose, answers=None, **target):
+        """(facts, errors, commands): answers maps the start of a command line to its stdout, or to an error message in a list."""
+        calls = []
+
+        def runner(argv, cwd=None):
+            calls.append((f"[{cwd}] " if cwd else "") + " ".join(argv))
+            hits = [v for k, v in (answers or {}).items() if " ".join(argv).startswith(k)]
+            out = hits[0] if hits else ["failed"]
+            return subprocess.CompletedProcess(argv, *((1, "", out[0]) if isinstance(out, list) else (0, out + "\n", "")))
+        pairs = [f"{k}={json.dumps(v) if isinstance(v, list) else v}" for k, v in target.items()]
+        return (*st.observe_facts(purpose, st.observe_target(purpose, pairs), runner), calls)
+
+    def answers(self, **more):
+        return {"git -C /r status": "", "git -C /r rev-parse": self.SHA, "git -C /r rev-list": "1", "git -C /r remote": self.URL + ".git",
+                "git -C /r ls-remote": f"{self.SHA}\trefs/heads/b", "gh repo view": self.URL, "gh pr view": json.dumps(self.PR),
+                "gh pr list": json.dumps([self.PR]), **more}
+
+    def test_verify_git(self):
+        facts, errors, calls = self.observe("verify-git", self.answers(), worktree="/r", branch="b", base_branch="origin/main",
+                                            pr=self.PR["url"], expected_sha=self.SHA)
+        self.assertEqual((facts, errors), ({"porcelain_empty": True, "head": self.SHA, "expected_sha": self.SHA, "commit_count": 1,
+                                            "commit_count_basis": "base", "remote_sha": self.SHA, "pr": self.PR, "web_url": self.URL}, []))
+        self.assertEqual(sorted(calls), sorted([
+            "git -C /r status --porcelain", "git -C /r rev-parse HEAD", "git -C /r rev-list --count origin/main..HEAD",
+            "git -C /r ls-remote origin refs/heads/b", "git -C /r remote get-url origin", "gh repo view org/repo-a --json url -q .url",
+            f"gh pr view {self.PR['url']} --json url,headRefOid,state"]))
+        facts, _, calls = self.observe("verify-git", self.answers(**{"git -C /r status": "?? x"}), worktree="/r", branch="b")
+        self.assertEqual((facts["porcelain_empty"], facts["commit_count_basis"], facts["pr"]), (False, "not-remotes", None))
+        self.assertIn("git -C /r rev-list --count HEAD --not --remotes", calls)
+
+    def test_a_failed_command_is_null_with_an_error_and_a_missing_origin_is_a_fact(self):
+        facts, errors, _ = self.observe("verify-git", {}, worktree="/r", branch="b")
+        self.assertIsNone(facts["porcelain_empty"])
+        self.assertEqual({k: v for k, v in facts.items() if v}, {"commit_count_basis": "not-remotes"})
+        self.assertEqual(len(errors), 3)
+        facts, errors, calls = self.observe("verify-git", self.answers(**{"git -C /r remote": ["No such remote"]}), worktree="/r", branch="b")
+        self.assertEqual((facts["remote_sha"], facts["web_url"], errors), (None, None, []))
+        self.assertFalse([c for c in calls if c.startswith("gh")])
+
+        def hangs(argv, cwd=None):
+            raise subprocess.TimeoutExpired(argv, 60)
+        facts, errors = st.observe_facts("base", st.observe_target("base", ["repo=/r"]), hangs)
+        self.assertEqual((facts, len(errors)), ({"base_branch": None, "branch_head": None}, 1))
+
+    def test_repo_side(self):
+        target = {"repo": "/r", "branch": "b", "base_branch": "origin/main"}
+        facts, errors, calls = self.observe("repo-side", self.answers(), **target)
+        self.assertEqual((facts, errors), ({"branch_exists": True, "branch_head": self.SHA, "commit_count": 1, "commit_count_basis": "base",
+                                            "remote_sha": self.SHA, "pr": self.PR, "web_url": self.URL}, []))
+        self.assertIn("git -C /r rev-list --count origin/main..b", calls)
+        self.assertIn("gh pr list --repo org/repo-a --head b --state all --json url,headRefOid,state --limit 1", calls)
+        facts, errors, _ = self.observe("repo-side", self.answers(**{"git -C /r rev-parse": ["unknown"], "gh pr list": "[]"}), **target)
+        self.assertEqual((facts["branch_exists"], facts["branch_head"], facts["commit_count"], facts["pr"], errors), (False, None, None, None, []))
+
+    def test_pr_state_tells_no_pr_from_a_failure(self):
+        found = json.dumps({"state": "OPEN", "url": self.PR["url"], "headRefName": "b"})
+        for answer, expected in ((found, (True, "OPEN", self.PR["url"], "b", 0)), (['no pull requests found for branch "b"'], (True, None, None, None, 0)),
+                                 (["authentication required"], (False, None, None, None, 1))):
+            facts, errors, calls = self.observe("pr-state", {"gh pr view": answer}, repo="/r", branch="b")
+            self.assertEqual((*facts.values(), len(errors)), expected)
+            self.assertEqual(calls, ["[/r] gh pr view b --json state,url,headRefName"])
+
+    def test_base_remote_and_identity(self):
+        answers = self.answers(**{"git -C /r symbolic-ref": "origin/main", "gh api": '{"ahead_by": 2, "files": [{"filename": "a.md"}]}',
+                                  "git -C /r config user.name": "A", "git -C /r config user.email": "a@example.com"})
+        self.assertEqual(self.observe("base", answers, repo="/r")[0], {"base_branch": "origin/main", "branch_head": None})
+        self.assertEqual(self.observe("base", answers, repo="/r", branch="b")[0]["branch_head"], self.SHA)
+        facts, errors, calls = self.observe("verify-remote", answers, repo="/r", branch="claude/b", base_branch="origin/main")
+        self.assertEqual((facts, errors), ({"remote_sha": self.SHA, "ahead_by": 2, "files": ["a.md"]}, []))
+        self.assertIn("gh api repos/org/repo-a/compare/main...claude/b", calls)
+        self.assertEqual(self.observe("git-identity", answers, repo="/r")[0], {"name": "A", "email": "a@example.com"})
+
+    def test_kind_locate_and_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.realpath(tmp)
+            for d in ("host/org/repo-a", "jj/.jj", "jj/sub"):
+                os.makedirs(f"{root}/{d}")
+            facts, errors, _ = self.observe("kind", {f"git -C {root}/host": f"{root}/host"},
+                                            dirs=[f"{root}/host/org", f"{root}/jj/sub", f"{root}", f"{root}/none"])
+            self.assertEqual([(t["exists"], t["kind"], t["repo_root"], t["has_jj"]) for t in facts["targets"]],
+                             [(True, "git", f"{root}/host", False), (True, "jj-only", None, True), (True, "non-git", None, False), (False, None, None, False)])
+            self.assertEqual(errors, [])
+            view = '{"url": "u", "sshUrl": "s"}'
+            facts, errors, calls = self.observe("locate", {"gh repo view org/repo-a": view, "gh config": "ssh"}, clone_root=root,
+                                                names=["repo-a", "other"], owner="org")
+            self.assertEqual(facts, {"git_protocol": "ssh", "names": [
+                {"name": "repo-a", "local": [f"{root}/host/org/repo-a"], "remote": json.loads(view)}, {"name": "other", "local": [], "remote": None}]})
+            self.assertEqual((len(errors), calls.count("gh config get git_protocol")), (1, 1))
+            self.assertEqual(self.observe("verify-files", cwd=root, files=[f"{root}/jj", f"{root}/x"])[0],
+                             {"files_exist": {f"{root}/jj": True, f"{root}/x": False}})
+
+    def test_bad_targets_are_refused(self):
+        for purpose, pairs in (("base", []), ("base", ["repo=rel"]), ("base", ["repo=/r", "branch=--upload-pack=x"]), ("base", ["dir=/r"]),
+                               ("pr-state", ["repo=/r", "branch=--web"]), ("kind", ["dirs=/r"]), ("kind", ["dirs=[]"]),
+                               ("locate", ["clone_root=/r", 'names=["../x"]'])):
+            with self.subTest(pairs=pairs), self.assertRaises(st.StateError):
+                st.observe_target(purpose, pairs)
+
+    def test_origin_urls(self):
+        for url in ("https://github.com/o/r.git", "https://token@github.com/o/r", "git@github.com:o/r.git", "ssh://git@github.com:22/o/r.git", "work:o/r"):
+            self.assertEqual(st.ORIGIN_RE.match(url).groups(), ("o", "r"), url)
+        self.assertIsNone(st.ORIGIN_RE.match("/srv/git/o/r.git"))
+
+    def test_the_command_writes_what_it_prints(self):
+        env = VaultEnv(self)
+        env.save()
+        argv = ["observe", "--state", str(env.state_path), "--purpose", "verify-files", "--id", "w-0001", "--target", f"cwd={env.dir}",
+                "--target", f'files=["{env.state_path}"]']
+        code, out, err = env.run(*argv)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((env.dir / ".supervisor/observations/verify-files-w-0001.json").read_text(encoding="utf-8"), out)
+        self.assertEqual({k: v for k, v in json.loads(out).items() if k != "observed_at"},
+                         {"purpose": "verify-files", "target": {"cwd": str(env.dir), "files": [str(env.state_path)]},
+                          "files_exist": {str(env.state_path): True}, "errors": []})
+        self.assertNotEqual(env.run(*[a.replace("w-0001", "../w-0001") for a in argv])[0], 0)
+        call = {"tool_name": "Bash", "tool_input": {"command": "python3 /sup/.supervisor/state_tool.py observe --state /sup/state.json "
+                                                    "--purpose verify-git --id w-0001 --target worktree=/r --target branch=claude/x"}, "cwd": "/sup"}
+        self.assertIsNone(st.guard_decision(call, "/sup", {}))
+        self.assertIsNotNone(st.guard_decision(dict(call, cwd="/sup/chat"), "/sup/chat", {}, role="chat"))
+
+
 class TurnStartTest(unittest.TestCase):
     """What a turn has to handle (references/reconciliation.md 6.4)."""
     NOTHING = {"events": [], "warnings": []}
@@ -7477,10 +7603,6 @@ class WatchVaultTest(unittest.TestCase):
         queued = [{"id": "w-0031"}, {"id": "w-0032", "cwd_busy": True}, {"id": "w-0033", "serial": {"ready": False}}, {"project": "P-0002"}]
         self.assertEqual(labels(queued=queued), ["w-0031 can start", "P-0002 can start"])
         self.assertEqual(list(st.attention({"queued": queued}, state, max_workers=1).values()), ["P-0002 can start"])
-        for action, expected in (("verify w-0030 in the next turn", 1), ("verify w-0030 on the next user message", 1),
-                                 ("approve R-0001 of w-0030 in the next turn", 1), ("w-0030 の完了待ち", 0)):
-            state["tasks"][0]["next_action"] = action
-            self.assertEqual(len(labels()), expected, action)
 
     def test_an_unexpected_answer_does_not_end_sv_watch(self):
         env = VaultEnv(self)

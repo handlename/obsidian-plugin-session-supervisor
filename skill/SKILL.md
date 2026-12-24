@@ -11,7 +11,7 @@ One supervisor session, Claude Code running in the Herdr terminal `sv` in a dedi
 
 1. splits the task by directory and starts one worker session per directory (git: inside a worktree under `worktree_root`; non-git: at most one running worker per directory tree), in any turn, as soon as the rules allow it,
 2. detects when a worker's turn ends (the worker's `hc send <name_prefix>sv` report signal, `hc`'s notes about blocked and exited children, and `sv-watch`, which also finds missed signals),
-3. verifies the result through an observer subagent: a committed branch (pushed / PR, by a worker, only when the user explicitly allowed it in this chat or told that worker to in its own session), or result files recorded under the directory,
+3. verifies the result with `state_tool.py observe`: a committed branch (pushed / PR, by a worker, only when the user explicitly allowed it in this chat or told that worker to in its own session), or result files recorded under the directory,
 4. keeps the verified worker's session open for follow-ups (6.7 (a)) instead of starting a new session for each small request, and terminates the task's workers without asking once the user confirms the task complete (or cancels it), based on the user's one-time termination consent, and
 5. records every state change in `state.json` and in the task and project notes of the Obsidian vault, whose kanban note (default `Supervisor.md`) is the dashboard.
 
@@ -19,7 +19,7 @@ The supervisor decides where to delegate without asking the user: it picks the m
 
 A task may belong to a **project** (6.10): an id, a name, a context document (a GitHub issue or a Notion page), a project directory under `work_root`, and a **project manager** session that the supervisor starts there. The manager only reads (repositories, PRs, the context document) and returns decisions in a `project-report` block: verdicts on the reviews the supervisor requests after verifying a project worker's `done` (the worker is kept, and later terminated, only after an approval), redo work, new-task proposals (started only after the user approves), and questions (a question about one task goes to that task's note, so the project note holds only project-level questions and the knowledge, `## 知見`, that the tasks taught). Project workers send questions about other work of the project to the manager directly and wait with `awaiting_manager`. When `## Locations` sets `advisor`, an **advisor** session (ご意見番, `sv-advisor`, started by `sv.sh`, not tracked in `state.json`) holds knowledge across projects, and managers ask it for opinions (6.10). Tasks without a project behave as before.
 
-Determinism lives in `scripts/state_tool.py` (Python 3 stdlib): validated atomic commits, status derivation, note writing, the recovery digest, report parsing, the project roster, wait timeouts, and the mapping of a manager's report to actions. The supervisor (the LLM) only operates sessions through `hc` and `state_tool.py`, delegates observation to subagents, and makes judgments.
+Determinism lives in `scripts/state_tool.py` (Python 3 stdlib): validated atomic commits, status derivation, note writing, the recovery digest, report parsing, the project roster, wait timeouts, read-only git / gh facts (`observe`), and the mapping of a manager's report to actions. The supervisor (the LLM) only operates sessions through `hc` and `state_tool.py`, delegates investigations to subagents, and makes judgments.
 
 Every task and project also has a note in the Obsidian vault (`vault` in `## Locations`, default `<dir>/vault`), tagged `supervised` and joined to `state.json` by its `uid`. The note holds what the item means (title, `## 概要` with the request, `status`, `assignee`, `summary`, `## 完了条件`, `## 完了報告`, `## アクション`, `## 成果物`, `## ログ`); `state.json` (schema 3) holds runtime data only. The user delegates from Obsidian by setting a note to `backlog` / `agent` (the worker starts without a chat message), answers user actions and writes requests to the agent (`### @agent`) inside the note, and moves cards on the kanban note (`dashboard`, default `Supervisor.md`). Long instructions belong in notes or in `sv-chat`: the `sv` input box is shared with `hc`'s signals (section 2, C3). `commit` also writes each note's `task_id` / `project_id` so the kanban shows the IDs (a task card shows its project as the `parent` link), and the supervisor keeps a one-line `summary` of where each item stands on its card. The supervisor reads those changes with `notes-scan` (6.13), woken by the `sv-watch` terminal, and writes notes only through `commit --notes` (section 4).
 
@@ -53,7 +53,7 @@ In the commands below, `<skill-dir>` is the directory containing this SKILL.md a
 - The session is a worker (its brief says it was started by a supervisor). Workers never start, terminate, or delete sessions.
 - The session is `sv-chat` (its `cwd` is `<dir>/chat`): it follows its own `CLAUDE.md` (6.14).
 - `hc` is not installed or herdr-core is not running (`hc get <name_prefix>sv --json` fails). See Degraded modes before giving up.
-- The target is a non-colocated jj repository (an observer subagent reports `.jj` but a failing `git rev-parse`). This is out of scope; tell the user.
+- The target is a non-colocated jj repository (`observe` reports the kind `jj-only`). This is out of scope; tell the user.
 - The work fits in this one session; a supervisor adds overhead.
 
 ## Instructions
@@ -83,7 +83,7 @@ The procedures use these commands; the words in the left column are the verbs us
 | Read the latest message | First `hc wait <terminal> --timeout 60`: a session sends its report signal as its last tool call, just before its final message, so wait until it stops working. Then `python3 "<dir>/.supervisor/state_tool.py" last-message --state "<dir>/state.json" --id <worker id or p-NNNN> --out "<dir>/.supervisor/last-message.txt"`: the last assistant message of the session's Claude transcript (found by `session_id` and `cwd`), and its `message_ref` (the entry's uuid). When the transcript cannot be read, `hc read --lines 200 <terminal>` with `message_ref` `hc:<handle>:<turn>` | Reading the report block (6.3, 6.11) |
 | Send a message | `hc send <terminal> "<text>"`; several lines: `state_tool.py send` | Nudges, resubmission requests, follow-up and push messages, answers (blockers too, 6.3 step 4) |
 | Terminate a session | `hc kill <terminal>`, then `hc rm <terminal>`, then for a git worker `remove-worktree --path <worktree_path>` (6.3 step 6) | Finishing workers and managers |
-| Run a subagent with a brief and a `model` | `Agent` | Observation and investigation (6.0) |
+| Run a subagent with a brief and a `model` | `Agent` | Questions and investigations (6.0) |
 | Watch notes and forwarded session changes | The `sv-watch` terminal (section 3) | Waking `sv` on note changes and on notes `hc` sent to an earlier `sv` |
 | Watch PR comments | The same `sv-watch`, through read-only `gh api`, for the user's own PRs (6.17) | Waking `sv` with `pr-comments:` messages |
 | Track PR status | The same `sv-watch`, through read-only `gh api`, for every `pr` row of a live task (6.18) | Waking `sv` with `pr-status:` messages, and `pr-ci:` / `pr-conflict:` messages (6.19) |
@@ -184,17 +184,15 @@ Turn outline: every turn (the user's chat, a signal, a `sv-watch` message) start
 
 #### 6.0 Observation and investigation
 
-Every fact from outside `<dir>` reaches the supervisor as a result file written by an observer subagent: repository candidates (`locate`, 6.1), repository kind (6.1), base branch (6.2), verification (6.3), repo-side checks (6.4), the PR state of a branch (`pr-state`, 6.3 step 7 and 6.7), and answers to the user's questions about repositories or files.
+Every fact from outside `<dir>` reaches the supervisor as a result file in `<dir>/.supervisor/observations/`. [references/observer-brief.md](references/observer-brief.md) has the fields of every purpose.
 
-1. Fill the brief in [references/observer-brief.md](references/observer-brief.md) with the purpose, the target, and the result path, and run it with the subagent capability on model `haiku`, for every purpose.
-2. Result path: `<dir>/.supervisor/observations/<purpose>-<id>.json`, where `<id>` is the worker id (the task id for `kind` and `locate`; for `pr-state`, the worker being started or the worker that pushes). The name is fixed per purpose and worker or task, and each run overwrites it. A user question uses `<dir>/.supervisor/observations/question-<UTC timestamp>.md`.
-3. The subagent returns only the path. Read the file and decide yourself: the observer reports facts, the calling procedure holds the rules. A missing file, a malformed file, or a `target` that does not match counts as not observed: run the observer once more, and if that fails too, do not verify or terminate and tell the user.
-4. Questions and investigations about code or files go to an observer with purpose `question`; relay its answer from the result file. Never read target files yourself, not even as a fallback.
-5. If a subagent cannot be launched in the current turn, defer (section 8).
+1. Fixed facts: `python3 "<dir>/.supervisor/state_tool.py" observe --state "<dir>/state.json" --purpose <purpose> --id <id> --target <name>=<value> ...` runs the read-only git / gh commands of the purpose, writes `<purpose>-<id>.json`, and prints it. Purposes: repository candidates (`locate`, 6.1), repository kind (`kind`, 6.1), base branch (`base`, 6.2), verification (`verify-git`, `verify-files`, 6.3; `verify-remote` for a cloud worker), repo-side checks (`repo-side`, 6.4), the PR state of a branch (`pr-state`, 6.3 step 7 and 6.7), and the user's git identity (`git-identity`, cloud workers). `<id>` is the worker id (the task id for `kind` and `locate`; for `pr-state`, the worker being started or the worker that pushes).
+2. It reports facts; the calling procedure holds the rules. When a fact that the rules need is `null` because its command is in `errors`, it was not observed: run `observe` once more, and if that fails too, do not verify or terminate, and tell the user. Never type the git / gh commands yourself instead.
+3. Questions and investigations about code or files go to an observer subagent with purpose `question`: fill the brief in references/observer-brief.md, run it on model `haiku`, and relay the answer from its result file. Never read target files yourself, not even as a fallback.
 
 #### 6.1 Task intake
 
-Read [references/intake-launch.md](references/intake-launch.md) when a message or a `pickup` event may bring a new task. First decide with 6.7 whether it continues a task (a push-only request goes to 6.3 step 7). A new task from this chat only gets a note in `backlog` / `user` (`new-note`, `create` with the formatted `request` and the verbatim `original`, `done_when_set` for stated done criteria) and starts once the user delegates it; only a serial queue (6.15) and a task derived from an investigation (6.7) start at once. From a note (`pickup`), the note is the request. Decide each target directory yourself (`prepare-dir --show`, then the rules of step 1; never ask the user to confirm it; ask in the note only when nothing resolves), split by directory (one worker per directory), get each kind from a `kind` observer, set `investigation`, `interactive`, `push_consent` (explicit wording only), and `delivery`, add the task with `queued` workers, commit, and launch (6.2) in the same turn.
+Read [references/intake-launch.md](references/intake-launch.md) when a message or a `pickup` event may bring a new task. First decide with 6.7 whether it continues a task (a push-only request goes to 6.3 step 7). A new task from this chat only gets a note in `backlog` / `user` (`new-note`, `create` with the formatted `request` and the verbatim `original`, `done_when_set` for stated done criteria) and starts once the user delegates it; only a serial queue (6.15) and a task derived from an investigation (6.7) start at once. From a note (`pickup`), the note is the request. Decide each target directory yourself (`prepare-dir --show`, then the rules of step 1; never ask the user to confirm it; ask in the note only when nothing resolves), split by directory (one worker per directory), get each kind from `observe` (`kind`), set `investigation`, `interactive`, `push_consent` (explicit wording only), and `delivery`, add the task with `queued` workers, commit, and launch (6.2) in the same turn.
 
 #### 6.2 Launch
 
@@ -216,7 +214,7 @@ Read [references/turn-end.md](references/turn-end.md) before you handle a worker
 2. Parse failure: one resubmit request; when it fails again, a user action summarizing the message.
 3. `in_progress`: at most 3 "continue" nudges on the same step, then "w-xxxx is not progressing" (never replaced automatically). `awaiting_manager`: no nudge and no user action.
 4. `needs_input` / `blocked` / `failed`: one guidance user action "Answer w-xxxx (T-xxxx <title>)" per blocker, updated by difference; nothing about the blockers is sent to the worker; the user's answers from the note or this chat are relayed with the Answer message and acked.
-5. `done`: verify through an observer (`verify-git` / `verify-files`). A failed check goes back to the worker with the Verification failed message while `continues` is below 3. A project task requests a review instead of step 6.
+5. `done`: verify with `observe` (`verify-git` / `verify-files`). A failed check goes back to the worker with the Verification failed message while `continues` is below 3. A project task requests a review instead of step 6.
 6. Keep the verified worker (`kept`, `intended_state: running`): record its `branches` entry and artifacts from observed values, the push decision for an unpushed `commit` delivery (unless its agent action or a `## 概要` already consented), the result in the note, and its subtasks. Terminate it only when the user confirms the task, on cancel, on replacement, or once it is observed `terminated` or `missing`.
 7. Push decision: resolved only by the user's own words; a worker pushes (Reuse or New push worker), never the supervisor.
 
@@ -311,7 +309,7 @@ Then:
 
 ### 8. Degraded modes
 
-When `hc`, `launch-plan`, `prepare-worktree`, `prepare-dir`, `hc kill`, a send, reading a report, `origin/HEAD`, or a subagent fails, or the target cannot be resolved, follow the table in [references/degraded-modes.md](references/degraded-modes.md). Never fall back to starting `claude` another way, observing yourself, or running an argv by hand. When a subagent cannot be launched, do not verify and do not terminate: set `next_action` to `verify w-xxxx in the next turn`.
+When `hc`, `launch-plan`, `prepare-worktree`, `prepare-dir`, `hc kill`, a send, reading a report, `origin/HEAD`, or a subagent fails, or the target cannot be resolved, follow the table in [references/degraded-modes.md](references/degraded-modes.md). Never fall back to starting `claude` another way, observing yourself, or running an argv by hand.
 
 ### 9. Uninstall
 

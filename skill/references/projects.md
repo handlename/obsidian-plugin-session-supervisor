@@ -48,7 +48,7 @@ Called from 6.4 (`handle_turn`) for a project's current manager; never for a ses
    ```
 
    Carry out each action it prints:
-   - `approve_ok`: set `review.state: approved`, remove the worker's Review wait user action, and do 6.3 step 6 (its project branch) in the same candidate, which keeps the worker. When 6.3 step 6 must observe again and cannot, hold the approval in `pending_verdict` as 6.3 step 6 says. Send a Roster update afterwards.
+   - `approve_ok`: set `review.state: approved`, remove the worker's Review wait user action, and do 6.3 step 6 (its project branch) in the same candidate, which keeps the worker. Send a Roster update afterwards.
    - `reject_ok`: set `review.state: rejected` (`at` = now), remove its Review wait user action, and append `{text: <redo>, at, from: <P-id>, review_id}` to the task's `redos`. A live worker gets the Redo message after the commit. A worker observed `terminated` or `missing`: in the same candidate, unless it already has `replaced_by`, set it `intended_state: terminated` with `replaced_by` and add a redo successor with `intended_state: queued` (6.8, not counted toward its limit); set `next_action` to `start w-xxxx` and add no user action; it starts in this turn (6.4, last paragraph).
    - `stale_notify`: record `review.stale_notified = review.message_ref` and send Stale verdict after the commit.
    - `stale_silent`, `redo_foreign`, `redo_dup`, `proposal_dup`: do nothing and send nothing.

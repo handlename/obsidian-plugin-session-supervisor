@@ -646,7 +646,7 @@ def path_violation(path, cwd, supervisor_dir, config_dir, tmp_dirs, allow_refere
 
 
 GUARD_TAILS = {
-    None: "The supervisor does not change repositories: send it to a worker session, or ask an observer subagent for read-only facts.",
+    None: "The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe.",
     "manager": "The project manager only reads: answer or forward through send_message, or return a plan in your project-report.",
     "chat": "The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send.",
 }
@@ -5197,7 +5197,7 @@ This directory belongs to the session-supervisor skill. It is not a project.
 - Write `state.json` only through `python3 .supervisor/state_tool.py commit`.
 - `supervisor.termination_consent` in `state.json` is the user's explicit consent that terminating requires. It covers only workers and managers with `runtime: "herdr"` in `state.json`.
 - The supervisor runs in the Herdr terminal `sv`, with `sv-watch` (`state_tool.py watch-vault`) beside it. It starts sessions only with `state_tool.py launch-plan --run`, and never deletes branches.
-- The supervisor only operates sessions, changes state through commit, and talks to the user. Workers edit, commit, push, and open PRs; observer subagents run read-only checks and investigations, write results under .supervisor/observations/, and return the path.
+- The supervisor only operates sessions, changes state through commit, and talks to the user. Workers edit, commit, push, and open PRs; `state_tool.py observe` collects fixed read-only facts and an observer subagent investigates questions; both write under .supervisor/observations/.
 - A PreToolUse hook (state_tool.py guard) blocks edits outside this directory and mutating git / jj / gh commands. The allowed exceptions are `state_tool.py prepare-dir`, `prepare-worktree`, and `remove-worktree`, which write only under the `## Locations` roots. To disable it, remove its entry from .claude/settings.json by hand; the supervisor asks before restoring a missing entry.
 - The Obsidian vault (`vault` in `## Locations`, default `vault/`) has one note per task and project, tagged `supervised`: the note holds the meaning (title, `## 概要`, status, assignee, `## アクション`, `## 成果物`). Only `python3 .supervisor/state_tool.py commit --notes <ops.json>` writes it (the guard blocks edits); read changes with `notes-scan` and a note with `note-show`. The `dashboard` note (default `vault/Supervisor.md`) is the kanban: moving a card changes the note's status. Delegate a task by setting a note tagged `supervised` to `backlog` / `agent`.
 - `## Follow-ups` (optional) turns each newly verified PR into a user action such as "Review org/repo#42". Format: references/follow-ups-format.md in the session-supervisor skill. Check it with `python3 .supervisor/state_tool.py validate-follow-ups --claude-md CLAUDE.md`.
@@ -6337,12 +6337,9 @@ def turn_start(view, scan, chat, terminals, read_ref, now, prefix=""):
     return {k: v for k, v in out.items() if v}
 
 
-DEFERRED_RE = re.compile(r"(verify w-|approve R-)\d+ ?")
-
-
 def attention(found, view, max_workers=DEFAULT_MAX_WORKERS):
     """{key: what sv-watch names} of the conditions in a turn_start result that nothing else tells sv about when its
-    signal was lost, and of the verifications a turn deferred (next_action). A key changes with what there is to handle.
+    signal was lost. A key changes with what there is to handle.
     A running session needs nothing, and an approval that is already recorded waits for the user."""
     out = {}
     for r in found.get("sessions", []):
@@ -6364,9 +6361,6 @@ def attention(found, view, max_workers=DEFAULT_MAX_WORKERS):
         if "project" in q or not (full or q.get("cwd_busy") or not q.get("serial", {}).get("ready", True)):
             ident = q.get("project") or q["id"]
             out[f"start {ident}"] = f"{ident} can start"
-    for t in view.get("tasks", []):
-        if not t.get("cancel") and DEFERRED_RE.match(t.get("next_action") or ""):
-            out[f"deferred {t['id']} {t['next_action']}"] = f"{t['id']} has a deferred check"
     return out
 
 
@@ -6439,6 +6433,171 @@ def cmd_turn_start(args):
     if warnings:
         out["warnings"] = out.get("warnings", []) + warnings
     print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+# The fixed facts of references/observer-brief.md: {purpose: its target fields}. A value starting with `[` is a list.
+OBSERVE_TARGETS = {
+    "kind": ("dirs",), "locate": ("clone_root", "names", "owner"), "base": ("repo", "branch"),
+    "verify-git": ("worktree", "branch", "base_branch", "pr", "expected_sha"), "verify-files": ("cwd", "files"),
+    "repo-side": ("repo", "branch", "base_branch", "pr"), "pr-state": ("repo", "branch"),
+    "verify-remote": ("repo", "branch", "base_branch"), "git-identity": ("repo",),
+}
+OBSERVE_OPTIONAL = {("locate", "owner"), ("base", "branch"), ("verify-git", "base_branch"), ("verify-git", "pr"),
+                    ("verify-git", "expected_sha"), ("repo-side", "base_branch"), ("repo-side", "pr")}
+OBSERVE_LISTS = ("dirs", "names", "files")
+OBSERVE_PATHS = ("dirs", "files", "clone_root", "repo", "worktree", "cwd")
+OBSERVE_ID_RE = re.compile(r"^[Tw]-\d+$")
+ORIGIN_RE = re.compile(r"^(?:(?:https?|ssh|git)://(?:[^@/]+@)?[^/]+/|(?:[^@/:]+@)?[^/:]+:)([^/]+)/([^/]+?)(?:\.git)?/?$")
+
+
+def _run_observe(argv, cwd=None):
+    # C.UTF-8 keeps the messages of git and gh in English (pr-state reads one); nothing may prompt or lock the worktree.
+    env = dict(os.environ, LC_ALL="C.UTF-8", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GH_PROMPT_DISABLED="1")
+    return subprocess.run(argv, capture_output=True, text=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, timeout=60)
+
+
+def observe_target(purpose, pairs):
+    """The target dict of a purpose from its `name=value` arguments; raises StateError on anything the purpose cannot use."""
+    target = {name: [] if name in OBSERVE_LISTS else None for name in OBSERVE_TARGETS[purpose]}
+    for pair in pairs:
+        name, eq, value = pair.partition("=")
+        if not eq or name not in target:
+            raise StateError(f"--target {pair!r}: {purpose} takes {', '.join(f'{n}=...' for n in target)}")
+        if name in OBSERVE_LISTS:
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = None
+            if not (isinstance(value, list) and value and all(isinstance(v, str) and v for v in value)):
+                raise StateError(f"--target {name} must be a JSON array of strings")
+        target[name] = value or target[name]
+    for name, value in target.items():
+        if not value and (purpose, name) not in OBSERVE_OPTIONAL:
+            raise StateError(f"{purpose} needs --target {name}=...")
+        for v in value if isinstance(value, list) else [value] if value else []:
+            # A leading dash would be read as an option of git or gh.
+            if v.startswith("-") or name in OBSERVE_PATHS and not os.path.isabs(v):
+                raise StateError(f"--target {name}: {v!r} must {'be an absolute path' if name in OBSERVE_PATHS else 'not start with a dash'}")
+            if name in ("names", "owner") and not CLONE_PART_RE.match(v):
+                raise StateError(f"--target {name}: {v!r} is not a repository or owner name")
+    return target
+
+
+def observe_facts(purpose, target, runner):
+    """(facts, errors) of one purpose, from its fixed read-only commands. A command that fails gives null and an error."""
+    errors = []
+
+    def run(argv, quiet=False, cwd=None):
+        """stdout, or None when the command failed. quiet: the failure is a fact of the purpose, not an error."""
+        try:
+            proc = runner(argv, cwd=cwd)
+        except (OSError, subprocess.SubprocessError) as e:
+            errors.append(f"{' '.join(argv)}: {e}")
+            return None
+        if proc.returncode != 0:
+            if not quiet:
+                errors.append(f"{' '.join(argv)} exited with {proc.returncode}: {proc.stderr.strip()}")
+            return None
+        return proc.stdout.strip()
+
+    def gh_json(argv):
+        out = run(argv)
+        return json.loads(out) if out else None
+
+    repo = target.get("worktree") or target.get("repo")
+    git = lambda *args, **kw: run(["git", "-C", repo, *args], **kw)
+    branch, base, pr = target.get("branch"), target.get("base_branch"), target.get("pr")
+
+    def branch_head():
+        return git("rev-parse", "--verify", f"refs/heads/{branch}", quiet=True) if branch else None
+
+    def commit_count(tip):
+        out = git("rev-list", "--count", *([f"{base}..{tip}"] if base else [tip, "--not", "--remotes"]))
+        return {"commit_count": int(out) if out else None, "commit_count_basis": "base" if base else "not-remotes"}
+
+    def remote():
+        """(sha of the branch on origin, <owner>/<repo>); a repository without an origin has neither, which is no error."""
+        url = git("remote", "get-url", "origin", quiet=True)
+        if not url:
+            return None, None
+        out, m = git("ls-remote", "origin", f"refs/heads/{branch}"), ORIGIN_RE.match(url)
+        if not m:
+            errors.append(f"origin {url} names no <owner>/<repo>")
+        return out.split()[0] if out else None, f"{m.group(1)}/{m.group(2)}" if m else None
+
+    def web_url(name):
+        return run(["gh", "repo", "view", name, "--json", "url", "-q", ".url"]) if name else None
+
+    pr_fields = ["--json", "url,headRefOid,state"]
+    if purpose == "kind":
+        found = []
+        for d in target["dirs"]:
+            exists = os.path.lexists(d)
+            root = run(["git", "-C", d, "rev-parse", "--show-toplevel"], quiet=True) if exists else None
+            has_jj = exists and any((p / ".jj").is_dir() for p in (Path(d), *Path(d).parents))
+            kind = ("git" if root else "jj-only" if has_jj else "non-git") if exists else None
+            found.append({"cwd": d, "exists": exists, "kind": kind, "repo_root": root, "has_jj": has_jj})
+        return {"targets": found}, errors
+    if purpose == "locate":
+        root, owner = Path(target["clone_root"]), target["owner"]
+        names = [{"name": n, "local": [str(p) for p in sorted(root.glob(f"*/*/{n}"))],
+                  "remote": gh_json(["gh", "repo", "view", f"{owner}/{n}" if owner else n, "--json", "url,sshUrl"])}
+                 for n in target["names"]]
+        return {"git_protocol": run(["gh", "config", "get", "git_protocol"]) or None, "names": names}, errors
+    if purpose == "base":
+        return {"base_branch": git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", quiet=True),
+                "branch_head": branch_head()}, errors
+    if purpose == "verify-git":
+        status, (sha, name) = git("status", "--porcelain"), remote()
+        facts = {"porcelain_empty": None if status is None else not status, "head": git("rev-parse", "HEAD"),
+                 "expected_sha": target["expected_sha"], **commit_count("HEAD"), "remote_sha": sha}
+        return {**facts, "pr": gh_json(["gh", "pr", "view", pr, *pr_fields]) if pr else None, "web_url": web_url(name)}, errors
+    if purpose == "verify-files":
+        return {"files_exist": {f: os.path.lexists(f) for f in target["files"]}}, errors
+    if purpose == "repo-side":
+        head, (sha, name) = branch_head(), remote()
+        facts = {"branch_exists": head is not None, "branch_head": head,
+                 **(commit_count(branch) if head else {"commit_count": None, "commit_count_basis": None}), "remote_sha": sha}
+        if pr:
+            found = gh_json(["gh", "pr", "view", pr, *pr_fields])
+        else:
+            found = gh_json(["gh", "pr", "list", "--repo", name, "--head", branch, "--state", "all", *pr_fields, "--limit", "1"]) if name else None
+            found = found[0] if found else None
+        return {**facts, "pr": found, "web_url": web_url(name)}, errors
+    if purpose == "pr-state":
+        out = run(["gh", "pr", "view", branch, "--json", "state,url,headRefName"], cwd=repo)
+        found = json.loads(out) if out else {}
+        # Only this message means that there is no PR: any other failure must not look like one.
+        none = not found and any("no pull requests found" in e for e in errors)
+        if none:
+            errors.pop()
+        return {"ok": bool(found) or none, "state": found.get("state"), "url": found.get("url"),
+                "head_ref_name": found.get("headRefName")}, errors
+    if purpose == "verify-remote":
+        sha, name = remote()
+        facts = {"remote_sha": sha, "ahead_by": None, "files": None}
+        if name and sha:
+            found = gh_json(["gh", "api", f"repos/{name}/compare/{base.removeprefix('origin/')}...{branch}"]) or {}
+            facts.update(ahead_by=found.get("ahead_by"), files=[f["filename"] for f in found["files"]] if "files" in found else None)
+        return facts, errors
+    return {"name": git("config", "user.name") or None, "email": git("config", "user.email") or None}, errors
+
+
+def cmd_observe(args, runner=None):
+    """Run the fixed read-only commands of one purpose; write the result file and print it."""
+    if not OBSERVE_ID_RE.match(args.id):
+        raise StateError(f"--id {args.id!r} must be a worker or task id")
+    _require_v3(_read_json(args.state), args.state)
+    target = observe_target(args.purpose, args.target)
+    facts, errors = observe_facts(args.purpose, target, runner or _run_observe)
+    result = {"purpose": args.purpose, **({} if args.purpose == "kind" else {"target": target}), **facts,
+              "observed_at": _now(), "errors": errors}
+    folder = Path(os.path.dirname(os.path.abspath(args.state))) / ".supervisor" / "observations"
+    folder.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(result, ensure_ascii=False)
+    _write_atomic(folder / f"{args.purpose}-{args.id}.json", text + "\n")
+    print(text)
     return 0
 
 
@@ -7687,6 +7846,15 @@ def build_parser():
     p.add_argument("--wait", action="append", default=[], metavar="ID",
                    help="first wait until this session (w-NNNN or p-NNNN), whose signal started the turn, stops working")
     p.set_defaults(func=cmd_turn_start)
+
+    p = sub.add_parser("observe", help="collect the fixed read-only facts of one purpose with git and gh, write "
+                       ".supervisor/observations/<purpose>-<id>.json, and print it")
+    p.add_argument("--state", required=True)
+    p.add_argument("--purpose", required=True, choices=OBSERVE_TARGETS)
+    p.add_argument("--id", required=True, help="the worker id, or the task id for kind and locate")
+    p.add_argument("--target", action="append", default=[], metavar="NAME=VALUE",
+                   help="a target field of the purpose (references/observer-brief.md); dirs, names, and files are JSON arrays")
+    p.set_defaults(func=cmd_observe)
 
     p = sub.add_parser("observe-hc", help="map hc terminals to observed states of herdr workers and managers (reads only)")
     p.add_argument("--state", required=True)

@@ -58,7 +58,7 @@ python3 "<dir>/.supervisor/state_tool.py" follow-ups --state "<dir>/state.json" 
 
 - Only `pr` urls that the candidate has and `state.json` does not are considered, so a follow-up the user already finished never comes back.
 - A rule whose `(rule, url)` pair the task already has is skipped, so running it twice with the same `--closed` urls adds nothing. A rerun without `--closed` adds the `pr_closed` follow-ups the first run skipped.
-- `--closed <url>` (repeatable) skips the `pr_closed` rules for a PR that the verifying observer reported as `MERGED` or `CLOSED`. A url that is not newly recorded gets a `warning:` line and changes nothing.
+- `--closed <url>` (repeatable) skips the `pr_closed` rules for a PR that the verifying observation reported as `MERGED` or `CLOSED`. A url that is not newly recorded gets a `warning:` line and changes nothing.
 - It prints the added user actions as JSON and rewrites the candidate only when something was added. With rule errors it exits 1 and leaves the candidate unchanged; the supervisor then commits the candidate as it is. Without `CLAUDE.md` or without the section it exits 0 and adds nothing.
 - It writes only the candidate, and refuses a candidate that is `state.json` itself or that has no `state.json` and `.supervisor/` next to it.
 
