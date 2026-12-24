@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadSettings, setFolder } from "../src/settings";
+import { loadSettings, setFolder, settingRoots } from "../src/settings";
 
 describe("settings", () => {
 	it("loads only the folders state_tool.py accepts", () => {
@@ -39,5 +39,18 @@ describe("settings", () => {
 		});
 		expect(setFolder(s, "attachments", "a", "a/../b")).toBeNull();
 		expect(setFolder(s, "explainers", "a", "~/x")).toBeNull();
+	});
+
+	it("lists each root of tracked notes or of a folder that is set once, sorted", () => {
+		const s = {
+			attachments: { work: "figs" },
+			explainers: { old: "ex", work: "ex" },
+			supervisorDir: "~/sv",
+		};
+		expect(settingRoots(s, ["personal", "work"])).toEqual([
+			"old",
+			"personal",
+			"work",
+		]);
 	});
 });

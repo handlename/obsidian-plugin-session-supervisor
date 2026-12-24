@@ -9640,7 +9640,7 @@ def check_fixture(case, path, text):
 
 
 class DashboardFixtureTest(unittest.TestCase):
-    """src/dashboard.ts ports supervisor_note: tests/dashboard.test.ts checks it against the same fixtures."""
+    """The dashboard notes setup writes."""
     CASES = {"default": {"templates": st.TEMPLATES_DIR}, "root": {"templates": st.TEMPLATES_DIR, "root": "supervisor/work"},
              "notemplates": {"templates": None}}
 

@@ -4,7 +4,9 @@ Date: 2026-11-21
 
 ## Status
 
-Accepted
+Superseded
+
+Superseded by [38. Leave dashboards to setup and remove Re-run](0038-leave-dashboards-to-setup-and-remove-re-run.md)
 
 ## Context
 
