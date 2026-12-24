@@ -8,6 +8,8 @@ Accepted
 
 Amended by [20. Keep Claude as the committer of cloud worker commits and credit the user in a trailer](0020-keep-claude-as-the-committer-of-cloud-worker-commits-and-credit-the-user-in-a-trailer.md)
 
+Amended by [37. Poll the cloud mailbox every 10 minutes](0037-poll-the-cloud-mailbox-every-10-minutes.md)
+
 ## Context
 
 Workers run as local Claude Code sessions in Herdr terminals, each in a git worktree. Claude Code can also run a session on Anthropic's infrastructure (`claude --cloud`), which keeps running while the computer sleeps and does not use the computer's resources. The tasks and their records must stay in the Obsidian vault, which only the local supervisor writes.
