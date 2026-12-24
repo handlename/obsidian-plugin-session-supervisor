@@ -39,6 +39,14 @@
     "kind": "task",
     "tracked": true
   },
+  "task-nothing-open": {
+    "flags": {
+      "confirmable": false,
+      "not_confirmable": true
+    },
+    "kind": "task",
+    "tracked": true
+  },
   "task-ua-open": {
     "flags": {
       "confirmable": false,

@@ -9049,6 +9049,7 @@ class GuardFixtureTest(unittest.TestCase):
     # name: (kind, ops, expected flags)
     SCENARIOS = {
         "task-ua-open": ("task", [("ua_add", ASK)], {"confirmable": False, "not_confirmable": True}),
+        "task-nothing-open": ("task", [], {"confirmable": False, "not_confirmable": True}),
         "task-done-only": ("task", [("ua_add", DONE)], {"confirmable": True, "not_confirmable": False}),
         "task-done-st-unchecked": ("task", [("ua_add", DONE), ("st_add", ST)], {"confirmable": False, "not_confirmable": True}),
         "project-done-proposed-ja": ("project", [("ua_add", "プロジェクトの完了を確認してください")],

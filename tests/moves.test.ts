@@ -61,6 +61,9 @@ describe("availableMoves", () => {
 		expect(labels("task-ua-open", "in progress", "user")).not.toContain(
 			"完了確認(done/user)",
 		);
+		expect(labels("task-nothing-open", "waiting", "external")).toContain(
+			"完了にする(残りの作業は取り消し)(done/user)",
+		);
 	});
 
 	it("offers to reject a proposed project completion", () => {
