@@ -125,6 +125,7 @@ UA_SECTION = "アクション"
 ST_SECTION = "サブタスク"
 ART_SECTION = "成果物"
 LOG_SECTION = "ログ"
+NOTE_SHOW_LOG_LINES = 10
 KN_SECTION = "知見"
 REPORT_SECTION = "完了報告"
 DONE_WHEN_SECTION = "完了条件"
@@ -6384,6 +6385,12 @@ def _ua_summary(ua):
                                "done_marked", "thread", "rule", "url")}
 
 
+def _ua_brief(ua):
+    """An open action whole, a done one as its id, kind, and description: a long-running note has many done ones, and
+    what is printed stays in the reader's context."""
+    return _ua_summary(ua) if ua_open(ua) else {"id": ua["id"], "kind": ua["kind"], "description": ua["description"], "done": True}
+
+
 def _scan_ctx(kind, item, view_item, workers, live, duplicate, items):
     uas = (view_item or {}).get("user_actions") or []
     # done/user confirms a task whose open items are only held results and the completion ask, or, with nothing open,
@@ -6466,7 +6473,7 @@ def notes_scan(state, texts, uids, vault=None):
             if warned.get(uid) == warning:
                 continue
         event = dict(result, uid=uid, path=rels[0], id=item.get("id"), kind=kind, live=live, seen=seen, cur=cur,
-                     actions=[_ua_summary(u) for u in uas])
+                     actions=[_ua_brief(u) for u in uas])
         if kind == "task":
             event["subtasks"] = parse_subtasks(body.get(ST_SECTION, ""))
         if result["event"] == "wait":
@@ -6507,7 +6514,7 @@ def notes_scan(state, texts, uids, vault=None):
                      lang=note_lang(sections.get("概要", "")),
                      parent=props.get("parent"), project_id=parent_project_id(state, props.get("parent")),
                      proposed_by=props.get("proposed_by"), follows=props.get("follows"),
-                     actions=[_ua_summary(u) for u in parse_user_actions(sections.get(UA_SECTION, ""))])
+                     actions=[_ua_brief(u) for u in parse_user_actions(sections.get(UA_SECTION, ""))])
         if kind == "task":
             event["subtasks"] = parse_subtasks(sections.get(ST_SECTION, ""))
         if uid is None and vault:
@@ -6537,7 +6544,7 @@ def _former_follow_up(uid, rel, kind, props, body, cur):
     return {"event": "reopen", "row": 16, "ack": cur, "clear_invalid": False, "uid": uid, "path": rel, "kind": kind,
             "live": False, "former": True, "cur": cur, "title": props.get("title"),
             "request": _request_text(sections.get("概要")), "last_artifact_number": max([r["n"] for r in rows] + [0]),
-            "actions": [_ua_summary(u) for u in uas], "subtasks": parse_subtasks(sections.get(ST_SECTION, ""))}
+            "actions": [_ua_brief(u) for u in uas], "subtasks": parse_subtasks(sections.get(ST_SECTION, ""))}
 
 
 def cmd_notes_scan(args):
@@ -7064,9 +7071,15 @@ def cmd_note_show(args):
     sections = parse_sections(body)
     uas = parse_user_actions(sections.get(UA_SECTION, ""))
     items, problems = parse_artifacts(sections.get(ART_SECTION, ""))
-    print(json.dumps({"uid": args.uid, "path": rel, "abs_path": os.path.join(vault, rel), "props": props, "frontmatter_errors": errors, "sections": sections,
+    shown, extra = sections, {}
+    if not args.full:
+        log = [line for line in sections.get(LOG_SECTION, "").split("\n") if line.strip()]
+        shown = {k: v for k, v in sections.items() if k not in (UA_SECTION, ART_SECTION, ST_SECTION)}
+        if log:
+            shown[LOG_SECTION], extra = "\n".join(log[-NOTE_SHOW_LOG_LINES:]), {"log_lines": len(log)}
+    print(json.dumps({"uid": args.uid, "path": rel, "abs_path": os.path.join(vault, rel), "props": props, "frontmatter_errors": errors, "sections": shown, **extra,
                       "request": _request_text(sections.get("概要")), "lang": note_lang(_request_text(sections.get("概要"))),
-                      "user_actions": [_ua_summary(u) for u in uas],
+                      "user_actions": [(_ua_summary if args.full else _ua_brief)(u) for u in uas],
                       "requests": [_ua_summary(u) for u in uas if u["kind"] == "req" and ua_open(u)],
                       "subtasks": parse_subtasks(sections.get(ST_SECTION, "")),
                       "artifacts": items, "artifact_problems": problems,
@@ -7248,6 +7261,8 @@ def build_parser():
     p = sub.add_parser("note-show", help="print a vault note's props, sections, user actions and artifacts (JSON)")
     p.add_argument("--state", required=True)
     p.add_argument("--uid", required=True)
+    p.add_argument("--full", action="store_true",
+                   help="also print done actions whole, the whole log, and the raw sections that are printed parsed")
     p.set_defaults(func=cmd_note_show)
 
     p = sub.add_parser("new-note", help="reserve a uid and path for a new task or project note (writes nothing)")

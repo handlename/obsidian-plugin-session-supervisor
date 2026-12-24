@@ -4,7 +4,7 @@ The full text of SKILL.md 6.13 (Note events) and 6.14 (Chat requests). Section n
 
 ## 6.13 Note events
 
-`notes-scan` prints `{"events": [...], "warnings": [...]}`. Each event names the note (`uid`, `path`, `id`, `kind`), the change (`seen`, `cur`), the items of `## アクション` in `actions` with their bodies and answers (the user's unnumbered `### @agent` requests come as `id: null`, `kind: req`, `description`, `body`), and the `ack` to copy into `note_seen` in the candidate that handles it (`commit` rejects an ack that no longer matches the note). Handle them in one candidate per note:
+`notes-scan` prints `{"events": [...], "warnings": [...]}`. Each event names the note (`uid`, `path`, `id`, `kind`), the change (`seen`, `cur`), the items of `## アクション` in `actions` with their bodies and answers (a done item only as `{id, kind, description, done: true}`; the user's unnumbered `### @agent` requests come as `id: null`, `kind: req`, `description`, `body`), and the `ack` to copy into `note_seen` in the candidate that handles it (`commit` rejects an ack that no longer matches the note). Handle them in one candidate per note:
 
 | Event | Reaction |
 | :--- | :--- |
