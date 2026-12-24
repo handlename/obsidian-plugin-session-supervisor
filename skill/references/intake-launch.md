@@ -97,7 +97,7 @@ Choose the family from the brief type of the worker being started. Every worker 
 | `opus` | Every worker except push-only: normal, follow-up (6.7), and replacement (6.8) workers whose inherited brief type is not push-only |
 | `haiku` | Push-only worker (6.3 step 7), including a replacement (6.8) of one |
 
-Set `model` to the family name (`opus` or `haiku`) in the candidate of 6.2 step 3; `launch-plan` passes it as `claude --model <family>`. A model id the user gave for a family in this supervisor session replaces the family name.
+Set `model` to the family name (`opus` or `haiku`) in the candidate of 6.2 step 3; `launch-plan` passes it as `claude --model <family>`.
 
 ## 6.2.2 Worker title
 

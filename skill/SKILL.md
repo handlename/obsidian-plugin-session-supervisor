@@ -192,7 +192,7 @@ Read [references/user-actions.md](references/user-actions.md) before you add, an
 - **Agent actions** (`req`, `AA-`) never make a task `needs_user`. Each gets a `reply` when it is numbered (`ua_adopt`) or added (`ua_add {kind: req}`) and a `ua_answer` with the outcome when its work is verified; the user's heading and body are never changed.
 - **Action outcomes** go into that action's own `#### やりとり` with `ua_answer {id, from: "agent", text}`, also when it is already acked; only an outcome that needs a new decision of the user gets a new user action, named in the originating thread.
 
-Any open user action keeps its task `needs_user` and the note `in progress` / `user` (a follow-up or `auto=pr_closed` action only while no worker of the task is observed `running`; state-schema.md, Derivation), so a resolved one left behind blocks the task forever. Rule: **ack a user action (`ua_ack`) in the same candidate that records its resolution.** The only exceptions are the automatic "Waiting task T-xxxx can start now ..." action (`auto=start_possible`) and the completion ask (`auto=task_done`), which `commit` adds and acks by itself; never touch them. Cancel and close ack every action of the task or project.
+Any open user action keeps its task `needs_user` and the note `in progress` / `user` (a follow-up or `auto=pr_closed` action only while no worker of the task is at work; state-schema.md, Derivation), so a resolved one left behind blocks the task forever. Rule: **ack a user action (`ua_ack`) in the same candidate that records its resolution.** The only exceptions are the automatic "Waiting task T-xxxx can start now ..." action (`auto=start_possible`) and the completion ask (`auto=task_done`), which `commit` adds and acks by itself; never touch them. Cancel and close ack every action of the task or project.
 
 ### 6. Procedures
 
@@ -218,7 +218,7 @@ Read [references/intake-launch.md](references/intake-launch.md) before you start
 
 #### 6.2.1 Worker model
 
-Every worker starts on `opus`, except a push-only worker (6.3 step 7) and its replacement, which start on `haiku`. A model id the user gave for a family in this session replaces the family name. Details: [references/intake-launch.md](references/intake-launch.md).
+Every worker starts on `opus`, except a push-only worker (6.3 step 7) and its replacement, which start on `haiku`. Details: [references/intake-launch.md](references/intake-launch.md).
 
 #### 6.2.2 Worker title
 

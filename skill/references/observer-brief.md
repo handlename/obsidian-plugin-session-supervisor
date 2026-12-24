@@ -32,7 +32,7 @@ Write one JSON object with the fields of this purpose to the result file with th
 
 - Path: `<dir>/.supervisor/observations/<purpose>-<id>.json`, where `<id>` is the worker id (the task id for `kind` and `locate`). For `pr-state` it depends on the mode: the fixed value `follow-ups` in the follow-ups mode (`target.urls`, which belongs to no worker or task), and the worker id in the branch mode (`target.branch`: the worker being started, or the worker that pushes). Each run overwrites the file.
 - User questions: `<dir>/.supervisor/observations/question-<UTC timestamp>.md`, e.g. `question-20261020T091500Z.md`.
-- Every JSON result has `purpose`, `target` (the target fields as given), `observed_at` (ISO 8601 with offset), and `errors` (a list of strings, empty when every command ran), plus the facts of its purpose.
+- Every JSON result has `purpose`, `target` (the target fields as given; `kind` has the list `targets` instead), `observed_at` (ISO 8601 with offset), and `errors` (a list of strings, empty when every command ran), plus the facts of its purpose.
 
 ## Purposes
 
@@ -49,7 +49,7 @@ ls -d "<cwd>/.jj"
 Also check each ancestor of `<cwd>` for a `.jj` directory with `ls -d`; do not run jj. When `ls -d "<cwd>"` fails, skip the other commands for that directory.
 
 ```json
-{"purpose": "kind", "targets": [{"cwd": "/abs/dir", "exists": true, "kind": "git", "repo_root": "/abs/repo", "has_jj": false}]}
+{"purpose": "kind", "targets": [{"cwd": "/abs/dir", "exists": true, "kind": "git", "repo_root": "/abs/repo", "has_jj": false}], "observed_at": "2026-10-17T10:35:00+09:00", "errors": []}
 ```
 
 - `exists`: `ls -d "<cwd>"` succeeded. When `false`, `kind` and `repo_root` are `null` and `has_jj` is `false`.
