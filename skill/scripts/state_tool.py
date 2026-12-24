@@ -6,7 +6,7 @@ parse_project_report, plan_actions, roster, waits, manager_reconcile,
 guard_decision (bash_violations, path_violation), parse_follow_ups, new_pr_urls, follow_up_actions,
 parse_locations, default_locations, add_missing_locations, clone_url_parts,
 parse_herdr, default_herdr, add_missing_herdr, launch_argv, observe_hc, watch_messages,
-parse_frontmatter, set_props, new_note_text, parse_sections, parse_user_actions, ua_open, render_ua_block, render_ua_done,
+parse_frontmatter, set_props, new_note_text, parse_sections, parse_user_actions, ua_open, render_ua_block,
 apply_note_ops, parse_artifacts, render_artifact_line, artifacts_view, art_sha,
 join_view, split_view, note_props, user_transition, artifact_needs, note_values, journal_reflected, number_note_ops,
 proposal_titles.
@@ -2303,9 +2303,13 @@ def name_prefix(text):
     return values.get("name_prefix", "")
 
 
+def _claude_md_text(path):
+    return Path(path).read_text(encoding="utf-8") if os.path.exists(path) else ""
+
+
 def dir_name_prefix(supervisor_dir):
     claude_md = os.path.join(supervisor_dir, "CLAUDE.md")
-    return name_prefix(Path(claude_md).read_text(encoding="utf-8") if os.path.exists(claude_md) else "")
+    return name_prefix(_claude_md_text(claude_md))
 
 
 def own_terminals(terminals, prefix):
@@ -2888,10 +2892,6 @@ def _ua_tokens(ua):
     if ua.get("answer_required"):
         meta.append("answer")
     meta += [f"{key}={ua[key]}" for key in UA_META_KEYS if ua.get(key)]
-    if ua.get("done"):
-        meta.append(f"done={ua['done']}")
-        if ua.get("done_rev") is not None:
-            meta.append(f"r{ua['done_rev']}")
     return " ".join(meta)
 
 
@@ -2925,7 +2925,7 @@ def _ua_content(ua):
         for m in thread:
             lines += [""] + (_agent_lines(m["text"], m["at"]) if m["from"] == "agent" else _answer_lines(m["text"]))
         waiting = thread[-1]["from"] == "agent" if thread else ua["kind"] != "req"
-        if waiting and not ua.get("done"):
+        if waiting:
             lines += [""] + _option_lines(ua.get("options"), ua["kind"])
     return lines[:-1] if lines and not lines[-1] else lines
 
@@ -2938,11 +2938,6 @@ def render_ua_block(ua):
     """Lines of an open action: heading, metadata, a blank line, the quoted body and the `#### やりとり` thread."""
     content = _ua_content(ua)
     return [f"### {_ua_title(ua)}", "", f"<!-- sv {_ua_tokens(ua)} -->"] + ([""] + content if content else [])
-
-
-def render_ua_done(ua):
-    """Lines of an item of the 完了 callout."""
-    return [f"> - {_ua_title(ua)} <!-- sv {_ua_tokens(ua)} -->"] + _callout_lines(_ua_content(ua))
 
 
 def _ua_errors(ua):
@@ -4505,15 +4500,6 @@ def waits(state, now, hub_minutes=HUB_WAIT_MINUTES, review_minutes=REVIEW_WAIT_M
     return found
 
 
-def _row_value(row, *keys):
-    return next((row[k] for k in keys if k in row), None)
-
-
-def _row_is(row, flag):
-    keys = {"archived": ("isArchived", "archived"), "running": ("isRunning", "running")}[flag]
-    return bool(_row_value(row, *keys)) or row.get("status") == flag
-
-
 def _resumable_manager(manager):
     sid = manager.get("session_id")
     return manager.get("runtime") == "herdr" and isinstance(sid, str) and bool(UUID_RE.match(sid))
@@ -4538,10 +4524,10 @@ def manager_reconcile(manager, rows, events=None):
     decisions = []
     row = None
     for r in rows:
-        rid = _row_value(r, "sessionId", "session_id", "id")
-        archived = _row_is(r, "archived")
+        rid = r.get("session_id")
+        archived = r.get("archived")
         # Listed until archived, so its user action is resolved by observing the archive.
-        if _row_value(r, "startedBy", "started_by") in previous | {sid} - {None} and not archived:
+        if r.get("started_by") in previous | {sid} - {None} and not archived:
             decisions.append({"decision": "foreign_session", "session_id": rid})
         if rid in previous and not archived:
             decisions.append({"decision": "stale_previous", "session_id": rid})
@@ -4559,7 +4545,7 @@ def manager_reconcile(manager, rows, events=None):
         else:
             decisions.append({"decision": "missing", "session_id": sid})
         return decisions
-    if _row_is(row, "archived"):
+    if row.get("archived"):
         if manager.get("intended_state") == "terminated":
             decisions.append({"decision": "update", "observed_state": "terminated"})
         else:
@@ -4567,7 +4553,7 @@ def manager_reconcile(manager, rows, events=None):
         return decisions
     if manager.get("resumed_at"):
         decisions.append({"decision": "resumed", "session_id": sid})
-    running = _row_is(row, "running")
+    running = row.get("running")
     observed = "running" if running else "idle"
     if not running and events and events.get("pending_approval"):
         observed = "needs_input"
@@ -4650,7 +4636,7 @@ def vault_locations(supervisor_dir):
     template folder relative to it. Without `vault` the vault is <dir>/vault."""
     sup = os.path.abspath(supervisor_dir)
     claude_md = os.path.join(sup, "CLAUDE.md")
-    text = Path(claude_md).read_text(encoding="utf-8") if os.path.exists(claude_md) else ""
+    text = _claude_md_text(claude_md)
     values, errors = parse_locations(text)
     if errors:
         raise StateError(errors)
@@ -4672,17 +4658,13 @@ def notes_root(supervisor_dir):
     sup = os.path.abspath(supervisor_dir)
     vault = vault_locations(sup)[0]
     claude_md = os.path.join(sup, "CLAUDE.md")
-    values = parse_locations(Path(claude_md).read_text(encoding="utf-8") if os.path.exists(claude_md) else "")[0]
+    values = parse_locations(_claude_md_text(claude_md))[0]
     root = values.get("root", "")
     notes_dir = os.path.join(vault, root) if root else vault
     reference = _real(values["reference"]) if "reference" in values else None
     if reference and (_under(reference, sup) or _under(reference, notes_dir)):
         raise StateError(f"reference {reference} must be outside the supervisor directory {sup} and the notes folder {notes_dir}")
     return notes_dir, root, reference
-
-
-def _vault_path(state_path):
-    return notes_root(os.path.dirname(os.path.abspath(state_path)))[0]
 
 
 def _vault_index(state_path):
@@ -4899,7 +4881,7 @@ def parse_note_props(text):
 
 def _note_props_for(state_path):
     claude_md = os.path.join(os.path.dirname(os.path.abspath(state_path)), "CLAUDE.md")
-    props, errors = parse_note_props(Path(claude_md).read_text(encoding="utf-8") if os.path.exists(claude_md) else "")
+    props, errors = parse_note_props(_claude_md_text(claude_md))
     if errors:
         raise StateError(errors)
     return props
@@ -5484,7 +5466,7 @@ def _install_hooks(settings_path, settings, wanted, defaults=None):
 
 def _dir_locations(supervisor_dir):
     claude_md = os.path.join(supervisor_dir, "CLAUDE.md")
-    values, errors = parse_locations(Path(claude_md).read_text(encoding="utf-8") if os.path.exists(claude_md) else "")
+    values, errors = parse_locations(_claude_md_text(claude_md))
     if errors:
         raise StateError(errors)
     return values
@@ -5601,7 +5583,7 @@ def _read_follow_up_rules(claude_md):
 
 
 def cmd_validate_merge_ready(args):
-    rules, errors = parse_merge_ready(Path(args.claude_md).read_text(encoding="utf-8") if os.path.exists(args.claude_md) else "")
+    rules, errors = parse_merge_ready(_claude_md_text(args.claude_md))
     if errors:
         raise StateError(errors)
     print(f"ok: {len(rules)} repositories")
@@ -5685,7 +5667,7 @@ def _git_output(argv):
 def _locations_for(claude_md):
     """Resolved {key: (realpath, is_default)} and the supervisor directory, after the checks every prepare-dir mode shares."""
     sup = os.path.dirname(os.path.abspath(claude_md))
-    text = Path(claude_md).read_text(encoding="utf-8") if os.path.exists(claude_md) else ""
+    text = _claude_md_text(claude_md)
     values, errors = parse_locations(text)
     if errors:
         raise StateError(errors)
@@ -6016,19 +5998,6 @@ def brief_note_sections(state_path, state, ident):
     return parse_sections(parse_frontmatter(texts[uids[item["uid"]][0]])[1])
 
 
-def task_done_when(state_path, state, ident):
-    """The body of `## 完了条件` of the note of worker `ident`'s task, or None (a manager, a task without a uid, or a
-    note that is not in the vault)."""
-    worker = next((w for w in state.get("workers", []) if w.get("id") == ident), None)
-    task = next((t for t in state.get("tasks", []) if worker and t.get("id") == worker.get("task_id")), None)
-    if not (task and task.get("uid")):
-        return None
-    _, texts, uids = _vault_index(state_path)
-    if task["uid"] not in uids:
-        return None
-    return parse_sections(parse_frontmatter(texts[uids[task["uid"]][0]])[1]).get(DONE_WHEN_SECTION)
-
-
 def _cloud_config(text):
     cloud, errors = parse_cloud(text)
     if errors:
@@ -6043,7 +6012,7 @@ def _is_cloud_worker(state, ident):
 def cmd_launch_plan(args):
     state = _read_json(args.state)
     _require_v3(state, args.state)
-    text = Path(args.claude_md).read_text(encoding="utf-8") if os.path.exists(args.claude_md) else ""
+    text = _claude_md_text(args.claude_md)
     if _is_cloud_worker(state, args.worker) and not args.resume:
         return _launch_cloud(args, state, _cloud_config(text))
     herdr, errors = parse_herdr(text)
@@ -6067,7 +6036,7 @@ def cmd_launch_plan(args):
     figures = figures_dir(os.path.dirname(os.path.abspath(args.state)), args.worker)
     sections = brief_note_sections(args.state, state, args.worker)
     argv = launch_argv(state, args.worker, prompt, herdr, project_worker_parent(state, args.worker, _run_hc, prefix), figures,
-                       task_done_when(args.state, state, args.worker), prefix,
+                       sections.get(DONE_WHEN_SECTION), prefix,
                        {name: sections[name] for name in RELATED_SECTIONS if name in sections}, advisor)
     if args.run:
         if "--add-dir" in argv:
@@ -6083,7 +6052,7 @@ def _launch_cloud(args, state, cloud):
         raise StateError("--prompt-file is required")
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
     sections = brief_note_sections(args.state, state, args.worker)
-    argv = cloud_launch_argv(state, args.worker, prompt, cloud, task_done_when(args.state, state, args.worker),
+    argv = cloud_launch_argv(state, args.worker, prompt, cloud, sections.get(DONE_WHEN_SECTION),
                              {name: sections[name] for name in RELATED_SECTIONS if name in sections})
     cwd = _herdr_target(state, args.worker)[2]
     if not args.run:
@@ -6111,7 +6080,7 @@ def cmd_cloud_send(args):
 def cmd_worker_runtime(args):
     state = _read_json(args.state)
     _require_v3(state, args.state)
-    text = Path(args.claude_md).read_text(encoding="utf-8") if os.path.exists(args.claude_md) else ""
+    text = _claude_md_text(args.claude_md)
     _, texts, uids = _vault_index(args.state)
     notes = {uid: texts[paths[0]] for uid, paths in uids.items()}
     print(json.dumps(worker_runtime(state, notes, args.task, _cloud_config(text), args.cwd), ensure_ascii=False))
@@ -7216,7 +7185,7 @@ def cmd_attach(args):
     vault = vault_locations(sup)[0]
     if args.uid not in uids or re.search(r"[/\\]", args.uid) or args.uid in (".", ".."):
         raise StateError(f"no note with uid {args.uid!r} in {vault}")
-    text = Path(sup, "CLAUDE.md").read_text(encoding="utf-8") if Path(sup, "CLAUDE.md").exists() else ""
+    text = _claude_md_text(Path(sup, "CLAUDE.md"))
     root = notes_root(sup)[1]
     attachments = plugin_folder(vault, root, "attachments") or parse_locations(text)[0].get("attachments", ATTACHMENTS_DIR)
     explainers = None
