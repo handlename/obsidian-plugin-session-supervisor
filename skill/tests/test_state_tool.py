@@ -7982,6 +7982,26 @@ class PrStatusTest(unittest.TestCase):
         self.assertEqual(poll_status(state, {"20261111_090000": merged}, gh, {}),
                          [f"pr-status: T-0030 {PRW} state=merged review=none ci=none ready=no title=Fix x"])
 
+    def test_a_ci_start_is_sent_only_when_it_changes_ready(self):
+        state = self.env().load()
+
+        def sent(row, title="A", **now):
+            fields = {"n": 1, "g": 1, "kind": "pr", "url": PRW, "r": 1, "title": "A", "status": row}
+            notes = {uid: re.sub(r"sv-art .* -->", lambda _: f"sv-art {json.dumps(fields)} -->", text) for uid, text in PR_NOTE.items()}
+            pr = dict({"state": "OPEN", "isDraft": False, "reviewDecision": "REVIEW_REQUIRED", "mergeable": "MERGEABLE", "title": title}, **now)
+            return [m for m in st.pr_status_poll(state, notes, {PRW: pr}, {}, {}) if m.startswith("pr-status:")]
+        running, passed, failed = [check(None, "IN_PROGRESS")], [check("SUCCESS")], [check("FAILURE")]
+        waits = {"state": "open", "review": "review_required", "ci": "success", "ready": False}
+        self.assertEqual(sent(waits, statusCheckRollup=running), [])
+        self.assertEqual(sent(dict(waits, ci="failure"), statusCheckRollup=running), [])
+        self.assertEqual(len(sent(waits, statusCheckRollup=failed)), 1)
+        self.assertEqual(len(sent(dict(waits, ci="failure"), statusCheckRollup=passed)), 1)
+        self.assertEqual(len(sent(waits, title="B", statusCheckRollup=running)), 1)
+        self.assertEqual(len(sent(waits, reviewDecision="CHANGES_REQUESTED", statusCheckRollup=running)), 1)
+        self.assertEqual(len(sent(None, statusCheckRollup=running)), 1)
+        ready = dict(waits, review="approved", ready=True)
+        self.assertEqual(len(sent(ready, reviewDecision="APPROVED", statusCheckRollup=running)), 1)
+
     def test_the_end_of_a_pr_completes_its_follow_ups(self):
         env, uid, other = VaultEnv(self), "20261111_090000", PRW.replace("/42", "/43")
         env.add_task("T-0030", "w-0030", uid, groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2), {"n": 3, "kind": "pr", "url": PRW},

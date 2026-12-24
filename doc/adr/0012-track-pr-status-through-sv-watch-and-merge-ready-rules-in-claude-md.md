@@ -14,6 +14,8 @@ Amended by [30. Reply to PR review comments from facts without asking first](003
 
 Amended by [31. Show tasks that wait for someone else as waiting / external](0031-show-tasks-that-wait-for-someone-else-as-waiting-external.md)
 
+Amended by [36. Send no pr-status message when CI only starts](0036-send-no-pr-status-message-when-ci-only-starts.md)
+
 ## Context
 
 The user wants each `pr` row of a task's `## 成果物` to show the PR's review state, CI state, and merge status (Draft / Open / Closed / Merged), the note's `summary` to repeat it, a way to define per repository when a PR is ready to merge, and the task to move to `in progress` / `user` once its PRs are ready.
