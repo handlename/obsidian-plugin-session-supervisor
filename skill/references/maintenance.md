@@ -47,4 +47,4 @@ A dashboard or `## タスク` section from before external waits (6.20) has no k
 
 ## Moving from the desktop app to Herdr
 
-Moving a supervisor from the desktop app to Herdr needs no state migration: run `setup` again, start `sv` and `sv-watch` in Herdr (`<dir>/sv.sh start`, [setup.md](setup.md), Starting the supervisor), and leave the remaining desktop-app workers and managers to the user (6.4, section 7).
+Moving a supervisor from the desktop app to Herdr needs no state migration: run `setup` again and start `sv` and `sv-watch` in Herdr (`<dir>/sv.sh start`, [setup.md](setup.md), Starting the supervisor). The supervisor cannot take over workers and managers that still run in the app, and `commit` refuses a candidate that has one ([state-schema.md](state-schema.md), Removed forms): ask the user to finish or terminate them there, then record each as `intended_state: terminated` and `observed_state: terminated` (no `termination_consent` is needed), after verifying its result when its task still needs one.
