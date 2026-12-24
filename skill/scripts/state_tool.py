@@ -5939,6 +5939,19 @@ def cloud_send_argv(state, ident, message):
     return ["claude", "-p", "--cloud", sid, "--output-format", "json"]
 
 
+def send_argv(state, ident, message, prefix=""):
+    """The command that sends message to the session of a worker or manager; a cloud session reads it on stdin."""
+    _, session, _, _ = _herdr_target(state, ident)
+    if session.get("runtime") == "cloud":
+        return cloud_send_argv(state, ident, message)
+    if session.get("runtime") != "herdr" or not session.get("handle"):
+        raise StateError(f"{ident} has no session to send to")
+    if not message.strip():
+        raise StateError("the message is empty")
+    # After "--", so that a message starting with "-" is never read as an option.
+    return ["hc", "send", prefix + session["handle"], "--", message.rstrip("\n")]
+
+
 def resume_command(state, ident, herdr, prefix=""):
     """(cwd, argv) of the program that resumes the conversation of the herdr manager `ident`, without a prompt: after a
     Herdr restart its kept terminal holds only a shell (`hc keep`), and sv.sh runs this in that shell (launch-plan
@@ -6072,8 +6085,20 @@ def cmd_cloud_send(args):
     state = _read_json(args.state)
     _require_v3(state, args.state)
     message = Path(args.message_file).read_text(encoding="utf-8")
-    # On stdin, so that a message starting with "-" is never read as an option.
-    proc = subprocess.run(cloud_send_argv(state, args.worker, message), input=message, capture_output=True, text=True)
+    return _run_send(cloud_send_argv(state, args.worker, message), message)
+
+
+def cmd_send(args):
+    state = _read_json(args.state)
+    _require_v3(state, args.state)
+    message = Path(args.message_file).read_text(encoding="utf-8")
+    prefix = dir_name_prefix(os.path.dirname(os.path.abspath(args.state)))
+    return _run_send(send_argv(state, args.id, message, prefix), message)
+
+
+def _run_send(argv, message):
+    # On stdin for a cloud session, so that a message starting with "-" is never read as an option; hc reads no stdin.
+    proc = subprocess.run(argv, input=message, capture_output=True, text=True)
     print((proc.stdout or proc.stderr).strip())
     return proc.returncode
 
@@ -7411,6 +7436,12 @@ def build_parser():
     p.add_argument("--task", required=True)
     p.add_argument("--cwd", help="the repository the worker works in: cloud needs its origin on github.com")
     p.set_defaults(func=cmd_worker_runtime)
+
+    p = sub.add_parser("send", help="send the text of a file to the session of a worker (w-NNNN) or manager (p-NNNN)")
+    p.add_argument("--state", required=True)
+    p.add_argument("--id", required=True)
+    p.add_argument("--message-file", required=True)
+    p.set_defaults(func=cmd_send)
 
     p = sub.add_parser("cloud-send", help="queue a message into the cloud session of a cloud worker")
     p.add_argument("--state", required=True)

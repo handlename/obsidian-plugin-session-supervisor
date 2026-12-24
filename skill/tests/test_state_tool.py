@@ -9442,3 +9442,42 @@ class CloudWorkerTest(unittest.TestCase):
         w["session_id"] = "session_01abc"
         self.assertEqual(st.cloud_send_argv(state, "w-0030", "hi"),
                          ["claude", "-p", "--cloud", "session_01abc", "--output-format", "json"])
+        self.assertEqual(st.send_argv(state, "w-0030", "hi"), st.cloud_send_argv(state, "w-0030", "hi"))
+
+
+class SendTest(unittest.TestCase):
+    TEXT = "--force\n`x` $(y) 'z'\n"
+
+    def test_argv_of_a_worker_and_a_manager(self):
+        state = fixture_state()
+        herdr_worker(state)
+        self.assertEqual(st.send_argv(state, "w-0030", self.TEXT, "work-"),
+                         ["hc", "send", "work-w-0030", "--", "--force\n`x` $(y) 'z'"])
+        manager = {"runtime": "herdr", "handle": "p-0001"}
+        state["projects"] = [{"id": "P-0001", "manager": manager}]
+        self.assertEqual(st.send_argv(state, "p-0001", "hi")[2], "p-0001")
+        for ident, text, runtime in (("w-9999", "hi", "herdr"), ("p-0001", " \n", "herdr"), ("p-0001", "hi", None)):
+            with self.subTest(ident=ident, text=text, runtime=runtime):
+                manager["runtime"] = runtime
+                with self.assertRaises(st.StateError):
+                    st.send_argv(state, ident, text)
+
+    def test_cli_sends_the_file_and_passes_the_exit_code_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = fixture_state()
+            herdr_worker(state)
+            Path(d, "state.json").write_text(json.dumps(state), encoding="utf-8")
+            Path(d, "CLAUDE.md").write_text("## Locations\n- name_prefix: work-\n", encoding="utf-8")
+            Path(d, "m.md").write_text(self.TEXT, encoding="utf-8")
+            Path(d, "hc").write_text('#!/bin/sh\nprintf "%s|" "$@"\nexit 3\n', encoding="utf-8")
+            Path(d, "hc").chmod(0o755)
+            proc = subprocess.run([sys.executable, str(SCRIPT), "send", "--state", f"{d}/state.json", "--id", "w-0030",
+                                   "--message-file", f"{d}/m.md"], capture_output=True, text=True, cwd=d,
+                                  env=dict(os.environ, PATH=f"{d}{os.pathsep}{os.environ['PATH']}"))
+            self.assertEqual((proc.returncode, proc.stdout), (3, "send|work-w-0030|--|--force\n`x` $(y) 'z'|\n"), proc.stderr)
+
+    def test_the_chat_session_may_not_send(self):
+        command = "python3 ../.supervisor/state_tool.py send --state ../state.json --id w-0001 --message-file m.md"
+        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/sup/chat"}
+        self.assertIsNotNone(st.guard_decision(data, "/sup/chat", {}, role="chat"))
+        self.assertIsNone(st.guard_decision(dict(data, cwd="/sup"), "/sup", {}))
