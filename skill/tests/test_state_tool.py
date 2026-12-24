@@ -7198,7 +7198,7 @@ class FakeGh(FakeHc):
         super().__init__(**kw)
         self.comments, self.writers, self.missing, self.more_checks = comments or {}, set(writers), missing, more_checks
         self.pr = pr or {"state": state, "isDraft": False, "reviewDecision": None, "mergeable": "MERGEABLE",
-                         "statusCheckRollup": []}
+                         "author": {"__typename": "User", "login": "me"}, "statusCheckRollup": []}
         self.permission_error = None
 
     def node(self):
@@ -7229,8 +7229,13 @@ class FakeGh(FakeHc):
         return subprocess.CompletedProcess(argv, 0, ("write" if path.split("/")[-2] in self.writers else "read") + "\n", "")
 
 
-def poll_comments(view, gh, memo):
-    return st.pr_comment_poll(view, st.fetch_prs(gh, [u for _, u, _ in st.pr_comment_targets(view)]), gh, memo)
+PR_NOTE = {"20261111_090000": f'---\nid: T-0030\n---\n\n## 成果物\n\n- [pr org/repo-a#42]({PRW}) '
+                              + '<!-- sv-art {"n":1,"g":1,"kind":"pr","url":"' + PRW + '","r":1} --> ^sv-art-1\n'}
+
+
+def poll_comments(state, gh, memo):
+    prs = st.fetch_prs(gh, [row["url"] for _, row in st.pr_status_rows(state, PR_NOTE)])
+    return st.pr_comment_poll(state, PR_NOTE, prs, gh, memo)
 
 
 def poll_status(state, notes, gh, memo):
@@ -7266,6 +7271,20 @@ class FetchPrsTest(unittest.TestCase):
         gh = FakeGh(pr={"state": "OPEN", "statusCheckRollup": [check("SUCCESS")]}, more_checks=[check("SUCCESS"), check("FAILURE")])
         self.assertEqual(st.pr_status(st.fetch_prs(gh, [PRW])[PRW], st.MERGE_READY_DEFAULT)["ci"], "failure")
 
+    def test_a_null_field_or_a_bad_check_answer_skips_only_that_pr(self):
+        urls = self.urls(2)
+        for field in ("reviews", "comments", "commits"):
+            gh = FakeGh()
+            good, nodes = gh.node(), []
+            gh.node = lambda: nodes.append(1) or (dict(good, **{field: None}) if len(nodes) == 1 else good)
+            with self.subTest(field), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(list(st.fetch_prs(gh, urls)), [urls[1]])
+                self.assertIn(urls[0], err.getvalue())
+        gh = FakeGh(more_checks=[])
+        run = lambda argv: subprocess.CompletedProcess(argv, 0, "", "") if argv[1:3] == ["pr", "view"] else gh(argv)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(st.fetch_prs(run, urls), {})
+
     def test_an_unsubmitted_review_and_a_deleted_author(self):
         node = FakeGh({"review": [gh_comment(1, "me", "draft")], "issue": [gh_comment(2, "rev", "x")]}).node()
         node["reviews"]["nodes"][0]["submittedAt"] = None
@@ -7278,10 +7297,8 @@ class FetchPrsTest(unittest.TestCase):
 class PrCommentWatchTest(unittest.TestCase):
     """PR comment watch (references/queues-batches-prs.md 6.17)."""
 
-    def view(self, seen=None, watch=True):
-        task = {"id": "T-0030", "artifacts": [{"kind": "pr", "url": PRW}]}
-        if watch:
-            task["pr_comment_watch"] = {"action": "AA-0005", "at": NOW}
+    def view(self, seen=None, **fields):
+        task = dict({"id": "T-0030", "uid": "20261111_090000"}, **fields)
         if seen is not None:
             task["pr_comments_seen"] = {PRW: seen}
         return {"tasks": [task]}
@@ -7321,10 +7338,27 @@ class PrCommentWatchTest(unittest.TestCase):
         self.assertEqual(poll_comments(self.view(seen=at(20)), gh, {}),
                          [f"pr-comments: T-0030 {PRW} own=inline:5 others=- seen={at(30)}"])
 
-    def test_poll_only_watched_tasks(self):
+    def test_every_pr_of_the_user_is_watched_until_the_user_stops_it(self):
         gh = FakeGh({"inline": [gh_comment(1, "me", "x")]})
-        self.assertEqual(poll_comments(self.view(watch=False), gh, {}), [])
-        self.assertEqual(gh.calls, [])
+        told = [f"pr-comments: T-0030 {PRW} own=inline:1 others=- seen={at(1)}"]
+        hold = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
+        cases = [({}, told), ({"pr_comment_watch": {"action": "AA-0005", "at": NOW}}, told), ({"pr_comment_watch": False}, []),
+                 ({"user_hold": hold}, []), ({"cancel": {"at": NOW, "reason": "x"}}, [])]
+        for fields, expected in cases:
+            with self.subTest(fields=fields):
+                self.assertEqual(poll_comments(self.view(**fields), gh, {}), expected)
+        for author, expected in (({"__typename": "User", "login": "rev"}, []), (None, []), ({"__typename": "Bot", "login": "claude"}, told)):
+            with self.subTest(author=author):
+                gh.pr["author"] = author
+                self.assertEqual(poll_comments(self.view(), gh, {}), expected)
+
+    def test_a_pr_of_two_tasks_is_told_to_the_first_one_not_on_hold(self):
+        gh = FakeGh({"inline": [gh_comment(1, "me", "x")]})
+        first, second = self.view()["tasks"][0], dict(self.view()["tasks"][0], id="T-0031")
+        tasks = lambda: [m.split()[1] for m in poll_comments({"tasks": [first, second]}, gh, {})]
+        self.assertEqual(tasks(), ["T-0030"])
+        first["artifacts_quarantine"] = {"at": NOW}
+        self.assertEqual(tasks(), ["T-0031"])
 
     def test_seen_in_state_prevents_sending_the_same_comment_twice(self):
         gh = FakeGh({"inline": [gh_comment(1, "me", "x")], "review": [gh_comment(5, "rev", "why?")]})
@@ -7347,31 +7381,32 @@ class PrCommentWatchTest(unittest.TestCase):
             self.assertEqual(poll_comments(self.view(), gh, memo), [])
         gh.permission_error = None
         self.assertEqual(poll_comments(self.view(), gh, memo), [f"pr-comments: T-0030 {PRW} own=- others=issue:1 seen={at(1)}"])
-        gh.permission_error = "gh: Not Found (HTTP 404)"
+        gh.comments["issue"].append(gh_comment(2, "me", "y"))
+        for refused in ("gh: Not Found (HTTP 404)", "gh: Resource not accessible by personal access token (HTTP 403)"):
+            gh.permission_error = refused
+            self.assertEqual(poll_comments(self.view(), gh, {}), [f"pr-comments: T-0030 {PRW} own=issue:2 others=- seen={at(2)}"])
+
+    def test_the_ids_of_an_earlier_version_do_not_break_the_memo(self):
+        gh, memo = FakeGh({"issue": [gh_comment(1, "me", "x")]}), {}
+        self.assertEqual(poll_comments(self.view(seen={"issue": 1}), gh, memo), [])
+        self.assertEqual(poll_comments(self.view(seen=at(1)), gh, memo), [])
+
+    def test_a_closed_pr_is_not_answered(self):
+        gh = FakeGh({"inline": [gh_comment(1, "me", "x")]}, state="MERGED")
         self.assertEqual(poll_comments(self.view(), gh, {}), [])
 
-    def test_closed_pr_is_told_once(self):
-        gh = FakeGh(state="CLOSED")
-        memo = {}
-        self.assertEqual(poll_comments(self.view(), gh, memo), [f"pr-comments: T-0030 {PRW} closed"])
-        self.assertEqual(poll_comments(self.view(), gh, memo), [])
-
     def test_validate_watch_and_seen(self):
-        task = {"id": "T-0030", "pr_comment_watch": {"action": "AA-0005", "at": NOW},
-                "pr_comments_seen": {PRW: at(3)}, "agent_actions": [{"id": "AA-0005"}]}
-        self.assertEqual(st._pr_comment_watch_errors(task), [])
-        task["agent_actions"] = []
-        self.assertIn("not an open agent action", st._pr_comment_watch_errors(task)[0])
-        for bad in ({"pr_comment_watch": {"action": "UA-0005", "at": NOW}}, {"pr_comments_seen": {PRW: {"push": 1}}},
+        for watch in (None, False, {"action": "AA-0005", "at": NOW}):
+            self.assertEqual(st._pr_comment_watch_errors({"id": "T-0030", "pr_comment_watch": watch, "pr_comments_seen": {PRW: at(3)}}), [])
+        for bad in ({"pr_comment_watch": True}, {"pr_comments_seen": {PRW: {"push": 1}}},
                     {"pr_comments_seen": {"https://x/y": {"inline": 1}}}, {"pr_comments_seen": {PRW: {"inline": -1}}}, {"pr_comments_seen": {PRW: "yesterday"}}):
             with self.subTest(bad=bad):
                 self.assertTrue(st._pr_comment_watch_errors(dict({"id": "T-0030"}, **bad)))
 
     def test_tick_polls_at_most_every_interval(self):
         env = VaultEnv(self)
-        task = env.add_task("T-0030", "w-0030", "20261111_090000", uas=[ua(5, "PR のレビューコメントに自動対応して", kind="req")],
-                            groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2), {"n": 3, "kind": "pr", "url": PRW}]])
-        task["pr_comment_watch"] = {"action": "AA-0005", "at": NOW}
+        env.add_task("T-0030", "w-0030", "20261111_090000",
+                     groups=[[dict(BRANCH_A, n=1), dict(COMMIT_A, n=2), {"n": 3, "kind": "pr", "url": PRW}]])
         env.save()
         self.assertEqual(st.validate(st._load_view(str(env.state_path))), [])
         gh = FakeGh({"issue": [gh_comment(4, "me", "please rename")]})

@@ -10,6 +10,8 @@ Amended by [15. Show the PR title on pr rows](0015-show-the-pr-title-on-pr-rows.
 
 Amended by [23. Fix CI failures of tracked PRs without asking first](0023-fix-ci-failures-of-tracked-prs-without-asking-first.md)
 
+Amended by [30. Reply to PR review comments from facts without asking first](0030-reply-to-pr-review-comments-from-facts-without-asking-first.md)
+
 Amended by [31. Show tasks that wait for someone else as waiting / external](0031-show-tasks-that-wait-for-someone-else-as-waiting-external.md)
 
 ## Context

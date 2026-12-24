@@ -83,7 +83,7 @@ WORKER_MARK = "<sub>🤖 by session-supervisor worker</sub>"
 # through its review: each reply on a line makes a review of its own, so the last reviews hold the last comments.
 PR_BATCH = 20
 PR_FRAGMENT = """fragment pr on PullRequest {
- title state isDraft reviewDecision mergeable headRefOid baseRefName
+ title state isDraft author { __typename login } reviewDecision mergeable headRefOid baseRefName
  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename
   ... on CheckRun { status conclusion startedAt completedAt } ... on StatusContext { context state createdAt } } } } } } }
  comments(last: 100) { nodes { fullDatabaseId publishedAt body author { __typename login } } }
@@ -1102,13 +1102,9 @@ def _shape_errors(state):
 
 def _pr_comment_watch_errors(task):
     errors, prefix = [], f"task {task['id']}"
-    watch = task.get("pr_comment_watch")
-    if watch is not None:
-        if not (_fields_ok(watch, ("action", "at")) and watch["action"].startswith("AA-") and UA_ID_RE.match(watch["action"])):
-            errors.append(f"{prefix}: pr_comment_watch must be null or {{action: AA-NNNN, at}}")
-        elif "agent_actions" in task and watch["action"] not in {aa["id"] for aa in task["agent_actions"]}:
-            errors.append(f"{prefix}: pr_comment_watch.action {watch['action']} is not an open agent action of the task; "
-                          "remove pr_comment_watch in the candidate that completes it")
+    # An object, written by earlier versions that watched only on request, counts as absent.
+    if task.get("pr_comment_watch") not in (None, False) and not isinstance(task["pr_comment_watch"], dict):
+        errors.append(f"{prefix}: pr_comment_watch must be false or absent")
     seen = task.get("pr_comments_seen")
     if seen is not None and not (isinstance(seen, dict) and all(
             PR_URL_RE.match(url) and _pr_seen_ok(mark) for url, mark in seen.items())):
@@ -6599,26 +6595,19 @@ def fetch_prs(runner, urls):
                 if not data.get(f"p{i}"):
                     print(f"warning: {url}: {error}", file=sys.stderr)
                     continue
-                pr = _pr_from_graphql(data[f"p{i}"])
-                if pr["more_checks"]:
-                    more = runner(["gh", "pr", "view", url, "--json", "statusCheckRollup"])
-                    if more.returncode != 0:
-                        print(f"warning: gh pr view {url}: {(more.stderr or more.stdout).strip()}", file=sys.stderr)
-                        continue
-                    pr["statusCheckRollup"] = json.loads(more.stdout)["statusCheckRollup"]
-                prs[url] = dict(pr, viewer=data["viewer"]["login"])
+                try:
+                    pr = dict(_pr_from_graphql(data[f"p{i}"]), viewer=data["viewer"]["login"])
+                    if pr["more_checks"]:
+                        more = runner(["gh", "pr", "view", url, "--json", "statusCheckRollup"])
+                        if more.returncode != 0:
+                            raise ValueError(f"gh pr view: {(more.stderr or more.stdout).strip()}")
+                        pr["statusCheckRollup"] = json.loads(more.stdout)["statusCheckRollup"]
+                except (KeyError, TypeError, AttributeError, ValueError) as e:
+                    # GitHub may answer null for almost any field; one such PR must not stop the others or sv-watch.
+                    print(f"warning: {url}: unreadable answer: {e!r}", file=sys.stderr)
+                    continue
+                prs[url] = pr
     return prs
-
-
-def pr_comment_targets(view):
-    """(task id, pr url, seen) for each pr artifact of a task with pr_comment_watch (references/queues-batches-prs.md 6.17)."""
-    out = []
-    for task in view.get("tasks", []):
-        if not task.get("pr_comment_watch"):
-            continue
-        seen = task.get("pr_comments_seen") or {}
-        out += [(task["id"], url, seen.get(url)) for url in _pr_urls(task) if PR_URL_RE.match(url)]
-    return out
 
 
 def classify_pr_comment(comment, login, can_write):
@@ -6634,7 +6623,7 @@ def classify_pr_comment(comment, login, can_write):
 
 
 def pr_comment_message(task_id, url, comments, seen, login, can_write):
-    """(message or None, new seen) for one watched PR. seen is the publication time of the last comment handed over (ids
+    """(message or None, new seen) for one PR. seen is the publication time of the last comment handed over (ids
     do not work: a review comment gets its id when it is drafted, possibly before comments published earlier), or the
     highest id per kind of earlier versions; the new seen covers the left-out comments too."""
     if isinstance(seen, dict):
@@ -6663,32 +6652,35 @@ def _can_write(runner, url, name, perms):
     if (host, path) not in perms:
         proc = runner(["gh", "api", "--hostname", host, path, "--jq", ".permission"])
         error = (proc.stderr or proc.stdout).strip()
-        if proc.returncode != 0 and "HTTP 404" not in error and "Must have push access" not in error:
+        refused = "HTTP 404" in error or "HTTP 403" in error and "rate limit" not in error.lower()
+        if proc.returncode != 0 and not refused:
             raise StateError(f"gh api {path}: {error}")
         perms[host, path] = proc.stdout.strip() if proc.returncode == 0 else "none"
     return perms[host, path] in ("admin", "maintain", "write")
 
 
-def pr_comment_poll(view, prs, runner, memo):
-    """Messages for sv about the watched PRs of prs (fetch_prs): new comments (pr-comments: ... own= others= seen=) and,
-    once per PR, one that is no longer open (pr-comments: T-xxxx <url> closed). memo keeps the write permissions and what
-    was already sent, so a comment is sent once until sv records it in pr_comments_seen."""
+def pr_comment_poll(state, notes, prs, runner, memo):
+    """`pr-comments:` messages for sv about the new comments on the open PRs of prs (fetch_prs) that the user opened, for
+    the first task not on hold when several name the PR, unless its pr_comment_watch is false (references/
+    queues-batches-prs.md 6.17). memo keeps the write permissions and what was already sent, so a comment is sent once
+    until sv records it in pr_comments_seen."""
     perms, sent = memo.setdefault("perms", {}), memo.setdefault("pr_seen", {})
-    closed, messages = memo.setdefault("pr_closed", set()), []
-    for task_id, url, seen in pr_comment_targets(view):
+    read, messages = set(), []
+    for task, row in pr_status_rows(state, notes):
+        url = row["url"]
         pr = prs.get(url)
-        if pr is None:
+        if pr is None or pr["state"] != "OPEN" or _pr_on_hold(task) or url in read:
             continue
-        if pr["state"] != "OPEN":
-            if url not in closed:
-                closed.add(url)
-                messages.append(f"pr-comments: {task_id} {url} closed")
+        read.add(url)
+        # A PR a cloud session opened may belong to a bot; its worker knows whether it is its own.
+        author = pr.get("author") or {}
+        if author.get("login") != pr["viewer"] and author.get("__typename") != "Bot" or task.get("pr_comment_watch") is False:
             continue
-        last = sent.get(url)
-        if last and (not isinstance(seen, str) or last > seen):
+        seen, last = (task.get("pr_comments_seen") or {}).get(url), sent.get(url)
+        if isinstance(last, str) and (not isinstance(seen, str) or last > seen):
             seen = last
         try:
-            message, sent[url] = pr_comment_message(task_id, url, pr["comments"], seen, pr["viewer"],
+            message, sent[url] = pr_comment_message(task["id"], url, pr["comments"], seen, pr["viewer"],
                                                     lambda name: _can_write(runner, url, name, perms))
         except StateError as e:
             print(f"warning: {url}: {e}", file=sys.stderr)
@@ -6755,6 +6747,10 @@ def pr_conflict_message(task, url, pr):
     return f"pr-conflict: {task['id']} {url} head={rec['head']} base={rec['base']}"
 
 
+def _pr_on_hold(task):
+    return bool(task.get("user_hold") or task.get("artifacts_quarantine") or task.get("cancel"))
+
+
 def pr_status_rows(state, notes):
     """(task, pr row) for each pr row of the live tasks to read: a merged or closed row that has its title is not read
     again."""
@@ -6781,7 +6777,7 @@ def pr_status_poll(state, notes, prs, memo, rules):
         if (status, title) != (row.get("status"), row.get("title")) and sent.get(url) != pair:
             sent[url] = pair
             messages.append(pr_status_message(task["id"], url, status, title))
-        if task.get("user_hold") or task.get("artifacts_quarantine") or task.get("cancel") or url in problem_read:
+        if _pr_on_hold(task) or url in problem_read:
             continue
         problem_read.add(url)
         # GitHub runs no pull_request workflow on a conflicting PR, so its CI is handled after the conflict.
@@ -6856,7 +6852,7 @@ def rename_tabs(state, runner, prefix=""):
 
 
 def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.monotonic):
-    """One tick of watch-vault: scan notes, read hc, send the messages, poll the watched PRs (at most every
+    """One tick of watch-vault: scan notes, read hc, send the messages, read the tracked PRs (at most every
     pr_interval seconds), name the Herdr tabs of kept sessions. Writes nothing of the supervisor. Returns the messages
     sent."""
     state = _read_json(state_path)
@@ -6872,10 +6868,8 @@ def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.mon
         memo["pr_at"] = clock()
         notes = _notes_by_uid(texts, uids)
         try:
-            view = join_view(state, notes)
-            prs = fetch_prs(runner, [row["url"] for _, row in pr_status_rows(state, notes)]
-                            + [url for _, url, _ in pr_comment_targets(view)])
-            messages += pr_comment_poll(view, prs, runner, memo)
+            prs = fetch_prs(runner, [row["url"] for _, row in pr_status_rows(state, notes)])
+            messages += pr_comment_poll(state, notes, prs, runner, memo)
             messages += pr_status_poll(state, notes, prs, memo, _read_merge_ready_rules(state_path))
         except (StateError, ValueError, OSError) as e:
             print(f"warning: {e}", file=sys.stderr)
