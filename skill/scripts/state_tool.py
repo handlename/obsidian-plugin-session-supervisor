@@ -95,10 +95,14 @@ MERGE_READY_HEADING = "## Merge-ready"
 MERGE_READY_VALUES = {"review": ("approved", "required", "any"), "ci": ("success", "any")}
 MERGE_READY_DEFAULT = {"review": "required", "ci": "success"}
 
-NOTE_STATUSES = ("backlog", "in progress", "pending", "done", "archived")
+NOTE_STATUSES = ("backlog", "in progress", "waiting", "pending", "done", "archived")
 ASSIGNEES = ("user", "agent")
+# A task note alone may also be assigned to someone who is neither the user nor an agent (external_wait).
+NOTE_ASSIGNEES = ASSIGNEES + ("external",)
+EXTERNAL_PAIR = ("waiting", "external")
+REVIEW_WAIT_TEXT = {"ja": "PR のレビュー: {labels}", "en": "Review of {labels}"}
 NOTE_KEYS = ("uid", "title", "para", "aliases", "created_at", "archived_at", "tags", "start_date", "due_date",
-             "pending_until", "completed_at", "status", "assignee", "summary", "subtasks", "task_id", "project_id", "parent", "proposed_by",
+             "pending_until", "completed_at", "status", "assignee", "waiting_for", "summary", "subtasks", "task_id", "project_id", "parent", "proposed_by",
              "follows")
 NOTE_RAW_KEYS = ("created_at", "archived_at")
 NOTE_SUMMARY_MAX = 80
@@ -129,7 +133,8 @@ DOC_SKIP_SECTIONS = (UA_SECTION, ART_SECTION, LOG_SECTION, "タスク", "保留�
 # A project note must stay unchanged this long before its edit is reported, so the manager never reads a half-written note.
 PROJECT_EDIT_SETTLE = 60  # also holds back a running task's request (row 27)
 NOTE_MOVED_KEYS = {
-    "tasks": ("title", "request", "status", "user_actions", "agent_actions", "artifacts", "subtasks", "done_when"),
+    "tasks": ("title", "request", "status", "user_actions", "agent_actions", "artifacts", "subtasks", "done_when",
+              "review_prs"),
     "projects": ("name", "context_doc_url", "overview", "user_actions"),
     "history": ("title", "request", "artifacts"),
 }
@@ -729,6 +734,21 @@ def _awaiting_review(task):
     waits for the user's confirmation through the batch's review task."""
     actions = task.get("user_actions", [])
     return bool(task.get("batch") and actions) and all(ua.get("detector") == "task_done" for ua in actions)
+
+
+def external_wait(task, workers_by_id):
+    """What a task of the view waits for from someone other than the user and the agents, or None: the recorded
+    external_wait while no worker is at work, or the review of its open PRs (review_prs) when nothing else is open but
+    the completion ask or an action that ends with the PR (references/queues-batches-prs.md 6.20)."""
+    if derive_status(task, workers_by_id) != "needs_user":
+        return None
+    if task.get("external_wait"):
+        return note_summary(task["external_wait"]["for"])
+    labels, actions = task.get("review_prs"), task.get("user_actions", [])
+    if (not labels or _awaiting_review(task) or any(ua.get("detector") not in ("task_done", "pr_closed") for ua in actions)
+            or derive_status(dict(task, user_actions=[]), workers_by_id) != "done"):
+        return None
+    return note_summary(REVIEW_WAIT_TEXT[note_lang(task.get("request"))].format(labels=", ".join(labels)))
 
 
 def _batch_errors(state):
@@ -1759,6 +1779,19 @@ def _sync_completion_actions(state, now):
             next_num += 1
 
 
+def _end_external_waits(current, state):
+    """A user action added while a task waits for someone else is the user's turn: it ends the recorded wait. The
+    completion ask and an action that ends with a PR do not."""
+    before = {t["id"]: t for t in current["tasks"]}
+    for task in state["tasks"]:
+        old = before.get(task["id"], {})
+        if not task.get("external_wait") or old.get("external_wait") != task["external_wait"]:
+            continue
+        known = {ua["id"] for ua in old.get("user_actions", [])}
+        if any(ua["id"] not in known and ua.get("detector") not in ("task_done", "pr_closed") for ua in task.get("user_actions", [])):
+            del task["external_wait"]
+
+
 def next_state(current, candidate, now):
     """Return the state to write for `candidate`, or raise StateError."""
     if not isinstance(candidate, dict) or candidate.get("rev") != current.get("rev"):
@@ -1778,6 +1811,7 @@ def next_state(current, candidate, now):
 
     _sync_waiting_start_actions(current, state, now)
     _sync_completion_actions(state, now)
+    _end_external_waits(current, state)
     errors = _batch_review_errors(current, state)
     if errors:
         raise StateError(errors)
@@ -1917,6 +1951,7 @@ def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
         after = f" | after {t['after']}" if t.get("after") else ""
         after += f" | batch {t['batch']}" if t.get("batch") else ""
         after += f" | confirms {', '.join(t['confirms'])}" if t.get("confirms") else ""
+        after += f" | external wait: {t['external_wait'].get('for')}" if isinstance(t.get("external_wait"), dict) else ""
         task_lines.append(f"- {project}{t.get('id')} [{t.get('status')}] {t.get('title')} | next: {t.get('next_action')}{after} | workers: {ws}")
     lines += task_lines or ["- (none)"]
     text = "\n".join(lines)
@@ -3677,6 +3712,19 @@ def _request_text(section):
     return "\n".join(_unquote(quoted)).strip("\n")
 
 
+def _review_prs(items):
+    """The labels of the open PRs of `## 成果物` rows that wait for a review, or [] while another open PR is a draft or
+    has changes requested: that one is the user's or the agent's to move on."""
+    prs = [(i, i.get("status") or {}) for i in items if i["kind"] == "pr"]
+    live = [(i, s) for i, s in prs if s.get("state") in ("draft", "open")]
+    if any(s["state"] == "draft" or s.get("review") == "changes_requested" for _, s in live):
+        return []
+    # Without a required review, an open PR whose CI passed is still not ready only under a `review: approved` rule
+    # (or with a conflict, which a worker takes up at once).
+    return [_art_text(i).removeprefix("pr ") for i, s in live if s.get("review") == "review_required"
+            or (s.get("review") == "none" and s.get("ready") is False and s.get("ci") in ("success", "none"))]
+
+
 def _held_action(task, wid):
     """The v1 read-the-result action a held worker stands for, so the v1 held-worker invariants keep working."""
     return {"id": f"{HELD_UA_PREFIX}{wid}", "description": f"{READ_ACTION_PREFIX}{wid} (held)", "since": task.get("created_at")}
@@ -3721,6 +3769,7 @@ def join_view(state, notes):
                     agent_actions=_view_agent_actions(sections.get(UA_SECTION)),
                     subtasks=[st for st in parse_subtasks(sections.get(ST_SECTION)) if st["id"]],
                     done_when=(sections.get(DONE_WHEN_SECTION) or "").strip(),
+                    review_prs=_review_prs(i for i in items if i["n"] >= (task.get("art_from") or 1)),
                     last_artifact_number=max([i["n"] for i in items] + [task.get("last_artifact_number", 0)]))
         task["status"] = derive_status(task, workers_by_id)
         if isinstance(task.get("proposal"), dict):
@@ -3804,7 +3853,7 @@ def _runtime_shape_errors(prefix, item):
     hold = item.get("user_hold")
     if hold is not None and not (isinstance(hold, dict) and _str(hold.get("at")) and hold.get("reason") in HOLD_REASONS):
         errors.append(f"{prefix}: user_hold must be {{at, status, assignee, reason}} with reason in {list(HOLD_REASONS)}")
-    for key, fields in (("confirmed", ("at",)), ("artifacts_quarantine", ("at", "ua")), ("done_proposed", ("at", "summary"))):
+    for key, fields in (("confirmed", ("at",)), ("external_wait", ("at", "for")), ("artifacts_quarantine", ("at", "ua")), ("done_proposed", ("at", "summary"))):
         if item.get(key) is not None and not _fields_ok(item[key], fields):
             errors.append(f"{prefix}: {key} must be {{{', '.join(fields)}}} with non-empty strings")
     if "art_from" in item and not (_nonneg_int(item["art_from"]) and item["art_from"] >= 1):
@@ -3879,6 +3928,8 @@ def note_props(kind, item, workers_by_id):
     # only for its confirmation is done/agent: the user confirms it with the batch's review task (references/queues-batches-prs.md 6.16).
     if status == "done":
         return ("done", "user")
+    if external_wait(item, workers_by_id):
+        return EXTERNAL_PAIR
     if _awaiting_review(item):
         return ("done", "agent")
     return ("in progress", "user") if status == "needs_user" else ("in progress", "agent")
@@ -3924,9 +3975,14 @@ def user_transition(seen, cur, ctx):
             return result("none", 2, None)
         return result("pickup", 1, cur) if cur.get("status") == "backlog" else result("invalid", 3, None)
     pair = ((cur or {}).get("status"), (cur or {}).get("assignee"))
-    if (cur is None or ctx.get("duplicate") or pair[0] not in NOTE_STATUSES or pair[1] not in ASSIGNEES
-            or pair == ("pending", "agent")):
+    task = ctx.get("kind") == "task"
+    if (cur is None or ctx.get("duplicate") or pair[0] not in NOTE_STATUSES or pair[1] not in NOTE_ASSIGNEES
+            or pair in (("pending", "agent"), ("waiting", "agent")) or (not task and "waiting" in pair)
+            or (pair[1] == "external" and (not task or pair[0] not in ("waiting", "done", "archived")))):
         return result("invalid", 4, seen)
+    if pair == ("done", "external"):
+        # The card was dragged to done on the kanban of external waits.
+        pair = ("done", "user")
     prev = (seen.get("status"), seen.get("assignee"))
     art_changed = cur.get("art_sha") != seen.get("art_sha")
     # A project-note edit left out of another event's ack is reported by the next scan.
@@ -3942,7 +3998,6 @@ def user_transition(seen, cur, ctx):
         # A checkbox or sub-item edit alone never needs handling: answers are read on resume.
         return result("none", 10 if pair == ("in progress", "user") and ctx.get("open_ua") else 0, cur)
     ack = dict(doc_kept, art_sha=seen.get("art_sha")) if art_changed else doc_kept
-    task = ctx.get("kind") == "task"
     if prev[0] == "archived":
         return result("invalid", 19, seen)
     if pair[0] == "archived":
@@ -3951,7 +4006,11 @@ def user_transition(seen, cur, ctx):
         # A stub has no worker or hold to resume: handing it to the agent is a reopen whatever it showed before.
         return result("reopen", 16, ack)
     found = None
-    if hold == "pause":
+    if pair[0] == "waiting":
+        # waiting/user is a status set by hand without the assignee.
+        if ctx.get("live") and (hold == "pause" or prev[0] in ("in progress", "waiting")):
+            found = ("wait", 28)
+    elif hold == "pause":
         if pair in NOTE_AGENT_RESUME:
             found = ("resume", 8)
         elif pair in NOTE_USER_VALUES:
@@ -3960,8 +4019,8 @@ def user_transition(seen, cur, ctx):
             found = ("cancel", 15)
         elif not task and pair == ("done", "user") and prev[0] in ("done", "in progress", "pending"):
             found = ("confirm", 14)
-    elif prev[0] == "in progress":
-        if prev[1] == "agent" and pair in NOTE_USER_VALUES:
+    elif prev[0] in ("in progress", "waiting"):
+        if prev[1] in ("agent", "external") and pair in NOTE_USER_VALUES:
             found = ("pause", 5 if ctx.get("active") else 7)
         elif prev[1] == "user" and pair in NOTE_USER_VALUES[1:]:
             found = ("pause", 6 if ctx.get("active") else 7)
@@ -3969,7 +4028,7 @@ def user_transition(seen, cur, ctx):
             found = ("restore", 12)
         elif prev[1] == "user" and pair == ("in progress", "agent") and not task and ctx.get("done_proposed"):
             return result("reject_done", 24, ack)
-        elif prev[1] == "user" and pair in NOTE_AGENT_RESUME:
+        elif prev[1] in ("user", "external") and pair in NOTE_AGENT_RESUME:
             found = ("resume", 11)
         elif task and pair == ("done", "user") and ctx.get("confirmable"):
             found = ("confirm", 13)
@@ -4911,6 +4970,9 @@ def _commit_v3(args, current):
                         if fm.get(k) != v and not (note_conf[derived[0]].get(k) == "{now}" and fm.get(k))})
         if derived[1] and derived[1] != cur_pair[1]:
             changes["assignee"] = derived[1]
+        waiting_for = external_wait(item, workers) if derived == EXTERNAL_PAIR else None
+        if fm.get("waiting_for") != waiting_for:
+            changes["waiting_for"] = waiting_for
         if changes:
             try:
                 after[uid] = set_props(after[uid], changes)
@@ -5169,9 +5231,13 @@ TASK_SORT = ("\n    sort:\n      - property: formula.priority_rank\n        dire
 # A task card shows its project as the note's `parent` link (titled, `[[uid|<title>]]`) rather than the bare P-id.
 TASK_ORDER = "[formula.title, summary, priority, subtasks, task_id, parent]"
 PROJECT_ORDER = "[formula.title, summary, project_id, assignee]"
+# The kanban of the tasks that wait for someone else: its cards say for what, and only its own columns are drop targets.
+EXTERNAL_ORDER = "[formula.title, waiting_for, summary, priority, subtasks, task_id, parent]"
+GROUPS = "[backlog, in progress, pending, done, archived]"
+EXTERNAL_GROUPS = "[waiting, done, archived]"
 
 
-def _kanban_base(name, filters, templates, order=TASK_ORDER, sort="", formulas="", root=None):
+def _kanban_base(name, filters, templates, order=TASK_ORDER, sort="", formulas="", root=None, groups=GROUPS):
     in_root = (f'file.inFolder("{root}")',) if root else ()
     in_templates = (f"""'!file.inFolder("{templates}")'""",) if templates else ()
     lines = "".join(f"\n    - {f}" for f in in_root + in_templates + filters)
@@ -5188,7 +5254,7 @@ views:
       property: status
       direction: ASC
     order: {order}{sort}
-    groupOrder: [backlog, in progress, pending, done, archived]
+    groupOrder: {groups}
     hideEmptyGroups: false
 ```
 """
@@ -5198,29 +5264,37 @@ _NOT_PROJECT = """'!file.hasTag("project")'"""
 _ASSIGNEE_IS = """'assignee == "{}"'"""
 
 
-# The project note's own tasks on two kanbans by assignee, like the dashboard: `this` is the note that holds the
+# The project note's own tasks on three kanbans by assignee, like the dashboard: `this` is the note that holds the
 # block, and a link equals the file it resolves to, so `parent == this` matches both `[[<uid>]]` (state_tool) and
 # `[[<path>|<title>]]` (the plugin's project command). Cards of a column are sorted by priority, then by the last change of the task note.
 PROJECT_TASKS_FILTER = "'parent == this'"
 PROJECT_TASKS_SECTION = "## タスク\n\n" + "\n".join(
     f"### {heading}\n\n" + _kanban_base(name, (_NOT_PROJECT, PROJECT_TASKS_FILTER, _ASSIGNEE_IS.format(who)), None,
-                                         "[formula.title, summary, priority, task_id, subtasks]", TASK_SORT, PRIORITY_FORMULA)
-    for heading, name, who in (("ユーザーの番", "ユーザー", "user"), ("エージェントの番", "エージェント", "agent")))
+                                         order, TASK_SORT, PRIORITY_FORMULA, groups=groups)
+    for heading, name, who, order, groups in (
+        ("ユーザーの番", "ユーザー", "user", "[formula.title, summary, priority, task_id, subtasks]", GROUPS),
+        ("エージェントの番", "エージェント", "agent", "[formula.title, summary, priority, task_id, subtasks]", GROUPS),
+        ("外部の対応待ち", "外部", "external", "[formula.title, waiting_for, summary, priority, task_id, subtasks]", EXTERNAL_GROUPS)))
 
 
 def dashboard_note(templates, order=TASK_ORDER, sort=TASK_SORT, formulas=PRIORITY_FORMULA, root=None,
-                   project_order=PROJECT_ORDER):
-    """Tasks on two kanbans by assignee, sorted by priority, and projects, which stay in progress / agent until closed,
-    on their own."""
+                   project_order=PROJECT_ORDER, external=True):
+    """Tasks on three kanbans by assignee, sorted by priority, and projects, which stay in progress / agent until closed,
+    on their own. external=False gives the layout before external waits, which setup replaces."""
     user = _kanban_base("ユーザー", (_NOT_PROJECT, _ASSIGNEE_IS.format("user")), templates, order, sort, formulas, root)
     agent = _kanban_base("エージェント", (_NOT_PROJECT, _ASSIGNEE_IS.format("agent")), templates, order, sort, formulas, root)
     project = _kanban_base("プロジェクト", ('file.hasTag("project")',), templates,
                            project_order, root=root)
-    return f"## ユーザーの番\n\n{user}\n## エージェントの番\n\n{agent}\n## プロジェクト\n\n{project}"
+    waits = _kanban_base("外部", (_NOT_PROJECT, _ASSIGNEE_IS.format("external")), templates, EXTERNAL_ORDER, sort, formulas,
+                         root, EXTERNAL_GROUPS)
+    waits = f"## 外部の対応待ち\n\n{waits}\n" if external else ""
+    return f"## ユーザーの番\n\n{user}\n## エージェントの番\n\n{agent}\n{waits}## プロジェクト\n\n{project}"
 
 
 def _setup_vault(supervisor_dir):
-    """Create the dashboard note when it is missing; never overwrite it.
+    """Create the dashboard note when it is missing, and replace one that is exactly what the previous version created.
+    One the user edited is never written: without a kanban of external waits, which would hide those tasks, it is
+    reported as outdated.
     Templates are built with the user (references/setup.md, Vault interview); the commands and styles come from the
     Obsidian plugin."""
     vault, dashboard, templates = vault_locations(supervisor_dir)
@@ -5230,7 +5304,14 @@ def _setup_vault(supervisor_dir):
     files = ((Path(vault) / dashboard, dashboard_note(templates, root=root)),)
     report = []
     for path, text in files:
-        if path.exists():
+        old = path.read_text(encoding="utf-8") if path.exists() else None
+        if old == dashboard_note(templates, root=root, external=False):
+            _write_atomic(str(path), text)
+            report.append(("updated", path))
+        elif old and _ASSIGNEE_IS.format("agent") in old and _ASSIGNEE_IS.format("external") not in old:
+            report.append(("outdated", f"{path} (no '## 外部の対応待ち' kanban: tasks in waiting / external are not shown; "
+                                       "references/maintenance.md)"))
+        elif old is not None:
             report.append(("exists", path))
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -6314,7 +6395,7 @@ def notes_scan(state, texts, uids, vault=None):
         if result["event"] == "none" and any(ua_open(u) and u["done_marked"] and u["id"] for u in uas):
             # The user checked 完了にする: the item is acked now, whoever the assignee is (row 25).
             result = dict(result, event="ua_done", row=25)
-        elif (result["event"] == "none" and kind == "task" and live and not ctx["hold"] and _pair(cur) == ("in progress", "agent")
+        elif (result["event"] == "none" and kind == "task" and live and not ctx["hold"] and _pair(cur) in (("in progress", "agent"), EXTERNAL_PAIR)
               and any(u["id"] is None and u["kind"] == "req" and ua_open(u) for u in uas)):
             # A request written while the task runs is read without a pause once the user has left it for a while (row 27).
             if vault and _recently_changed(os.path.join(vault, rels[0])):
@@ -6339,6 +6420,8 @@ def notes_scan(state, texts, uids, vault=None):
                      actions=[_ua_summary(u) for u in uas])
         if kind == "task":
             event["subtasks"] = parse_subtasks(body.get(ST_SECTION, ""))
+        if result["event"] == "wait":
+            event["waiting_for"] = parse_frontmatter(text)[0].get("waiting_for")
         if result["event"] == "project_edit":
             event["sections"] = doc_changes(seen, cur)
         if needs:

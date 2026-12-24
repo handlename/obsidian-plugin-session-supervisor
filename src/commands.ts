@@ -54,7 +54,8 @@ const REASON_SECTIONS: Record<string, string> = {
 /**
  * Changes status/assignee of the active supervised note to a value notes-scan classifies (state_tool.py user_transition).
  * A move to archived or pending first asks a reason, starting from the one the note has, and writes it into
- * `## 取り消し理由` or `## 保留理由`; dismissing that dialog changes nothing.
+ * `## 取り消し理由` or `## 保留理由`; a move to waiting asks what the task waits for and writes it into `waiting_for`.
+ * Dismissing the dialog changes nothing.
  */
 export async function changeStatus(app: App): Promise<void> {
 	const file = app.workspace.getActiveFile();
@@ -93,9 +94,21 @@ export async function changeStatus(app: App): Promise<void> {
 		if (reason.trim() !== old)
 			await app.vault.process(file, (t) => withReason(t, section, reason));
 	}
+	let waitingFor: string | null = null;
+	if (status === "waiting") {
+		waitingFor = await askReason(
+			app,
+			move.label,
+			str("waiting_for"),
+			"待っていること",
+		);
+		if (waitingFor === null) return;
+	}
 	await app.fileManager.processFrontMatter(file, (front: Frontmatter) => {
 		front.status = status;
 		front.assignee = assignee;
+		if (waitingFor !== null)
+			front.waiting_for = waitingFor.trim().replace(/\s+/g, " ") || null;
 	});
 }
 

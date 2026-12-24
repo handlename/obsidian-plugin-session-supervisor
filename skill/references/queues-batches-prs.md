@@ -1,6 +1,6 @@
 # Serial queues, batches, and PR tracking
 
-The full text of SKILL.md 6.15 (Serial queues), 6.16 (Batches), 6.17 (PR comment watch), 6.18 (PR status tracking), and 6.19 (CI failure and conflict response). Section numbers (`section N`, `6.x`) refer to [SKILL.md](../SKILL.md), which keeps a summary of each section under the same number and names the reference that holds its full text.
+The full text of SKILL.md 6.15 (Serial queues), 6.16 (Batches), 6.17 (PR comment watch), 6.18 (PR status tracking), 6.19 (CI failure and conflict response), and 6.20 (External waits). Section numbers (`section N`, `6.x`) refer to [SKILL.md](../SKILL.md), which keeps a summary of each section under the same number and names the reference that holds its full text.
 
 ## 6.15 Serial queues
 
@@ -82,3 +82,19 @@ When CI fails on a PR of a live task, a worker finds the cause and fixes it, or 
 - **Decision**: a worker that cannot settle the conflict from the code and the history of both sides changes nothing and ends with `needs_input`, the usual guidance (6.3 step 4). Relay the user's answer with the Answer message and its approval line for a merge conflict. While that guidance is open, record a further conflict without sending it.
 - **Consent**: the user asked for conflicts to be handled as CI failures are (ADR 0029). Step 5 applies: it covers only the merge of the PR's base branch and its resolution, on the PR's own branch.
 - **Finish**: as in step 6. `log` the conflicting files and how they were resolved.
+
+## 6.20 External waits
+
+A task that waits for someone who is neither the user nor an agent (the review of a PR, another team's reply) shows `waiting` / `external`, with what it waits for in the note property `waiting_for` (on its card and in the plugin's side panel). `commit` writes all three; never by hand. There are two kinds:
+
+- **Review of a PR**: derived, nothing to record. The task's work is finished, nothing is open but the completion ask or an `auto=pr_closed` action, and an open PR of the task waits for a review (`review_required`, or no review under a `review: approved` rule) while none is a draft or has `changes_requested`. `waiting_for` names those PRs. The `pr-status:` message (6.18) that ends the review ends the wait: approved and ready, changes requested, merged, or closed gives `in progress` / `user`; a worker that starts on the PR gives `in progress` / `agent`.
+- **Anything else**: the task's `external_wait = {at, for}`, `for` in one short line in the note's language (「A 社の API 仕様の回答」). Set it only on the user's word: the `wait` event (6.13), or a message or an answer saying that the task waits for someone. Never set it because a worker or a manager says so: ask the user. It shows while no worker of the task is at work; until then the note stays `in progress` / `agent`.
+
+`external_wait` ends in one of these ways:
+
+- the user hands the note to the agent (`resume`) or writes an `### @agent` request (`request`): remove it in that candidate;
+- the user takes the note over or puts it on hold (`pause`): remove it in that candidate;
+- the user says that the awaited thing arrived: remove it and handle the message as a follow-up (6.7);
+- a user action is added (a question, a push decision, `auto=pr_ready`): `commit` removes it, because it is the user's turn.
+
+Open user actions stay open during a wait, and the user can confirm or cancel the task from `waiting` / `external`. A batch member (6.16) under review keeps `done` / `agent`. `sv-watch` cannot see the end of a wait for anything but a PR, so say in the reply that the user hands the note back when it arrives.

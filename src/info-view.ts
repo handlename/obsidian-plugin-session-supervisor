@@ -20,7 +20,8 @@ import {
 export const INFO_VIEW = "session-supervisor-info";
 
 /**
- * The side panel view of the active supervised note: its ID, title, summary, status, and assignee, and for a task its
+ * The side panel view of the active supervised note: its ID, title, summary, status, and assignee, and for a task what
+ * it waits for (`waiting_for`, while its status is waiting), its
  * artifacts (`## 成果物`, a row opens its URL or file) and actions (`## アクション`, selecting one jumps to it).
  */
 export class InfoView extends ItemView {
@@ -87,6 +88,11 @@ export class InfoView extends ItemView {
 			});
 		if (fm.assignee)
 			chips.createSpan({ cls: "sv-info-who", text: `@${fm.assignee}` });
+		if (fm.status === "waiting" && fm.waiting_for)
+			head.createDiv({
+				cls: "sv-info-waiting",
+				text: `待っていること: ${fm.waiting_for}`,
+			});
 		if (fm.summary)
 			head.createEl("p", { cls: "sv-info-summary", text: String(fm.summary) });
 		if (!isTask) return;

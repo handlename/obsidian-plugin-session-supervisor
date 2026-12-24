@@ -15,7 +15,7 @@ The checklist that SKILL.md's Verification section points to: what must hold for
 - Every answer the user gave to a worker's guidance in a note or in this chat was sent to that worker with the Answer message, and that guidance was acked in the same candidate.
 - No vault note was written except by `commit --notes` (no Edit / Write under the notes folder), no other vault file except the images and pages `attach` copied and the `reference` file, and no note's `status` / `assignee` was set by hand.
 - Every figure a worker reported in `figures` (and every page in `explainers`) in this session was copied with `attach` and embedded (linked) in the note text written for that report (a page also recorded as an `explainer` artifact), or its `attach` error was logged.
-- Nothing of a note was processed while its assignee was `user`, except pause, cancel, close, confirm, and invalid changes (AC-12).
+- Nothing of a note was processed while its assignee was `user`, except pause, wait, cancel, close, confirm, and invalid changes (AC-12).
 - The supervisor did not edit or write outside `<dir>` (except the `reference` file, Claude's memory and temp directories, `prepare-dir` inside `## Locations`, and `prepare-worktree` / `remove-worktree` inside `worktree_root`) and ran no mutating git / jj / gh command; the guard entry is present in `<dir>/.claude/settings.json`.
 - No inferred target directory was put to the user for confirmation.
 - Every `依頼の原文` callout and every `req` body added from this chat is the user's words verbatim and unchanged, every formatted `## 概要` keeps the meaning of its request, and no picked-up note's `## 概要` was changed.

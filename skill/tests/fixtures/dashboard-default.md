@@ -54,6 +54,34 @@ views:
     hideEmptyGroups: false
 ```
 
+## 外部の対応待ち
+
+```base
+filters:
+  and:
+    - file.hasTag("supervised")
+    - '!file.inFolder("_templates")'
+    - '!file.hasTag("project")'
+    - 'assignee == "external"'
+formulas:
+  title: link(file.name, title)
+  priority_rank: 'if(priority == "A", 1, if(priority == "C", 3, 2))'
+views:
+  - type: kanban
+    name: 外部
+    groupBy:
+      property: status
+      direction: ASC
+    order: [formula.title, waiting_for, summary, priority, subtasks, task_id, parent]
+    sort:
+      - property: formula.priority_rank
+        direction: ASC
+      - property: file.mtime
+        direction: DESC
+    groupOrder: [waiting, done, archived]
+    hideEmptyGroups: false
+```
+
 ## プロジェクト
 
 ```base
