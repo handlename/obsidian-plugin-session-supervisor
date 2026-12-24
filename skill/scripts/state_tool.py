@@ -4145,7 +4145,8 @@ def _pair(values):
 
 def journal_reflected(text, entry, rev):
     """True when the note (None when missing) already shows a journal entry's write (3.5 step 1): its sha is after_sha,
-    one of the block ids it created exists, one of its rev marks exists, or its props are the written after values.
+    one of the block ids it created exists, one of its rev marks exists, its props are the written after values, or the
+    note is not the one before the write any more and its ops have nothing left to change (the user moved the card since).
     Block ids that existed before the write are not in new_ids, so they never count."""
     if text is None:
         return False
@@ -4157,7 +4158,14 @@ def journal_reflected(text, entry, rev):
     if re.search(rf"\bdone=\S+ r{rev}(?=[ \t])|\"r\":{rev}[,}}]", text):
         return True
     after, before = _pair(entry.get("after")), _pair(entry.get("before"))
-    return after != before and _pair(note_values(text)) == after
+    if after != before and _pair(note_values(text)) == after:
+        return True
+    if entry.get("before_sha") in (None, _text_sha(text)):
+        return False
+    try:
+        return apply_note_ops(text, entry.get("ops", []), entry["at"], rev)[0] == text
+    except StateError:
+        return False
 
 
 def number_note_ops(ops, next_ua, art_last):
@@ -4741,6 +4749,10 @@ def _entry_rev(entry, journal):
     return entry.get("rev", journal["rev"])
 
 
+def _creates_note(entry):
+    return any(op.get("op") == "create" for op in entry.get("ops", []))
+
+
 def _unreflected(state, texts, uids):
     """Journal entries of the last commit whose notes do not show their write yet, in journal order."""
     journal = (state.get("supervisor") or {}).get("note_journal")
@@ -4768,6 +4780,9 @@ def _replay_journal(state, vault, texts, uids, warnings):
         uid = entry.get("uid")
         rel = (uids.get(uid) or [entry["path"]])[0]
         text = texts.get(rel)
+        if text is None and not _creates_note(entry):
+            warnings.append(f"note {rel}: gone; dropped the unwritten changes of rev {_entry_rev(entry, journal)}")
+            continue
         new_text, _, _ = apply_note_ops(text or "", entry.get("ops", []), entry.get("at") or _now(), _entry_rev(entry, journal))
         if entry.get("props") and _pair(note_values(text or new_text)) == _pair(entry.get("before") or note_values(new_text)):
             # A start the user corrected right after the commit is kept, not taken for an unwritten one.
@@ -5110,7 +5125,7 @@ def _commit_v3(args, current):
     entries = list(carried) + [{
         "uid": uid, "path": paths[uid], "before": seen_cmp.get(uid), "after": new_seen.get(uid),
         "ops": ops_all.get(uid, []), "props": props.get(uid, {}), "new_ids": new_ids.get(uid, []),
-        "after_sha": _text_sha(after[uid]), "tries": 0, "at": now, "rev": rev,
+        "before_sha": _text_sha(base[uid]) if base.get(uid) else None, "after_sha": _text_sha(after[uid]), "tries": 0, "at": now, "rev": rev,
     } for uid in written]
     state_new["supervisor"]["note_journal"] = {"rev": rev, "entries": entries} if entries else None
     errors = _storage_errors(state_new, dict(notes_after, **{uid: after[uid] for uid in written}))
@@ -5125,6 +5140,8 @@ def _commit_v3(args, current):
         try:
             now_text = Path(target).read_text(encoding="utf-8") if os.path.exists(target) else None
             text = after[uid]
+            if now_text is None and base.get(uid):
+                raise StateError(f"note {paths[uid]} is gone")
             if now_text != base.get(uid):
                 # The user saved the note meanwhile: build on what is there now.
                 text = apply_note_ops(now_text or "", ops_all.get(uid, []), now, rev)[0]
@@ -6443,7 +6460,7 @@ def notes_scan(state, texts, uids, vault=None):
     for uid, (key, kind, item, live) in tracked.items():
         rels = uids.get(uid, [])
         if not rels:
-            if live and uid not in pending:
+            if live and not (uid in pending and _creates_note(pending[uid])):
                 warnings.append(f"{item.get('id')}: note {uid} ({item.get('note')}) not found")
             continue
         text = texts[rels[0]]

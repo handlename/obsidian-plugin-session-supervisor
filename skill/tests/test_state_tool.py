@@ -5443,6 +5443,64 @@ class NoteCommitTest(unittest.TestCase):
         self.assertEqual(self.env.commit()[0], 0)
         self.assertEqual(self.env.text(U1), text)
 
+    def test_a_card_moved_back_after_a_commit_is_the_users_move(self):
+        moved = lambda who: re.sub(r"(?m)^assignee: .*$", f"assignee: {who}", self.env.text(U1))
+        for old_journal in (False, True):
+            with self.subTest(old_journal=old_journal):
+                self.setUp()
+                self.env.put(U1, moved("user"))
+                find(self.env.state["tasks"], "T-0020")["note_seen"] = self.env.values(U1)
+                self.env.save()
+                self.assertEqual(self.env.commit(None, {U1: [{"op": "summary", "text": "s"}]})[0], 0)
+                self.assertEqual(st._pair(self.env.values(U1)), ("in progress", "agent"))
+                if old_journal:
+                    state = self.env.load()
+                    state["supervisor"]["note_journal"]["entries"][0].pop("before_sha")
+                    self.env.state_path.write_text(st.serialize(state), encoding="utf-8")
+                self.env.put(U1, moved("user"))
+                self.assertEqual([e["event"] for e in self.env.scan()["events"]], [] if old_journal else ["pause"])
+                self.assertEqual(self.env.commit()[0], 0)
+                self.assertEqual(self.env.values(U1)["assignee"], "agent" if old_journal else "user")
+
+    def test_an_unwritten_op_is_replayed_into_a_note_the_user_edited(self):
+        writes, _ = failing_writes({1})
+        with writes, self.assertRaises(Crash):
+            self.env.commit(None, {U1: [{"op": "done_when_set", "text": "- 直っている"}]})
+        self.env.put(U1, self.env.text(U1) + "\nユーザーの追記\n")
+        self.assertEqual(self.env.commit()[0], 0)
+        self.assertIn("- 直っている", self.env.text(U1))
+        self.assertIn("ユーザーの追記", self.env.text(U1))
+
+    def test_a_note_deleted_after_a_commit_is_not_written_again(self):
+        self.assertEqual(self.env.commit(None, {U1: [{"op": "log", "text": "x"}]})[0], 0)
+        self.env.path(U1).unlink()
+        self.assertEqual(len(self.env.scan()["warnings"]), 1)
+        state, warnings = self.env.load(), []
+        _, texts, uids = st._vault_index(str(self.env.state_path))
+        self.assertEqual(st._replay_journal(state, str(self.env.vault), texts, uids, warnings), [])
+        self.assertRegex(warnings[0], "gone; dropped the unwritten changes of rev 1")
+        self.assertFalse(self.env.path(U1).exists())
+
+    def test_a_crashed_create_is_replayed(self):
+        writes, _ = failing_writes({1})
+        with writes, self.assertRaises(Crash):
+            self.env.commit(None, {U3: [{"op": "create", "uid": U3, "title": "t", "kind": "task", "status": "backlog",
+                                         "assignee": "user", "request": "依頼"}]})
+        self.assertFalse(self.env.path(U3).exists())
+        self.assertEqual(self.env.commit()[0], 0)
+        self.assertIn("依頼", self.env.text(U3))
+
+    def test_a_note_deleted_during_the_commit_is_reported_as_failed(self):
+        real = st._write_state
+
+        def write(*args):
+            self.env.path(U1).unlink()
+            return real(*args)
+        with mock.patch.object(st, "_write_state", write):
+            code, out, err = self.env.commit(None, {U1: [{"op": "log", "text": "x"}]})
+        self.assertEqual((code, len(out["notes_failed"])), (0, 1), err)
+        self.assertFalse(self.env.path(U1).exists())
+
     def test_failed_replays_are_carried_then_dropped(self):
         writes, _ = failing_writes({1})
         with writes, self.assertRaises(Crash):
