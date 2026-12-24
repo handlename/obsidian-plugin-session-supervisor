@@ -1568,8 +1568,9 @@ class DigestTest(unittest.TestCase):
         text = st.digest(fixture_state(), "/Users/handlename/supervisor/state.json")
         self.assertLessEqual(len(text), 10000)
         for needle in ("/Users/handlename/supervisor/state.json",
-                       "sess_sup_01", "sess_sup_02", "periodic reconciliation", "UA-0002", "T-0004", "sess_abc123 idle"):
+                       "sess_sup_01", "sess_sup_02", "periodic reconciliation", "UA-0002", "T-0004", "w-0004 idle"):
             self.assertIn(needle, text)
+        self.assertNotIn("sess_abc123", text)
 
     def test_limit(self):
         state = fixture_state()
@@ -1578,6 +1579,22 @@ class DigestTest(unittest.TestCase):
         self.assertLessEqual(len(text), 10000)
         self.assertIn("/s/state.json", text)
         self.assertIn("truncated", text)
+
+    def test_limit_cuts_at_a_line_and_names_the_tasks_not_shown(self):
+        state = fixture_state()
+        base = dict(state["tasks"][0], user_actions=[])
+        for count, named in ((60, None), (2000, st.DIGEST_OMITTED_IDS)):
+            state["tasks"] = [dict(base, id=f"T-{i:04d}", next_action="x" * 300) for i in range(1, count + 1)]
+            with self.subTest(count=count):
+                full = st.digest(state, "/s/state.json", limit=10 ** 9).split("\n")
+                text = st.digest(state, "/s/state.json")
+                self.assertLessEqual(len(text), 10000)
+                *kept, last = text.split("\n")
+                self.assertEqual(kept, full[:len(kept)])
+                omitted = [re.search(r"T-\d{4}", line).group() for line in full[len(kept):]]
+                self.assertEqual(re.findall(r"T-\d{4}", last), omitted[:named])
+                self.assertEqual(", ...;" in last, named is not None)
+                self.assertTrue(last.endswith("read /s/state.json)"), last)
 
     def test_broken_or_missing_state_exits_zero(self):
         with tempfile.TemporaryDirectory() as tmp:

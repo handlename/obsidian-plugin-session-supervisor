@@ -33,6 +33,7 @@ from pathlib import Path
 SCHEMA_VERSION = 3
 HISTORY_KEEP = 20
 DIGEST_LIMIT = 10000
+DIGEST_OMITTED_IDS = 100
 HERE = Path(__file__).resolve().parent
 
 KINDS = ("git", "non-git")
@@ -1971,7 +1972,7 @@ def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
     task_lines = []
     for t in state.get("tasks", []):
         ws = "; ".join(
-            f"{wid} {workers_by_id.get(wid, {}).get('session_id')} {workers_by_id.get(wid, {}).get('observed_state')}"
+            f"{wid} {workers_by_id.get(wid, {}).get('observed_state')}"
             + (f" terminal {prefix}{workers_by_id[wid]['handle']}" if prefix is not None and workers_by_id.get(wid, {}).get("handle")
                and workers_by_id[wid].get("runtime") != "cloud" else "")
             for wid in t.get("worker_ids", [])
@@ -1986,8 +1987,13 @@ def digest(state, state_path, limit=DIGEST_LIMIT, reference=None, prefix=""):
     text = "\n".join(lines)
     if len(text) <= limit:
         return text
-    marker = f"\n... (truncated; read {state_path})"
-    return text[: limit - len(marker)] + marker
+    ids, kept = [t.get("id") for t in state.get("tasks", [])], len(lines)
+    while kept and len(text) > limit:
+        kept -= 1
+        omitted = ids[max(len(ids) - (len(lines) - kept), 0):]
+        names = ", ".join(omitted[:DIGEST_OMITTED_IDS]) + (", ..." if len(omitted) > DIGEST_OMITTED_IDS else "")
+        text = "\n".join(lines[:kept] + [f"... (truncated{f'; tasks not shown: {names}' if names else ''}; read {state_path})"])
+    return text
 
 
 def parse_report(text, expect_task=None, expect_worker=None, allow_awaiting_manager=False):
