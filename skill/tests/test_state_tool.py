@@ -1792,21 +1792,23 @@ class SetupTest(unittest.TestCase):
         self.setup_dir(target)
         settings_path = target / ".claude" / "settings.json"
         settings = self.settings(target)
-        del settings["model"], settings["disableClaudeAiConnectors"]
+        del settings["model"], settings["disableClaudeAiConnectors"], settings["autoCompactWindow"]
         settings_path.write_text(json.dumps(settings), encoding="utf-8")
         proc = self.setup_dir(target)
         self.assertIn(f"updated: {settings_path}", proc.stdout)
         self.assertEqual(self.settings(target)["model"], "opus")
         self.assertIs(self.settings(target)["disableClaudeAiConnectors"], True)
+        self.assertEqual(self.settings(target)["autoCompactWindow"], 300_000)
         self.assertEqual(len(self.hooks(target)), 1)
 
     def test_keeps_settings_chosen_by_user(self):
         target = self.root / "sup"
         (target / ".claude").mkdir(parents=True)
-        (target / ".claude" / "settings.json").write_text(json.dumps({"model": "sonnet", "disableClaudeAiConnectors": False}), encoding="utf-8")
+        (target / ".claude" / "settings.json").write_text(json.dumps({"model": "sonnet", "disableClaudeAiConnectors": False, "autoCompactWindow": 500_000}), encoding="utf-8")
         self.assertEqual(self.setup_dir(target).returncode, 0)
         self.assertEqual(self.settings(target)["model"], "sonnet")
         self.assertIs(self.settings(target)["disableClaudeAiConnectors"], False)
+        self.assertEqual(self.settings(target)["autoCompactWindow"], 500_000)
         proc = self.setup_dir(target)
         self.assertTrue(all(line.startswith("exists:") for line in proc.stdout.splitlines()), proc.stdout)
 
@@ -8253,7 +8255,7 @@ class ChatSessionTest(unittest.TestCase):
         command = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         self.assertIn(f"guard --dir {target / 'chat'} --role chat", command)
         self.assertEqual(settings["model"], "opus")
-        self.assertNotIn("disableClaudeAiConnectors", settings)
+        self.assertFalse({"disableClaudeAiConnectors", "autoCompactWindow"} & set(settings))
         brief = target / "chat" / "CLAUDE.md"
         self.assertEqual(brief.read_bytes(), (SKILL / "assets" / "chat-CLAUDE.md").read_bytes())
         brief.write_text("old", encoding="utf-8")
