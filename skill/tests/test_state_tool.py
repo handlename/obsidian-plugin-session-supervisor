@@ -3888,6 +3888,20 @@ class ActionSectionTest(unittest.TestCase):
         self.assertEqual(st._request_text(note_section(created, "概要")), "原文 <!-- 閉じない\n続き")
         self.assertEqual(list(note_uas(created)), ["UA-0001"])
 
+    def test_a_comment_mark_in_a_code_span_hides_nothing(self):
+        for text in ("`<!-- sv` 行の解析", "`` a`<!-- `` b", "`x` と `<!--` と `-->`"):
+            with self.subTest(text=text):
+                self.assertEqual(st._strip_ignored([text, "## ログ"]), [text, "## ログ"])
+        self.assertEqual(st._strip_ignored(["a `b` <!-- `c", "## 隠れる", "--> d", "` <!--", "x"]), ["a `b` ", "", " d", "` ", ""])
+        out, _, _ = apply_twice(self, note("task_managed"), [{"op": "st_add", "st": {"id": "ST-0099", "text": "`<!-- sv` 行の解析を直す"}}])
+        self.assertIn("`<!-- sv` 行の解析を直す", [i["text"] for i in st.parse_subtasks(note_section(out, "サブタスク"))])
+        self.assertEqual(st._hidden_sections(note("task_managed"), out), [])
+
+    def test_a_section_that_stays_hidden_is_an_error(self):
+        for opener in ("<!-- 閉じない", "```"):
+            with self.subTest(opener=opener), self.assertRaisesRegex(st.StateError, "`## ログ` cannot be written"):
+                st.apply_note_ops(f"## 概要\n\n{opener}\n\n## ログ\n", [{"op": "log", "text": "x"}], NOTE_NOW, 1)
+
     def test_a_quoted_callout_heading_is_not_the_callout(self):
         text = note("task_sample")
         op = {"op": "ua_add", "ua": {"id": "UA-0300", "kind": "ask", "description": "q", "body": "[!done]- 完了 (1)\n書式の説明"}}
@@ -5114,6 +5128,19 @@ class NoteCommitTest(unittest.TestCase):
         self.env.add_task("T-0021", "w-0021", U2)
         find(self.env.state["workers"], "w-0021").update(cwd="/repo/b", branch="claude/b-x1", worktree_path="/repo/b/.claude/worktrees/b-x1")
         self.env.save()
+
+    def test_an_op_that_hides_a_section_is_rejected(self):
+        before, state = self.env.text(U1), self.env.state_path.read_bytes()
+        code, _, err = self.env.commit(None, {U1: [{"op": "done_when_set", "text": "```\n閉じないフェンス"}]})
+        self.assertNotEqual(code, 0)
+        self.assertIn("the text of an op hides `## ", err)
+        self.assertIn("close the code fence", err)
+        self.assertEqual((self.env.text(U1), self.env.state_path.read_bytes()), (before, state))
+        code, _, err = self.env.commit(None, {U1: [{"op": "st_add", "st": {"text": "`<!-- sv` 行の解析を直す"}}]})
+        self.assertEqual(code, 0, err)
+        code, _, err = self.env.commit(None, {U1: [{"op": "ua_add", "ua": {"kind": "ask", "description": "続けますか"}}]})
+        self.assertEqual(code, 0, err)
+        self.assertIn("続けますか", self.env.text(U1))
 
     def test_chat_task_note_is_created_with_the_state(self):
         code, out, err = self.env.run("new-note", "--state", str(self.env.state_path), "--kind", "task")

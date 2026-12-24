@@ -2040,9 +2040,14 @@ def parse_report(text, expect_task=None, expect_worker=None, allow_awaiting_mana
     return {"ok": True, "report": report}
 
 
+# A code span of one line, or the start of an HTML comment outside of one.
+_CODE_SPAN_OR_COMMENT_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--")
+
+
 def _strip_ignored(lines):
-    """Blank out fenced blocks and HTML comments, keeping line numbers. A comment opened on a quoted (`>`) line ends with
-    that line, as an HTML block ends with its block quote: quoted outside text cannot hide the headings after it."""
+    """Blank out fenced blocks and HTML comments, keeping line numbers. `<!--` in a code span opens no comment. A
+    comment opened on a quoted (`>`) line ends with that line, as an HTML block ends with its block quote: quoted
+    outside text cannot hide the headings after it."""
     out, fence, in_comment = [], None, False
     for line in lines:
         if fence is None and not in_comment:
@@ -2065,11 +2070,13 @@ def _strip_ignored(lines):
                 else:
                     rest, in_comment = rest[end + 3:], False
             else:
-                start = rest.find("<!--")
-                if start < 0:
+                m = _CODE_SPAN_OR_COMMENT_RE.search(rest)
+                if not m:
                     kept, rest = kept + rest, ""
+                elif m.group(1):
+                    kept, rest = kept + rest[:m.end()], rest[m.end():]
                 else:
-                    kept, rest, in_comment = kept + rest[:start], rest[start + 4:], True
+                    kept, rest, in_comment = kept + rest[:m.start()], rest[m.end():], True
         if in_comment and line.lstrip().startswith(">"):
             in_comment = False
         out.append(kept)
@@ -3127,7 +3134,16 @@ def _ensure_section(lines, title):
         while lines and not lines[-1].strip():
             lines.pop()
         lines += (["", f"## {title}", ""] if lines else [f"## {title}", ""])
-    return _section_span(lines, title)
+    span = _section_span(lines, title)
+    if not span:
+        raise StateError(f"`## {title}` cannot be written: an unclosed code fence or `<!--` in the note hides it")
+    return span
+
+
+def _hidden_sections(before, after):
+    """Titles of the sections of the note text before that the note text after does not show any more."""
+    shown = parse_sections(_split_note(after)[1])
+    return [title for title in parse_sections(_split_note(before)[1]) if title not in shown]
 
 
 def _insert_in_section(lines, title, new_lines):
@@ -5056,6 +5072,10 @@ def _commit_v3(args, current):
             after[uid], ids, probs = apply_note_ops(after[uid], extra, now, rev)
             new_ids[uid] = new_ids.get(uid, []) + ids
             problems += [f"{paths[uid]}: {p}" for p in probs]
+    hidden = [f"{paths[uid]}: the text of an op hides `## {title}`" for uid in ops_all if base.get(uid) and after.get(uid)
+              for title in _hidden_sections(base[uid], after[uid])]
+    if hidden:
+        raise StateError(hidden + ["close the code fence, and put `<!--` into a code span"])
     written = sorted(uid for uid in after if after[uid] and after[uid] != base.get(uid))
     marked = [f"{task_ids.get(uid, uid)} {ua['id']}" for uid in written
               for ua in parse_user_actions(parse_sections(parse_frontmatter(after[uid])[1]).get(UA_SECTION, ""))
