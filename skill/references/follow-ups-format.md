@@ -13,7 +13,7 @@ A worker's result can be verified while work remains for the user, such as revie
 - close_on: pr_closed
 ```
 
-With this rule, a verified PR `https://github.com/org/repo-a/pull/42` gets the user action "Review org/repo-a#42". The task stays `needs_user` until the follow-up is removed, then `commit` moves it to `history[]` once confirmed. While a worker of the task is observed `running`, the follow-up does not make it `needs_user` ([state-schema.md](state-schema.md), Derivation).
+With this rule, a verified PR `https://github.com/org/repo-a/pull/42` gets the user action "Review org/repo-a#42". The task stays `needs_user` until the follow-up is removed, then `commit` moves it to `history[]` once confirmed. While a worker of the task is at work (`intended_state: running`, not in `kept`), the follow-up does not make it `needs_user` ([state-schema.md](state-schema.md), Derivation).
 
 ## Rules
 
@@ -53,7 +53,7 @@ It prints `ok: N rules` and exits 0, or prints one `error:` line per problem on 
 The supervisor runs `follow-ups` once in every candidate that records a newly verified `pr` artifact, after all edits and right before `commit` (SKILL.md section 4 step 6; state-change-details.md, Follow-ups):
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" follow-ups --state "<dir>/state.json" --candidate "<dir>/state.next.json"
+python3 "<dir>/.supervisor/state_tool.py" follow-ups --state "<dir>/state.json" --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json"
 ```
 
 - Only `pr` urls that the candidate has and `state.json` does not are considered, so a follow-up the user already finished never comes back.
@@ -65,7 +65,7 @@ python3 "<dir>/.supervisor/state_tool.py" follow-ups --state "<dir>/state.json" 
 To add a missed follow-up by hand, only when the user asks:
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" follow-ups --candidate "<dir>/state.next.json" --task T-0003 --url "https://github.com/org/repo-a/pull/42"
+python3 "<dir>/.supervisor/state_tool.py" follow-ups --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json" --task T-0003 --url "https://github.com/org/repo-a/pull/42"
 ```
 
 This mode does not compare with `state.json`, so it also re-adds follow-ups the user already finished. Add `--closed` to skip the `pr_closed` rules.
