@@ -69,7 +69,7 @@ Start in any turn: the user's chat, a signal, or a `sv-watch` message. Start onl
    python3 "<dir>/.supervisor/state_tool.py" check-cwd --state "<dir>/state.json" --cwd "<cwd>"
    ```
 
-2. Git: create the worktree. `--base` is `source_branch` when SKILL.md or its references pass one (a queued task by the `base` of `serial-check` (6.15), the user named a branch, a push-only worker (6.3 step 7) with the pushed branch, a follow-up worker (6.7) by its start table, a replacement worker (6.8) as 6.8 decides); otherwise the remote default branch (`origin/<name>`) from `observe` (6.0, purpose `base`, target the repository). `--branch` is `claude/<slug>-<6 random hex digits>`, with a slug from the task:
+2. Git: create the worktree. `--base` is `source_branch` when SKILL.md or its references pass one (a queued task by the `base` of `serial-check` (6.15), the user named a branch, a push-only worker (6.3 step 7) with the pushed branch, or the remote default branch when its commit is only on origin, a follow-up worker (6.7) by its start table, a replacement worker (6.8) as 6.8 decides); otherwise the remote default branch (`origin/<name>`) from `observe` (6.0, purpose `base`, target the repository). `--branch` is `claude/<slug>-<6 random hex digits>`, with a slug from the task:
 
    ```bash
    python3 "<dir>/.supervisor/state_tool.py" prepare-worktree --claude-md "<dir>/CLAUDE.md" --repo "<repo root>" --branch "claude/t0003-uploader-retry-4f2a9c" --base "origin/main"

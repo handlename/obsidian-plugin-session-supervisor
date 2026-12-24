@@ -273,6 +273,23 @@ Push branch `{branch}` of `{repo}` to `origin` from this worktree. Branch refs a
 Make no commits and do not switch branches. Report `branch` = `{branch}`, `commit` = `{commit}`, and the PR URL in `pr`.
 ````
 
+### Branch only on origin
+
+When turn-end.md 6.3 step 7 (New push worker, Commit only on origin) says so, the local `{branch}` does not hold `{commit}`, typically because a cloud worker pushed it. The `{git only: ...}` line of `prompt` is then: `You are in a git worktree on a branch of its own, which stays unused. Do not commit, do not edit files, and do not switch branches.` In the order, "Branch refs are shared between worktrees, so do not check the branch out." becomes "Its commits are on `origin`, not in the local branch.", and step 1 becomes the following; steps 2 and 3 stay (the push then changes nothing on `origin`, and is rejected if the branch moved on in between).
+
+````markdown
+1. Fetch the branch and move this worktree to the fetched commit, only if it is `{commit}`. Run this as one command, unchanged:
+
+   ```bash
+   git fetch origin refs/heads/{branch} && git rev-parse FETCH_HEAD &&
+     test "$(git rev-parse FETCH_HEAD)" = "{commit}" &&
+     test -z "$(git for-each-ref --no-merged={commit} refs/heads/{branch})" &&
+     git reset --keep {commit} && git rev-parse HEAD
+   ```
+
+   It succeeds only when the branch on `origin` is at `{commit}` and the local `{branch}`, if any, has no commit beyond it. If it fails, push nothing, do not try another way to get or choose a commit, and end the turn with status `needs_input`, putting in `blockers` the expected `{commit}` and the fetched commit or the error.
+````
+
 ## Push follow-up
 
 Sent with `hc send <terminal>` to a reused Herdr worker (turn-end.md 6.3 step 7, Reuse), which is still on `{branch}` in its own worktree; a cloud worker gets the message of [cloud-workers.md](cloud-workers.md), Pull request, instead. It replaces the `commit` consent paragraph of that worker's background.
