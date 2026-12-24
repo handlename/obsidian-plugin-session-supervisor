@@ -41,7 +41,7 @@
     <text x="260" y="229">sv starts a worker per directory</text>
     <text x="260" y="317">Worker reports with a supervisor-report block</text>
     <text x="696" y="317">Question copied into the note</text>
-    <text x="260" y="405">sv verifies the branch or files via an observer subagent</text>
+    <text x="260" y="405">sv verifies the branch or files with state_tool.py observe</text>
     <text x="260" y="493">Worker kept for follow-ups</text>
     <text x="260" y="581">Workers terminated</text>
   </g>

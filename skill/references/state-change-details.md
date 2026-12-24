@@ -25,7 +25,7 @@ python3 "<dir>/.supervisor/state_tool.py" follow-ups --state "<dir>/state.json" 
 With `--notes` the follow-up user actions are added to the ops file as `ua_add` ops (the file is rewritten with the user action ids and artifact numbers filled), and new `pr` rows are found in the notes with the ops applied.
 
 - It adds a follow-up user action for each `## Follow-ups` rule to each `pr` url that the candidate has and `state.json` does not, and prints the added actions as JSON. Already recorded PRs never get one again, so a completed follow-up does not come back.
-- Pass `--closed <url>` (repeatable) only for urls whose `pr.state` the observer of that same verification (`verify-git` or `repo-side`, the "Merged PR" path of 6.3 step 5) reported as `MERGED` or `CLOSED`; `pr_closed` rules are skipped for them. Never launch an extra observer just to decide `--closed`. Omit it otherwise.
+- Pass `--closed <url>` (repeatable) only for urls whose `pr.state` the observation of that same verification (`verify-git` or `repo-side`, the "Merged PR" path of 6.3 step 5) reported as `MERGED` or `CLOSED`; `pr_closed` rules are skipped for them. Never run an extra `observe` just to decide `--closed`. Omit it otherwise.
 - When a candidate replaces a `pr` artifact, remove the follow-up user actions of the old url in the same candidate; `commit` rejects a follow-up whose url is not a `pr` artifact of its task.
 - If you edit the candidate afterwards, read the file again first: the command rewrote it.
 - **Exit 1 is not a failure of the state-change set** (step 5 does not apply): the candidate is unchanged. Tell the user the `error:` lines once and commit the candidate as it is.

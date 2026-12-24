@@ -1,40 +1,45 @@
 # Observer Brief
 
-The supervisor never observes repositories or reads target files itself (SKILL.md 6.0). It runs a subagent with the brief below, the subagent writes its facts to a result file, and returns only that file's path. The supervisor reads the file and applies the rules of the calling procedure; the observer reports facts, never verdicts.
+The supervisor never types git / gh commands and never reads target files itself (SKILL.md 6.0). `state_tool.py observe` collects the fixed facts: every purpose below except `question`. A `question` goes to a subagent with the brief below. Both write their facts to a result file; the supervisor reads it and applies the rules of the calling procedure. A result holds facts, never verdicts.
 
-Fill every `{...}` field before running the subagent; never run it with an unfilled field.
+```bash
+python3 "<dir>/.supervisor/state_tool.py" observe --state "<dir>/state.json" --purpose verify-git --id w-0004 --target worktree=/abs/worktree --target branch=claude/fix-readme-1a2b3c --target base_branch=origin/main
+```
 
-Run the subagent on model `haiku` for every purpose (without a model when the subagent capability takes none).
+Give each target field of the purpose as `--target <name>=<value>`; leave out a field that may be empty. `dirs`, `names`, and `files` are JSON arrays (`--target 'files=["/abs/dir/result.md"]'`), and every path is absolute. The command prints the result file, so it needs no second read.
 
-## Brief
+When the installed `state_tool.py` is older than this text and has no `observe`, do step 5 of the Capability check ([capability-check.md](capability-check.md)), which installs the new one. Never type the commands yourself instead.
+
+## Brief (`question`)
+
+Fill every `{...}` field before running the subagent, and run it on model `haiku` (without a model when the subagent capability takes none).
 
 ````markdown
 You are an observer subagent of a session supervisor. Collect read-only facts and write them to a file. Do not judge them.
 
-Purpose: {purpose}
-Target:
-{one `name: value` line per target field of this purpose}
+Purpose: question
+Question: {question}
+Paths: {paths}
 Result file: {result path}
 
 Rules:
-- Never modify anything. The only file you write is the result file. A PreToolUse hook blocks edits outside the supervisor directory and mutating git / jj / gh commands; if it blocks a command, record that in `errors` instead of working around it.
+- Never modify anything. The only file you write is the result file. A PreToolUse hook blocks edits outside the supervisor directory and mutating git / jj / gh commands; if it blocks a command, say so in the result instead of working around it.
 - Use git, never jj, in target repositories: in jj-colocated repositories jj imports and exports refs.
 - Run each command in its own Bash call, on one line. No heredocs, and no command substitution around git or gh.
-- Run only the commands listed for your purpose. A failing command is a fact: record its result as the purpose describes, or its error in `errors`, and continue.
+- Read files with the Read, Grep, and Glob tools, and use read-only git commands (`git -C "<repo>" log`, `show`, `diff`, `status`) when history matters.
 
-Commands:
-{the commands of this purpose, with the target values filled in}
-
-Write one JSON object with the fields of this purpose to the result file with the Write tool (purpose `question`: Markdown). Your final message is the result file path and nothing else.
+Write the answer as Markdown to the result file with the Write tool: `# Answer` with the answer in a few sentences, then `## Sources` with one bullet per file and lines, or command. Your final message is the result file path and nothing else.
 ````
 
 ## Result files
 
 - Path: `<dir>/.supervisor/observations/<purpose>-<id>.json`, where `<id>` is the worker id (the task id for `kind` and `locate`). For `pr-state`, it is the worker being started or the worker that pushes. Each run overwrites the file.
 - User questions: `<dir>/.supervisor/observations/question-<UTC timestamp>.md`, e.g. `question-20261020T091500Z.md`.
-- Every JSON result has `purpose`, `target` (the target fields as given; `kind` has the list `targets` instead), `observed_at` (ISO 8601 with offset), and `errors` (a list of strings, empty when every command ran), plus the facts of its purpose.
+- Every JSON result has `purpose`, `target` (the target fields as given; `kind` has the list `targets` instead), `observed_at` (ISO 8601 with offset), and `errors` (a list of strings, empty when every command worked), plus the facts of its purpose. A field that says "`null` when" something does not exist is a fact; a `null` with an entry in `errors` was not observed (6.0).
 
 ## Purposes
+
+The commands of each purpose are what `observe` runs, each for at most 60 seconds.
 
 ### kind
 
@@ -46,7 +51,7 @@ git -C "<cwd>" rev-parse --show-toplevel
 ls -d "<cwd>/.jj"
 ```
 
-Also check each ancestor of `<cwd>` for a `.jj` directory with `ls -d`; do not run jj. When `ls -d "<cwd>"` fails, skip the other commands for that directory.
+It also checks each ancestor of `<cwd>` for a `.jj` directory. When `<cwd>` does not exist, it skips the rest for that directory.
 
 ```json
 {"purpose": "kind", "targets": [{"cwd": "/abs/dir", "exists": true, "kind": "git", "repo_root": "/abs/repo", "has_jj": false}], "observed_at": "2026-10-17T10:35:00+09:00", "errors": []}
@@ -67,13 +72,13 @@ gh repo view "<owner>/<name>" --json url,sshUrl
 gh config get git_protocol
 ```
 
-Run `gh repo view` with `<owner>/<name>` when `owner` is given, otherwise with `<name>` alone (gh then uses the authenticated user). Run `gh config get git_protocol` once.
+Without `owner`, `gh repo view` gets `<name>` alone (gh then uses the authenticated user).
 
 ```json
 {"purpose": "locate", "git_protocol": "https", "names": [{"name": "repo-a", "local": ["/Users/me/src/github.com/org/repo-a"], "remote": {"url": "https://github.com/org/repo-a", "sshUrl": "git@github.com:org/repo-a.git"}}]}
 ```
 
-- `local`: every directory matched by `ls -d`, in its output order; empty when none matched.
+- `local`: every directory matched by `ls -d`, sorted; empty when none matched.
 - `remote`: `{url, sshUrl}` from `gh repo view`, or `null` when it failed; the error goes into `errors`.
 - `git_protocol`: the output of `gh config get git_protocol`, or `null` when it failed.
 
@@ -107,16 +112,16 @@ gh repo view "<owner/name>" --json url -q .url
 gh pr view "<pr>" --json url,headRefOid,state
 ```
 
-With an empty `base_branch`, count with `git -C "<worktree>" rev-list --count HEAD --not --remotes` instead. Run `gh pr view` only when `pr` is given. Take `<owner/name>` for `gh repo view` from the origin URL.
+With an empty `base_branch`, it counts with `git -C "<worktree>" rev-list --count HEAD --not --remotes` instead. `gh pr view` runs only when `pr` is given. `<owner/name>` comes from the origin URL.
 
 ```json
 {"purpose": "verify-git", "porcelain_empty": true, "head": "3f2a9c1e0d...", "expected_sha": null, "commit_count": 1, "commit_count_basis": "base", "remote_sha": null, "pr": null, "web_url": "https://github.com/org/repo-a"}
 ```
 
-- `porcelain_empty`: the `status --porcelain` output is empty (untracked files included).
+- `porcelain_empty`: the `status --porcelain` output is empty (untracked files included); `null` when `git status` failed, for example because the worktree is gone.
 - `head`: the `rev-parse HEAD` output. `expected_sha`: copied from the target, or `null`.
 - `commit_count`: the count as an integer; `commit_count_basis`: `base` or `not-remotes`.
-- `remote_sha`: the sha from `ls-remote`, or `null` when the remote branch does not exist.
+- `remote_sha`: the sha from `ls-remote`, or `null` when the remote branch, or an `origin`, does not exist.
 - `pr`: `{url, headRefOid, state}` from `gh pr view`, or `null`.
 - `web_url`: the web URL of the `origin` repository from `gh repo view`, or `null` when it failed (error in `errors`).
 
@@ -148,19 +153,19 @@ gh pr view "<pr>" --json url,headRefOid,state
 gh pr list --repo "<owner/name>" --head "<branch>" --state all --json url,headRefOid,state --limit 1
 ```
 
-Run `gh pr view` when `pr` is given; otherwise run `gh pr list`, with `<owner/name>` taken from the origin URL. Run `gh repo view` with the same `<owner/name>`.
+`gh pr view` runs when `pr` is given, otherwise `gh pr list`, with `<owner/name>` from the origin URL.
 
 ```json
-{"purpose": "repo-side", "branch_exists": true, "branch_head": "3f2a9c1e0d...", "commit_count": 1, "remote_sha": "3f2a9c1e0d...", "pr": {"url": "https://github.com/org/repo-a/pull/42", "headRefOid": "3f2a9c1e0d...", "state": "MERGED"}, "web_url": "https://github.com/org/repo-a"}
+{"purpose": "repo-side", "branch_exists": true, "branch_head": "3f2a9c1e0d...", "commit_count": 1, "commit_count_basis": "base", "remote_sha": "3f2a9c1e0d...", "pr": {"url": "https://github.com/org/repo-a/pull/42", "headRefOid": "3f2a9c1e0d...", "state": "MERGED"}, "web_url": "https://github.com/org/repo-a"}
 ```
 
 - `branch_exists` / `branch_head`: from `rev-parse --verify`; `branch_head` is `null` when the branch is gone.
-- `commit_count`: an integer, or `null` when the branch is gone.
+- `commit_count` / `commit_count_basis`: as in `verify-git`, or `null` when the branch is gone.
 - `remote_sha`, `pr`, and `web_url`: as in `verify-git`.
 
 ### pr-state
 
-Used by task-changes.md 6.7 (the original branch of a follow-up, when its worker starts) and 6.3 step 7 (the `base_branch` of the worker that pushes). Target: `repo` (the `cwd`, an absolute repo root) and `branch` (a branch name without `origin/`). Result file: `<dir>/.supervisor/observations/pr-state-<worker id>.json`. Run one command in `<repo>` (read-only):
+Used by task-changes.md 6.7 (the original branch of a follow-up, when its worker starts) and 6.3 step 7 (the `base_branch` of the worker that pushes). Target: `repo` (the `cwd`, an absolute repo root) and `branch` (a branch name without `origin/`). Result file: `<dir>/.supervisor/observations/pr-state-<worker id>.json`. One command runs in `<repo>`:
 
 ```bash
 cd "<repo>" && gh pr view "<branch>" --json state,url,headRefName
@@ -174,11 +179,41 @@ cd "<repo>" && gh pr view "<branch>" --json state,url,headRefName
 - `ok: true` with `state`, `url`, and `head_ref_name` `null` only when `gh pr view` failed with "no pull requests found".
 - `ok: false` with `state` `null` for any other failure (authentication, a base repository that cannot be determined, and so on); the error goes into `errors`. Never report such a failure as "no PR": the supervisor would open a duplicate PR against the default branch while an open one exists.
 
+### verify-remote
+
+Used by [cloud-workers.md](cloud-workers.md), Verification: the commits of a cloud worker are on `origin`, not in a worktree. Target: `repo`, `branch`, `base_branch` (with or without `origin/`).
+
+```bash
+git -C "<repo>" remote get-url origin
+git -C "<repo>" ls-remote origin "refs/heads/<branch>"
+gh api "repos/<owner/name>/compare/<base_branch>...<branch>"
+```
+
+```json
+{"purpose": "verify-remote", "remote_sha": "3f2a9c1e0d...", "ahead_by": 1, "files": ["README.md"]}
+```
+
+- `remote_sha`: the head of the branch on `origin`, or `null` when it does not exist; then `ahead_by` and `files` are `null` too.
+- `ahead_by`: the number of commits the branch has and the base does not. `files`: the changed paths (GitHub lists at most 300).
+
+### git-identity
+
+Used by [cloud-workers.md](cloud-workers.md), Brief. Target: `repo`.
+
+```bash
+git -C "<repo>" config user.name
+git -C "<repo>" config user.email
+```
+
+```json
+{"purpose": "git-identity", "name": "A U Thor", "email": "author@example.com"}
+```
+
 ### question
 
 Used for the user's questions and investigations about repositories or files (SKILL.md 6.0). Target: `question` (the user's words verbatim) and `paths` (the repositories or directories concerned).
 
-Commands: read files with the Read, Grep, and Glob tools, and use read-only git commands (`git -C "<repo>" log`, `show`, `diff`, `status`) when history matters.
+The only purpose for a subagent; its result file looks like this:
 
 ```markdown
 # Answer
