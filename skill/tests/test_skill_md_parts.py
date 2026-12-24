@@ -20,6 +20,11 @@ class SkillMdPartsTest(unittest.TestCase):
         chars = len((SKILL / "SKILL.md").read_text(encoding="utf-8"))
         self.assertLessEqual(chars, MAX_SKILL_CHARS, f"SKILL.md has {chars} characters")
 
+    def test_core_rules_stay_a_short_system_prompt(self):
+        text = (SKILL / "references" / "core-rules.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# Session supervisor: core rules\n"), "SKILL.md section 1 tells sv to look for this title")
+        self.assertLessEqual(len(text), 10_000)
+
     def test_every_reference_skill_md_names_exists(self):
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         for name in sorted(set(re.findall(r"\(references/([\w.-]+\.md)\)", text))):

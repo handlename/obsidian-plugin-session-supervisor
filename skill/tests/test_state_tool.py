@@ -1704,11 +1704,11 @@ class SetupTest(unittest.TestCase):
     def hooks(self, target, event="SessionStart"):
         return json.loads((target / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"][event]
 
-    def test_creates_eight_files_with_matcher(self):
+    def test_creates_nine_files_with_matcher(self):
         target = self.root / "sup"
         proc = self.setup_dir(target)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(self.files(target), [".claude/settings.json", ".supervisor/state_tool.py", "CLAUDE.md",
+        self.assertEqual(self.files(target), [".claude/settings.json", ".supervisor/core-rules.md", ".supervisor/state_tool.py", "CLAUDE.md",
                                               "chat/.claude/settings.json", "chat/CLAUDE.md", "state.json", "sv.sh",
                                               "vault/Supervisor.md"])
         entries = self.hooks(target)
@@ -8151,6 +8151,15 @@ class ChatSessionTest(unittest.TestCase):
         self.assertIn(f"updated: {launcher}", proc.stdout)
         self.assertTrue(os.access(launcher, os.X_OK))
 
+        rules = target / ".supervisor" / "core-rules.md"
+        self.assertIn(f"exists: {rules}", proc.stdout)
+        self.assertEqual(rules.read_bytes(), (SKILL / "references" / "core-rules.md").read_bytes())
+        write["tool_input"]["file_path"] = str(rules)
+        self.assertIsNotNone(st.guard_decision(write, str(target), {}))
+        self.assertIn(f"core rules: {rules} ", st.digest(fixture_state(), str(target / "state.json")))
+        self.assertNotIn("core rules:", st.digest(fixture_state(), str(self.sup / "state.json")))
+        rules.write_text("RULES", encoding="utf-8")  # one line, so that the fakes log each call on one line
+
         # Fake hc and herdr-app record their argv; every terminal exists, at address t9, and `hc ls --json` lists one
         # manager (p-NNNN), an ignored legacy name (m-p-NNNN), and a worker. herdr-app fails on its first call, as when
         # the window does not know a terminal started a moment ago.
@@ -9192,6 +9201,9 @@ class LauncherPrefixTest(unittest.TestCase):
         self.bin.mkdir()
         self.md = self.target / "CLAUDE.md"
         self.base_md = self.md.read_text(encoding="utf-8")
+        # One line, so that the fakes log each call on one line.
+        self.rules = self.target / ".supervisor" / "core-rules.md"
+        self.rules.write_text("RULES", encoding="utf-8")
 
     def fakes(self, before="", after="", select_exit=0, terminals=None, send_exit=0, program="claude"):
         terminals = terminals or '{"terminals": [{"address": "t1", "name": "p-0001"}, {"address": "t2", "name": "work-p-0002"}, ' \
@@ -9240,6 +9252,22 @@ class LauncherPrefixTest(unittest.TestCase):
                                       'herdr-app do space.select {"id": "s0"}', "hc ls"])
         self.assertNotIn("warning", proc.stderr)
         self.assertFalse(any("space.close" in c for c in calls))
+
+    def test_sv_gets_the_core_rules_as_one_system_prompt_argument(self):
+        self.fakes()
+        rules = self.rules
+        shutil.copyfile(SKILL / "references" / "core-rules.md", rules)
+        (self.bin / "hc").write_text(f'#!/bin/sh\n[ "$1 $5" = "run sv" ] && printf "%s\\036" "$@" > "{self.log}"\n[ "$1" != get ]\n', encoding="utf-8")
+        proc, _ = self.run_sh("start")
+        argv = self.log.read_text(encoding="utf-8").split("\036")[:-1]
+        self.assertEqual(argv[argv.index("claude"):], ["claude", "--append-system-prompt", rules.read_text(encoding="utf-8").rstrip("\n"),
+                                                       "--model", "opus", "--permission-mode", "auto",
+                                                       "session-supervisor skill で監督を再開してください"])
+        rules.unlink()
+        proc, _ = self.run_sh("start")
+        argv = self.log.read_text(encoding="utf-8").split("\036")[:-1]
+        self.assertEqual(argv[argv.index("claude"):][:3], ["claude", "--model", "opus"])
+        self.assertIn(f"warning: {rules} is missing", proc.stderr)
 
     def test_existing_space_is_selected_and_duplicates_warn(self):
         self.fakes(before='{"id": 3, "name": "work", "active": true}, {"id": "s1", "name": "other"}')

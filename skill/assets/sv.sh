@@ -186,7 +186,15 @@ leave_space() {
 }
 
 start_sv() {
-  hc run --bg --no-parent --name "${p}sv" --cwd "$dir" env PATH="$PATH" claude --model opus --permission-mode auto \
+  # The system prompt survives compaction, so sv always has its core rules.
+  local rules="$dir/.supervisor/core-rules.md"
+  set --
+  if [ -s "$rules" ]; then
+    set -- --append-system-prompt "$(cat "$rules")"
+  else
+    echo "warning: $rules is missing; run setup to install it" >&2
+  fi
+  hc run --bg --no-parent --name "${p}sv" --cwd "$dir" env PATH="$PATH" claude ${1+"$@"} --model opus --permission-mode auto \
     "session-supervisor skill で監督を再開してください"
   hc run --bg --name "${p}sv-watch" --parent "${p}sv" --label sv=watch --outlive-parent --cwd "$dir" \
     python3 .supervisor/state_tool.py watch-vault --state state.json --notify "${p}sv" --interval 10
