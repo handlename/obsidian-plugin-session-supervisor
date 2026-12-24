@@ -101,8 +101,8 @@ The procedures use these commands; the words in the left column are the verbs us
 | Recurring self-paced turns | `/loop`, about every 30 minutes, as a fallback for missed signals | Periodic reconciliation (6.4) |
 | Run a subagent with a brief and a `model` | `Agent` | Observation and investigation (6.0) |
 | Watch notes and forwarded session changes | The `sv-watch` terminal (section 3) | Waking `sv` on note changes and on notes `hc` sent to an earlier `sv` |
-| Watch PR comments | The same `sv-watch`, through read-only `gh api`, for the tasks with `pr_comment_watch` (6.17) | Waking `sv` with `pr-comments:` messages |
-| Track PR status | The same `sv-watch`, through read-only `gh pr view`, for every `pr` row of a live task (6.18) | Waking `sv` with `pr-status:` messages, and `pr-ci:` / `pr-conflict:` messages (6.19) |
+| Watch PR comments | The same `sv-watch`, through read-only `gh api`, for the user's own PRs (6.17) | Waking `sv` with `pr-comments:` messages |
+| Track PR status | The same `sv-watch`, through read-only `gh api`, for every `pr` row of a live task (6.18) | Waking `sv` with `pr-status:` messages, and `pr-ci:` / `pr-conflict:` messages (6.19) |
 | Read and answer chat requests | `chat-inbox` and `chat-reply` (6.14) | The user's requests from `sv-chat` |
 
 `<terminal>` is the session's `terminal` in `observe-hc` and `digest` (`<name_prefix><handle>`, equal to `handle` without a `name_prefix`); the ids passed to `state_tool.py` (`--id`, `--worker`, `--project`) and `message_ref` stay unprefixed.
@@ -294,7 +294,7 @@ Several tasks delegated in one message form a `batch` whose results the user con
 
 #### 6.17 PR comment watch
 
-Only an agent action asking to respond to a PR's review comments automatically sets `pr_comment_watch`; `sv-watch` then sends `pr-comments:` messages, and each response is approved by the user in the note before the worker changes, pushes, or replies anything. Procedure: [references/queues-batches-prs.md](references/queues-batches-prs.md).
+`sv-watch` sends the new comments on a tracked PR (`pr-comments:`); a worker replies at once to those that facts alone answer, and any change or decision waits for the user's approval in the note. Procedure: [references/queues-batches-prs.md](references/queues-batches-prs.md).
 
 #### 6.18 PR status tracking
 

@@ -6,6 +6,8 @@ Date: 2026-11-29
 
 Accepted
 
+Amended by [30. Reply to PR review comments from facts without asking first](0030-reply-to-pr-review-comments-from-facts-without-asking-first.md)
+
 ## Context
 
 Review comments on a worker's pull request reached the worker only when the user wrote a `### @agent` request in the task note for each round. The user wants the agent to pick up review comments by itself: the user's own comments and the simple fix requests of others without a decision of their own, and the comments of others that need one only after the user decides. Before anything is pushed, the user wants to approve how each comment will be handled.
