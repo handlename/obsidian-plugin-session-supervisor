@@ -45,6 +45,26 @@ async function currentText(app: App, file: TFile): Promise<string> {
 	return view?.file === file ? view.editor.getValue() : app.vault.read(file);
 }
 
+/** The frontmatter of a note text, null when it has none. */
+function frontmatterOf(text: string): Frontmatter | null {
+	const info = getFrontMatterInfo(text);
+	return info.exists ? (parseYaml(info.frontmatter) ?? {}) : null;
+}
+
+const statusOf = (fm: Frontmatter) => `${fm.status ?? ""}/${fm.assignee ?? ""}`;
+
+/** The moves a supervised note with this text offers. */
+function movesOf(text: string, fm: Frontmatter | null) {
+	if (!fm) return [];
+	return availableMoves({
+		kind: tagsOf(fm).includes("project") ? "project" : "task",
+		tracked: Boolean(fm.task_id || fm.project_id),
+		status: String(fm.status ?? ""),
+		assignee: String(fm.assignee ?? ""),
+		body: noteBody(text),
+	});
+}
+
 /** The sections that keep the user's reason for a move, by the status it leads to. */
 const REASON_SECTIONS: Record<string, string> = {
 	archived: CANCEL_REASON_SECTION,
@@ -55,7 +75,8 @@ const REASON_SECTIONS: Record<string, string> = {
  * Changes status/assignee of the active supervised note to a value notes-scan classifies (state_tool.py user_transition).
  * A move to archived or pending first asks a reason, starting from the one the note has, and writes it into
  * `## 取り消し理由` or `## 保留理由`; a move to waiting asks what the task waits for and writes it into `waiting_for`.
- * Dismissing the dialog changes nothing.
+ * Dismissing the dialog changes nothing, and neither does a note that changed under it so that the chosen move no
+ * longer applies: the supervisor may have written it in the meantime.
  */
 export async function changeStatus(app: App): Promise<void> {
 	const file = app.workspace.getActiveFile();
@@ -64,21 +85,9 @@ export async function changeStatus(app: App): Promise<void> {
 		return;
 	}
 	const text = await currentText(app, file);
-	const info = getFrontMatterInfo(text);
-	const fm: Frontmatter = info.exists
-		? (parseYaml(info.frontmatter) ?? {})
-		: {};
-	const str = (key: string) => (fm[key] == null ? "" : String(fm[key]));
-	const now = `${str("status")}/${str("assignee")}`;
-	const moves = info.exists
-		? availableMoves({
-				kind: tagsOf(fm).includes("project") ? "project" : "task",
-				tracked: Boolean(fm.task_id || fm.project_id),
-				status: str("status"),
-				assignee: str("assignee"),
-				body: noteBody(text),
-			})
-		: [];
+	const fm = frontmatterOf(text);
+	const now = statusOf(fm ?? {});
+	const moves = movesOf(text, fm);
 	if (!moves.length) {
 		new Notice(`${now} から変えられる操作はありません`);
 		return;
@@ -87,24 +96,39 @@ export async function changeStatus(app: App): Promise<void> {
 	if (!move) return;
 	const [status, assignee] = move.to.split("/");
 	const section = REASON_SECTIONS[status ?? ""];
-	if (section) {
-		const old = reasonOf(text, section);
-		const reason = await askReason(app, section, old);
-		if (reason === null) return;
-		if (reason.trim() !== old)
-			await app.vault.process(file, (t) => withReason(t, section, reason));
-	}
+	const old = section ? reasonOf(text, section) : "";
+	const reason = section ? await askReason(app, section, old) : "";
+	if (reason === null) return;
 	let waitingFor: string | null = null;
 	if (status === "waiting") {
 		waitingFor = await askReason(
 			app,
 			move.label,
-			str("waiting_for"),
+			String(fm?.waiting_for ?? ""),
 			"待っていること",
 		);
 		if (waitingFor === null) return;
 	}
+	const stale = () =>
+		new Notice(
+			"操作中にノートの状態が変わったため、変更しませんでした。もう一度実行してください",
+		);
+	const latest = await currentText(app, file);
+	const latestFm = frontmatterOf(latest);
+	if (
+		statusOf(latestFm ?? {}) !== now ||
+		!movesOf(latest, latestFm).includes(move)
+	) {
+		stale();
+		return;
+	}
+	if (section && reason.trim() !== old)
+		await app.vault.process(file, (t) => withReason(t, section, reason));
 	await app.fileManager.processFrontMatter(file, (front: Frontmatter) => {
+		if (statusOf(front) !== now) {
+			stale();
+			return;
+		}
 		front.status = status;
 		front.assignee = assignee;
 		if (waitingFor !== null)
@@ -178,6 +202,10 @@ export async function setTitleAndProject(app: App): Promise<void> {
 		projectTag: isProject ? oldTags.join(" ") : undefined,
 	});
 	if (!form) return;
+	if (frontmatterOf(await app.vault.read(file))?.task_id) {
+		new Notice("操作中にタスクが取り込まれたため、変更しませんでした");
+		return;
+	}
 	const folder =
 		form.root === ownRoot ? here : datedFolder(form.root, new Date());
 	const moving = folder !== here;
@@ -220,8 +248,7 @@ export async function setTitleAndProject(app: App): Promise<void> {
 		}
 	}
 	// Read the uid from the file: the metadata cache may not have caught up with a note just created.
-	const after = getFrontMatterInfo(await app.vault.read(file));
-	const uid = after.exists ? parseYaml(after.frontmatter)?.uid : undefined;
+	const uid = frontmatterOf(await app.vault.read(file))?.uid;
 	const dest =
 		uidPath(folder, file.basename, uid) ??
 		(moving ? `${folder}/${file.name}` : null);

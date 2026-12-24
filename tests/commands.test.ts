@@ -143,6 +143,19 @@ describe("setTitleAndProject", () => {
 		expect(renamed).toEqual([]);
 	});
 
+	it("changes nothing when the task was taken in while the dialog was open", async () => {
+		const note = fakeFile("sv/personal/2026/11/u3.md", {
+			tags: ["supervised"],
+		});
+		const { app, renamed } = fakeApp(note);
+		app.vault.read = async () => "---\nuid: u4\ntask_id: T-0002\n---\n";
+		submit(() => ({ title: "New" }));
+		// biome-ignore lint/suspicious/noExplicitAny: fake app
+		await setTitleAndProject(app as any);
+		expect(note.fm).not.toHaveProperty("title");
+		expect(renamed).toEqual([]);
+	});
+
 	it("lists the projects of the chosen root for a task note and writes the chosen one", async () => {
 		const note = fakeFile("Untitled.md", {
 			tags: ["supervised"],
@@ -301,7 +314,11 @@ describe("changeStatus", () => {
 
 describe("changeStatus to waiting", () => {
 	it("asks what the task waits for and writes it as one line", async () => {
-		const fm: Fm = { tags: ["supervised"] };
+		const fm: Fm = {
+			tags: ["supervised"],
+			status: "in progress",
+			assignee: "user",
+		};
 		const file = fakeFile("sv/work/2026/11/t.md", fm);
 		const app = {
 			workspace: {
@@ -324,7 +341,7 @@ describe("changeStatus to waiting", () => {
 		askReason.mockResolvedValueOnce(null);
 		// biome-ignore lint/suspicious/noExplicitAny: a minimal fake of App
 		await changeStatus(app as any);
-		expect(fm).not.toHaveProperty("status");
+		expect(fm.status).toBe("in progress");
 		pick.mockImplementationOnce(choose);
 		askReason.mockResolvedValueOnce(" A 社の\n回答 ");
 		// biome-ignore lint/suspicious/noExplicitAny: a minimal fake of App
@@ -334,6 +351,85 @@ describe("changeStatus to waiting", () => {
 			assignee: "external",
 			waiting_for: "A 社の 回答",
 		});
+	});
+});
+
+describe("changeStatus on a note that changes under its dialogs", () => {
+	const ASK =
+		"### [UA-0001] @user 完了を確認してください\n\n<!-- sv auto=task_done -->\n";
+	const noteText = (status: string, assignee: string, body = ASK) =>
+		`---\ntags: supervised\nstatus: ${status}\nassignee: ${assignee}\ntask_id: T-0001\n---\n${body}`;
+
+	/** Runs the command; change is applied to the note on disk while the last dialog is open. */
+	async function run(to: string, changed: string, front: Fm) {
+		let content = noteText("in progress", "user");
+		const writes: string[] = [];
+		const fm: Fm = { tags: ["supervised"] };
+		const file = fakeFile("sv/work/2026/11/t.md", fm);
+		const app = {
+			workspace: {
+				getActiveFile: () => file,
+				getActiveViewOfType: () => null,
+			},
+			metadataCache: { getFileCache: () => ({ frontmatter: fm }) },
+			vault: {
+				read: async () => content,
+				process: async () => writes.push("reason"),
+			},
+			fileManager: {
+				processFrontMatter: async (_f: unknown, fn: (f: Fm) => void) => {
+					const before = JSON.stringify(front);
+					fn(front);
+					if (JSON.stringify(front) !== before) writes.push("frontmatter");
+				},
+			},
+		};
+		pick.mockImplementationOnce(async (_app, items) => {
+			if (to === "done/user") content = changed;
+			return items.find((m: { to: string }) => m.to === to);
+		});
+		askReason.mockImplementationOnce(async () => {
+			content = changed;
+			return "理由";
+		});
+		// biome-ignore lint/suspicious/noExplicitAny: a minimal fake of App
+		await changeStatus(app as any);
+		askReason.mockReset();
+		return writes;
+	}
+	const open = () => ({ status: "in progress", assignee: "user" });
+
+	it("writes when nothing changed", async () => {
+		const same = noteText("in progress", "user");
+		expect(await run("pending/user", same, open())).toEqual([
+			"reason",
+			"frontmatter",
+		]);
+	});
+
+	it("writes neither the reason nor the status when the status changed", async () => {
+		expect(
+			await run("pending/user", noteText("done", "agent"), {
+				status: "done",
+				assignee: "agent",
+			}),
+		).toEqual([]);
+	});
+
+	it("writes nothing when the move now means something else", async () => {
+		const asked = noteText(
+			"in progress",
+			"user",
+			`${ASK}### [UA-0002] @user どちらにしますか\n\n<!-- sv -->\n`,
+		);
+		expect(await run("done/user", asked, open())).toEqual([]);
+	});
+
+	it("keeps a status written just before its own write", async () => {
+		const same = noteText("in progress", "user");
+		expect(
+			await run("done/user", same, { status: "done", assignee: "agent" }),
+		).toEqual([]);
 	});
 });
 
