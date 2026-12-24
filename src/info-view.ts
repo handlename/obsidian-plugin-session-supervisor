@@ -26,6 +26,8 @@ export const INFO_VIEW = "session-supervisor-info";
  */
 export class InfoView extends ItemView {
 	private rendering = 0;
+	/** The note rendered last: rendering it again keeps its scroll position and the fold of its done actions. */
+	private shown: TFile | null = null;
 
 	getViewType(): string {
 		return INFO_VIEW;
@@ -63,6 +65,10 @@ export class InfoView extends ItemView {
 				: "";
 		if (run !== this.rendering) return;
 		const el = this.contentEl;
+		const same = file === this.shown;
+		this.shown = file;
+		const scroll = same ? el.scrollTop : 0;
+		const unfolded = same && !!el.querySelector(".sv-info-done[open]");
 		el.empty();
 		el.addClass("sv-info-view");
 		if (!file || !tags.includes("supervised")) {
@@ -145,8 +151,10 @@ export class InfoView extends ItemView {
 		if (done.length) {
 			const details = acts.createEl("details", { cls: "sv-info-done" });
 			details.createEl("summary", { text: `完了 (${done.length})` });
+			details.open = unfolded;
 			for (const act of done) this.actionRow(details, file, act);
 		}
+		el.scrollTop = scroll;
 	}
 
 	/** A titled section with its item count, saying "なし" when empty. */
