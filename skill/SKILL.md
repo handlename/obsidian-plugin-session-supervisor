@@ -153,7 +153,7 @@ Artifacts, work branches, and the completion report, whenever you record a verif
 
 Figures and explainer pages: when a report carries `figures` (images in the worker's figures folder `<dir>/.supervisor/figures/<worker id>/`) or `explainers` (pages there), copy each with `state_tool.py attach` in the candidate that records the report, and put each printed `embed` / `link` on its own line, with one line saying what it shows, in the text written for that report (`log`, a guidance body, `report_set`, or `ua_answer`). Also record each page, never a figure, in `## 成果物` with `art_add` (kind `explainer`), whatever the report's status. A gone or rejected figure does not fail the report: `log` what `attach` said. Command, folders, and rules: [references/state-change-details.md](references/state-change-details.md).
 
-Wording elsewhere in this file and its references maps to schema 3 as follows: add / remove a user action = `ua_add` / `ua_ack`; append / replace an artifact group = `art_add` / `art_replace_group` (a later `url` = `art_set`); record / replace a work branch = an entry of the task's `branches` (Work branches, [references/state-change-details.md](references/state-change-details.md)); record a follow-up = `ua_add {kind: req}` from this chat, `ua_adopt` of the user's `### @agent` from the note (6.7); the read user action of an investigation-held worker = the worker id in the task's `awaiting_read` (only in states written by an earlier version of this procedure; never add one, 6.3 step 6, Legacy hold); `task.request` = the `request` of `note-show` (the `依頼の原文` callout when present, otherwise `## 概要`), which also prints the bodies and answers of the open actions and `requests`, every open `req` item including unnumbered ones, the note's `path` (relative to the notes folder), and its absolute `abs_path`:
+Wording elsewhere in this file and its references maps to schema 3 as follows: add / remove a user action = `ua_add` / `ua_ack`; append / replace an artifact group = `art_add` / `art_replace_group` (a later `url` = `art_set`); record / replace a work branch = an entry of the task's `branches` (Work branches, [references/state-change-details.md](references/state-change-details.md)); record a follow-up = `ua_add {kind: req}` from this chat, `ua_adopt` of the user's `### @agent` from the note (6.7); `task.request` = the `request` of `note-show` (the `依頼の原文` callout when present, otherwise `## 概要`), which also prints the bodies and answers of the open actions and `requests`, every open `req` item including unnumbered ones, the note's `path` (relative to the notes folder), and its absolute `abs_path`:
 
 ```bash
 python3 "<dir>/.supervisor/state_tool.py" note-show --state "<dir>/state.json" --uid 20261109_221500
@@ -232,7 +232,7 @@ The dashboard is the kanban note `<vault>/<dashboard>` (`## Locations`, default 
 
 #### 6.6 Cancel
 
-When the user says a task should stop, or sets its note to `archived` (6.13), follow [references/task-changes.md](references/task-changes.md): `termination_consent` is required for any worker neither observed `terminated` nor `missing`; one candidate sets `task.cancel`, empties `kept` and `awaiting_read`, sets every started worker `intended_state: terminated`, and removes the task's user actions; then the workers are told to stop and terminated.
+When the user says a task should stop, or sets its note to `archived` (6.13), follow [references/task-changes.md](references/task-changes.md): `termination_consent` is required for any worker neither observed `terminated` nor `missing`; one candidate sets `task.cancel`, empties `kept`, sets every started worker `intended_state: terminated`, and removes the task's user actions; then the workers are told to stop and terminated.
 
 #### 6.7 Follow-up requests
 
@@ -301,7 +301,7 @@ python3 "<dir>/.supervisor/state_tool.py" digest --state "<dir>/state.json"
 Then:
 
 1. Run the Capability check ([references/capability-check.md](references/capability-check.md)). A re-created supervisor runs in a new `hc` terminal that must again be named `sv` ([references/setup.md](references/setup.md), Starting the supervisor): workers report to that name, and `sv-watch` forwards the `hc` notes that still go to the old `sv` terminal.
-2. Run reconciliation, project managers included (the digest has a `projects:` section). Workers and managers with `runtime: "herdr"` are taken over as they are, whatever terminal started them. Workers and managers without `runtime` were started in the desktop app by an earlier version: tell the user once to finish or terminate them in the app. Reconciliation leaves them untouched until the user says they are done (6.4).
+2. Run reconciliation, project managers included (the digest has a `projects:` section). Workers and managers with `runtime: "herdr"` are taken over as they are, whatever terminal started them.
 3. Launch every startable `queued` worker and manager (6.4, last paragraph).
 4. Handle the chat requests that `chat-inbox` prints (6.14).
 5. Before building a brief (6.2 step 4) or a Follow-up message (6.7), read the task's `redos` and `proposal` from `state.json`, and its `request` and `requests` (the follow-ups) from its note (`note-show`).

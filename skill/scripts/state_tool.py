@@ -70,7 +70,7 @@ UA_ID_RE = re.compile(r"^(?:UA|AA)-(\d+)$")
 # Reserved user action prefixes, in English and in Japanese (a note's actions are written in its language, note_lang).
 HUB_WAIT_PREFIXES = ("Hub wait {wid} (", "マネージャーの回答待ち {wid} (")
 REVIEW_WAIT_PREFIXES = ("Review wait {wid} (", "レビュー待ち {wid} (")
-READ_ACTION_PREFIX = "Read the result of "
+READ_ACTION_PREFIX = "Read the result of w-"
 FINDING_KEYS = ("worker_id", "session_id", "title", "summary", "message_ref", "at")
 
 FOLLOW_UP_HEADING = "## Follow-ups"
@@ -157,7 +157,6 @@ NOTE_MOVED_KEYS = {
     "projects": ("name", "context_doc_url", "overview", "user_actions"),
     "history": ("title", "request", "artifacts"),
 }
-HELD_UA_PREFIX = "held-"
 CONSENT_QUOTE_ERROR = ("{prefix}: push_pr requires push_consent.text quoted from push_consent.message when present, "
                        "else from the ## 概要 of the project named by push_consent.project, the ## 完了条件 of the task with "
                        "push_consent.done_when, the @agent subtask named by push_consent.subtask, else from the task request")
@@ -717,7 +716,7 @@ def derive_status(task, workers_by_id):
         return "done"
     # Workers given up as missing deliver nothing, and a replaced worker was never verified;
     # without one verified termination the task needs a replacement or a cancel. An investigation
-    # worker that went missing while held has its verified findings, so it counts as finished.
+    # worker that went missing after its findings were recorded counts as finished.
     finding_ids = {f.get("worker_id") for f in task.get("findings", [])}
     if not any((w.get("observed_state") == "terminated" or w["id"] in kept
                 or (w.get("observed_state") == "missing" and w.get("intended_state") == "terminated" and w["id"] in finding_ids))
@@ -727,8 +726,8 @@ def derive_status(task, workers_by_id):
 
 
 def _work_finished(task, workers_by_id):
-    """Every worker of a live task has a verified result: kept, awaiting_read, or intended terminated after it was recorded."""
-    done = set(task.get("kept", [])) | set(task.get("awaiting_read", [])) | _held_ids(task)
+    """Every worker of a live task has a verified result: kept, or intended terminated after it was recorded."""
+    done = set(task.get("kept", []))
     workers = [workers_by_id.get(wid, {}) for wid in task.get("worker_ids", [])]
     return bool(workers) and all(w.get("id") in done or w.get("intended_state") == "terminated" for w in workers)
 
@@ -914,33 +913,10 @@ def _validate_last_report(prefix, report):
                 errors.append(f"{prefix}: last_report requires {key}")
     else:
         errors.append(f"{prefix}: last_report has invalid status {status!r}")
-    errors += [f"{prefix}: last_report {e}" for e in _read_confirmed_errors(report)]
     return errors
 
 
-def _read_confirmed_errors(report):
-    if "read_confirmed" not in report:
-        return []
-    if not isinstance(report["read_confirmed"], bool):
-        return ["read_confirmed must be a boolean"]
-    if report["read_confirmed"] and report.get("status") != "done":
-        return ["read_confirmed is allowed only with status done"]
-    return []
-
-
-def _read_action_worker(ua):
-    """The worker id a read-the-result user action names, or None for any other user action."""
-    description = ua.get("description")
-    if ua.get("follow_up") is not None or not isinstance(description, str) or not description.startswith(READ_ACTION_PREFIX + "w-"):
-        return None
-    return description[len(READ_ACTION_PREFIX):].split(" (", 1)[0]
-
-
-def _held_ids(task):
-    return {wid for wid in map(_read_action_worker, task.get("user_actions", [])) if wid}
-
-
-def _kept_errors(prefix, task, workers_by_id, held):
+def _kept_errors(prefix, task, workers_by_id):
     """A kept worker is a live session whose latest done is verified and recorded, kept for follow-ups until the
     task is confirmed (references/turn-end.md 6.3 step 6)."""
     kept = task.get("kept", [])
@@ -956,8 +932,8 @@ def _kept_errors(prefix, task, workers_by_id, held):
         recorded = wid in _no_result_ids(task) or _delivery_artifacts_ok(w.get("delivery"), task)
         if (wid in kept[:i] or w.get("task_id") != task.get("id") or w.get("intended_state") != "running"
                 or w.get("observed_state") not in ("running", "idle", "needs_input") or w.get("replaced_by")
-                or wid in held or report.get("status") != "done" or not recorded or not review_ok):
-            errors.append(f"{prefix}: kept {wid} needs a live, unheld worker of the task whose latest report is a "
+                or report.get("status") != "done" or not recorded or not review_ok):
+            errors.append(f"{prefix}: kept {wid} needs a live worker of the task whose latest report is a "
                           "recorded done (artifacts or no_result; an approved or waived review on a project task), once")
     return errors
 
@@ -1124,21 +1100,13 @@ def _shape_errors(state):
 
 def _pr_comment_watch_errors(task):
     errors, prefix = [], f"task {task['id']}"
-    # An object, written by earlier versions that watched only on request, counts as absent.
-    if task.get("pr_comment_watch") not in (None, False) and not isinstance(task["pr_comment_watch"], dict):
+    if task.get("pr_comment_watch") not in (None, False):
         errors.append(f"{prefix}: pr_comment_watch must be false or absent")
     seen = task.get("pr_comments_seen")
     if seen is not None and not (isinstance(seen, dict) and all(
-            PR_URL_RE.match(url) and _pr_seen_ok(mark) for url, mark in seen.items())):
+            PR_URL_RE.match(url) and isinstance(mark, str) and PR_SEEN_RE.match(mark) for url, mark in seen.items())):
         errors.append(f"{prefix}: pr_comments_seen must map PR urls to a time YYYY-MM-DDTHH:MM:SSZ")
     return errors
-
-
-def _pr_seen_ok(mark):
-    """A publication time, or the highest comment id per kind that earlier versions recorded."""
-    if isinstance(mark, dict):
-        return set(mark) <= set(PR_COMMENT_KINDS) and all(_nonneg_int(v) for v in mark.values())
-    return isinstance(mark, str) and bool(PR_SEEN_RE.match(mark))
 
 
 def _pr_ci_errors(task):
@@ -1398,20 +1366,22 @@ def validate(state, relief=None):
         for ua in task.get("user_actions", []):
             if not ua.get("id") or not isinstance(ua.get("description"), str) or not ua["description"]:
                 errors.append(f"{prefix}: user_action requires id and a description string")
+            elif ua["description"].startswith(READ_ACTION_PREFIX):
+                errors.append(f"{prefix}: user_action {ua['id']} asks to read a held worker's result, which was removed after "
+                              "version 0.3.0; ack it, and put the worker in kept")
         errors += _follow_up_errors(prefix, task, relief["user_actions"])
         if task.get("cancel"):
             for wid in task.get("worker_ids", []):
                 if workers_by_id.get(wid, {}).get("intended_state") == "running":
                     errors.append(f"{prefix}: cancelled but worker {wid} is still intended running")
-        # A no_result entry exempts its worker from delivery artifacts, so it must stay tied to that finished or held worker.
-        held = _held_ids(task)
+        # A no_result entry exempts its worker from delivery artifacts, so it must stay tied to that finished or kept worker.
         kept = task.get("kept", [])
         seen = set()
         for entry in task.get("no_result", []):
             wid = entry["worker_id"]
             w = workers_by_id.get(wid)
             if (wid in seen or w is None or w.get("task_id") != tid
-                    or (w.get("intended_state") != "terminated" and wid not in held and wid not in kept) or w.get("replaced_by")):
+                    or (w.get("intended_state") != "terminated" and wid not in kept) or w.get("replaced_by")):
                 errors.append(f"{prefix}: no_result {wid} must name a terminated, non-replaced worker of the task once")
             seen.add(wid)
         seen = set()
@@ -1422,19 +1392,7 @@ def validate(state, relief=None):
                     or w.get("session_id") != entry["session_id"]):
                 errors.append(f"{prefix}: findings {wid} must name a worker of an investigation task by its session_id, once")
             seen.add(wid)
-        errors += _kept_errors(prefix, task, workers_by_id, held)
-        # A held worker stays running only while the user still has to read its verified result.
-        finding_ids = {f["worker_id"] for f in task.get("findings", [])}
-        seen = set()
-        for wid in filter(None, map(_read_action_worker, task.get("user_actions", []))):
-            w = workers_by_id.get(wid) or {}
-            review_ok = not task.get("project_id") or (w.get("review") or {}).get("state") in ("approved", "waived")
-            if (wid in seen or not task.get("investigation") or w.get("task_id") != tid
-                    or w.get("intended_state") != "running" or w.get("observed_state") in ("terminated", "missing")
-                    or wid not in finding_ids or not review_ok):
-                errors.append(f"{prefix}: read action for {wid} needs a live, approved or waived (project) worker "
-                              "of an investigation task with findings, once")
-            seen.add(wid)
+        errors += _kept_errors(prefix, task, workers_by_id)
         cwds = [w["cwd"] for w in workers if w.get("task_id") == tid and w.get("cwd")]
         for i, artifact in enumerate(task.get("artifacts", [])):
             errors += _validate_artifact(f"{prefix} artifact[{i}]", artifact, cwds)
@@ -2031,9 +1989,6 @@ def parse_report(text, expect_task=None, expect_worker=None, allow_awaiting_mana
             isinstance(p, dict) and isinstance(p.get("text"), str) and p["text"].strip() and "\n" not in p["text"]
             and isinstance(p.get("done", False), bool) for p in plan):
         return {"ok": False, "error": "subtasks_plan must be a list of {text, done?} with one-line texts"}
-    confirmed = _read_confirmed_errors(report)
-    if confirmed:
-        return {"ok": False, "error": confirmed[0]}
     if expect_task is not None and report["task_id"] != expect_task:
         return {"ok": False, "error": f"task_id {report['task_id']!r} does not match {expect_task!r}"}
     if expect_worker is not None and report["worker_id"] != expect_worker:
@@ -3752,11 +3707,6 @@ def _review_prs(items):
             or (s.get("review") == "none" and s.get("ready") is False and s.get("ci") in ("success", "none"))]
 
 
-def _held_action(task, wid):
-    """The v1 read-the-result action a held worker stands for, so the v1 held-worker invariants keep working."""
-    return {"id": f"{HELD_UA_PREFIX}{wid}", "description": f"{READ_ACTION_PREFIX}{wid} (held)", "since": task.get("created_at")}
-
-
 def _note_title(item, props):
     # digest must not fail when the vault cannot be read: show the uid and the note path instead.
     return props.get("title") or f"{item.get('uid')} ({item.get('note')})"
@@ -3764,7 +3714,7 @@ def _note_title(item, props):
 
 def join_view(state, notes):
     """Domain view of a v3 state. notes maps uid to note text (after this commit's ops).
-    Tasks get title, request (## 概要), done_when (## 完了条件), open user actions (plus one read action per awaiting_read worker), artifacts
+    Tasks get title, request (## 概要), done_when (## 完了条件), open user actions, artifacts
     (## 成果物 rows numbered art_from or later) and status; stubs get title, request and the rows before the art_from
     of a revived task with the same id (all rows otherwise); projects get name, context_doc_url, overview (## 概要)
     and user actions."""
@@ -3791,8 +3741,7 @@ def join_view(state, notes):
         props, sections, items = parsed.get(task.get("uid"), empty)
         _fold_legacy_branches(task, artifacts_view(items, task.get("art_from")))
         task.update(title=_note_title(task, props), request=_request_text(sections.get("概要")),
-                    user_actions=(_view_user_actions(sections.get(UA_SECTION))
-                                  + [_held_action(task, wid) for wid in task.get("awaiting_read", [])]),
+                    user_actions=_view_user_actions(sections.get(UA_SECTION)),
                     agent_actions=_view_agent_actions(sections.get(UA_SECTION)),
                     subtasks=[st for st in parse_subtasks(sections.get(ST_SECTION)) if st["id"]],
                     done_when=(sections.get(DONE_WHEN_SECTION) or "").strip(),
@@ -3836,7 +3785,7 @@ def _ua_add_op(owner_id, ua):
 def split_view(view_cand, view_new, ops=None):
     """(state_v3, ops) for a view next_state returned. ops ({uid: [op, ...]}) gain a ua_add for each user action
     next_state added and a ua_ack for each it removed (including every open action of a task it moved to history).
-    awaiting_read keeps only workers whose read action is still in the view; last_action_number rises to the highest number used."""
+    last_action_number rises to the highest number used."""
     state = copy.deepcopy(view_new)
     state["schema_version"] = SCHEMA_VERSION
     ops = {uid: list(items) for uid, items in (ops or {}).items()}
@@ -3844,8 +3793,8 @@ def split_view(view_cand, view_new, ops=None):
     for key in ("tasks", "projects"):
         after_by_id = {o["id"]: o for o in view_new.get(key, [])}
         for old in view_cand.get(key, []):
-            before = {ua["id"] for ua in old.get("user_actions", []) if not _read_action_worker(ua)}
-            after = [ua for ua in after_by_id.get(old["id"], {}).get("user_actions", []) if not _read_action_worker(ua)]
+            before = {ua["id"] for ua in old.get("user_actions", [])}
+            after = after_by_id.get(old["id"], {}).get("user_actions", [])
             numbers += [_ua_number(ua["id"]) for ua in after]
             added = [_ua_add_op(old["id"], ua) for ua in after if ua["id"] not in before]
             acked = [{"op": "ua_ack", "id": i} for i in sorted(before - {ua["id"] for ua in after})]
@@ -3854,10 +3803,6 @@ def split_view(view_cand, view_new, ops=None):
             if added or acked:
                 ops.setdefault(old.get("uid"), []).extend(added + acked)
     state["supervisor"]["last_action_number"] = max(numbers)
-    for task in state["tasks"]:
-        awaiting_read = [wid for wid in task.pop("awaiting_read", []) if wid in _held_ids(task)]
-        if awaiting_read:
-            task["awaiting_read"] = awaiting_read
     cand_uids = {t["id"]: t.get("uid") for t in view_cand["tasks"]}
     for key, moved in NOTE_MOVED_KEYS.items():
         for item in state.get(key, []):
@@ -3887,6 +3832,26 @@ def _runtime_shape_errors(prefix, item):
         errors.append(f"{prefix}: art_from must be a positive integer")
     if not _nonneg_int(item.get("last_artifact_number", 0)):
         errors.append(f"{prefix}: last_artifact_number must be a non-negative integer")
+    return errors
+
+
+def _removed_form_errors(state):
+    """Forms of a v3 state that version 0.3.0 still read. A candidate that has one is refused, so that nothing it says
+    is dropped silently; each error says what to write instead."""
+    errors, gone = [], "was removed after version 0.3.0"
+    items = lambda key: [i for i in state.get(key) or [] if isinstance(i, dict)]
+    for t in items("tasks"):
+        if "awaiting_read" in t:
+            errors.append(f"task {t.get('id')}: awaiting_read {gone}; remove the key, and put a listed worker whose result "
+                          "is recorded in kept")
+    sessions = [(f"worker {w.get('id')}", w) for w in items("workers")]
+    sessions += [(f"project {p.get('id')}: manager", p.get("manager") or {}) for p in items("projects")]
+    for prefix, session in sessions:
+        if session.get("intended_state") == "running" and session.get("runtime") is None:
+            errors.append(f"{prefix}: a running session without runtime (started in the desktop app) {gone}; ask the user to "
+                          "finish it in the app, then set intended_state and observed_state to terminated")
+        if "read_confirmed" in (session.get("last_report") or {}):
+            errors.append(f"{prefix}: last_report.read_confirmed {gone}; remove the key")
     return errors
 
 
@@ -3927,9 +3892,6 @@ def _storage_errors(state, notes):
             errors += _runtime_shape_errors(prefix, item)
     stub_ids = {s.get("id") for s in state.get("history", [])}
     for t in state.get("tasks", []):
-        awaiting = t.get("awaiting_read", [])
-        if not isinstance(awaiting, list) or any(wid not in t.get("worker_ids", []) for wid in awaiting):
-            errors.append(f"tasks {t.get('id')}: awaiting_read must list workers of the task")
         if t.get("id") in stub_ids and "art_from" not in t:
             errors.append(f"tasks {t.get('id')}: a revived task needs art_from")
     return errors
@@ -4934,6 +4896,9 @@ def _commit_v3(args, current):
     candidate = _read_json(args.candidate)
     if not isinstance(candidate, dict):
         raise StateError("candidate must be a JSON object")
+    removed = _removed_form_errors(candidate)
+    if removed:
+        raise StateError(removed)
     raw_ops = _ops_arg(args.notes)
     rev = current["rev"] + 1
     warnings = []
@@ -6922,7 +6887,7 @@ def _ua_brief(ua):
 
 def _scan_ctx(kind, item, view_item, workers, live, duplicate, items):
     uas = (view_item or {}).get("user_actions") or []
-    # done/user confirms a task whose open items are only held results and the completion ask, or, with nothing open,
+    # done/user confirms a task whose only open item is the completion ask, or, with nothing open,
     # whose workers are done (the user checked the last @user subtask): anything else open is cancelled (row 15).
     rest = dict(view_item or {}, user_actions=[], subtasks=[])
     settled = (kind == "task" and not any(not st["done"] for st in (view_item or {}).get("subtasks", []))
@@ -6933,7 +6898,7 @@ def _scan_ctx(kind, item, view_item, workers, live, duplicate, items):
         active = any(_occupies(w) for w in workers if w.get("task_id") == item.get("id"))
     ctx = {"tracked": True, "live": live, "kind": kind, "active": active, "duplicate": duplicate,
            "hold": (item.get("user_hold") or {}).get("reason"), "open_ua": bool((view_item or {}).get("user_actions")),
-           "confirmable": settled and all(_read_action_worker(ua) or ua.get("detector") == "task_done" for ua in uas),
+           "confirmable": settled and all(ua.get("detector") == "task_done" for ua in uas),
            "done_proposed": bool(item.get("done_proposed"))}
     needs = artifact_needs(view_item, workers, items) if live and kind == "task" and view_item else []
     return dict(ctx, artifacts_ok=not needs), needs
@@ -7196,12 +7161,12 @@ def classify_pr_comment(comment, login, can_write):
 
 def pr_comment_message(task_id, url, comments, seen, login, can_write):
     """(message or None, new seen) for one PR. seen is the publication time of the last comment handed over (ids
-    do not work: a review comment gets its id when it is drafted, possibly before comments published earlier), or the
-    highest id per kind of earlier versions; the new seen covers the left-out comments too."""
+    do not work: a review comment gets its id when it is drafted, possibly before comments published earlier); the new
+    seen covers the left-out comments too."""
     if isinstance(seen, dict):
-        new = [c for c in comments if c["id"] > seen.get(c["kind"], 0)]
-    else:
-        new = [c for c in comments if c["at"] > (seen or "")]
+        raise StateError("pr_comments_seen holds comment ids, a form removed after version 0.3.0; "
+                         "set it to the time of the last handled comment")
+    new = [c for c in comments if c["at"] > (seen or "")]
     if not new:
         return None, seen
     groups = {"own": [], "others": []}
@@ -7249,7 +7214,7 @@ def pr_comment_poll(state, notes, prs, runner, memo):
         if author.get("login") != pr["viewer"] and author.get("__typename") != "Bot" or task.get("pr_comment_watch") is False:
             continue
         seen, last = (task.get("pr_comments_seen") or {}).get(url), sent.get(url)
-        if isinstance(last, str) and (not isinstance(seen, str) or last > seen):
+        if last and (seen is None or isinstance(seen, str) and last > seen):
             seen = last
         try:
             message, sent[url] = pr_comment_message(task["id"], url, pr["comments"], seen, pr["viewer"],

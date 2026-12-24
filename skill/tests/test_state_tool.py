@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from datetime import datetime
 from unittest import mock
 from pathlib import Path
@@ -3381,11 +3382,6 @@ def finding(wid, ref="m1", summary="Cause: retry is skipped on 429"):
             "summary": summary, "message_ref": ref, "at": NOW}
 
 
-def read_action(wid, ua_id="UA-0200"):
-    return {"id": ua_id, "since": NOW,
-            "description": f"Read the result of {wid} (T-0090|{wid} survey) in its session, then tell me or the worker that you have read it"}
-
-
 class InvestigationTest(unittest.TestCase):
     def setUp(self):
         self.current = fixture_state()
@@ -3399,8 +3395,8 @@ class InvestigationTest(unittest.TestCase):
         errors = st.validate(state)
         self.assertTrue(any(re.search(pattern, e) for e in errors), errors)
 
-    def held(self, kind="non-git"):
-        """An investigation worker verified and held for reading: findings, a read action, still running."""
+    def investigated(self, kind="non-git"):
+        """An investigation worker whose findings are recorded, still running."""
         state = fixture_state()
         task = investigation_task(state, "T-0090", "w-0090", kind)
         w = find(state["workers"], "w-0090")
@@ -3411,7 +3407,6 @@ class InvestigationTest(unittest.TestCase):
             task["artifacts"] = [{"kind": "file", "label": "notes", "path": "/data/inv/report.md"}]
         w["last_report"] = rep("m1")
         task["findings"] = [finding("w-0090")]
-        task["user_actions"] = [read_action("w-0090")]
         return state
 
     # Stage 1: recording and carry-over
@@ -3476,26 +3471,6 @@ class InvestigationTest(unittest.TestCase):
         self.assertNotIn("findings", stub)
         self.assertNotIn("investigation", stub)
 
-    def test_read_confirmed_in_report_and_last_report(self):
-        def parse(status, **extra):
-            report = dict({"task_id": "T-1", "worker_id": "w-1", "status": status, "summary": "s", "artifacts": {},
-                           "blockers": [], "next_action": ""}, **extra)
-            return st.parse_report("```supervisor-report\n" + json.dumps(report) + "\n```")
-        self.assertTrue(parse("done", read_confirmed=True)["ok"])
-        self.assertTrue(parse("done", read_confirmed=False)["ok"])
-        self.assertTrue(parse("done")["ok"])
-        self.assertEqual(parse("done", read_confirmed="true")["error"], "read_confirmed must be a boolean")
-        self.assertEqual(parse("in_progress", read_confirmed=True)["error"], "read_confirmed is allowed only with status done")
-
-        state = self.held()
-        w = find(state["workers"], "w-0090")
-        w["last_report"]["read_confirmed"] = True
-        self.assertEqual(st.validate(state), [])
-        w["last_report"]["read_confirmed"] = "true"
-        self.assertInvalid(state, "w-0090: last_report read_confirmed must be a boolean")
-        w["last_report"].update(read_confirmed=True, status="in_progress")
-        self.assertInvalid(state, "w-0090: last_report read_confirmed is allowed only with status done")
-
     def test_derived_from_shape(self):
         state = fixture_state()
         nongit_task(state, "T-0093", "w-0093", "/data/fix", "running", "idle")
@@ -3506,85 +3481,10 @@ class InvestigationTest(unittest.TestCase):
             task["derived_from"] = value
             self.assertInvalid(state, "task T-0093: derived_from must be {task_id, context} with non-empty strings")
 
-    # Stage 2: holding for the read confirmation
-
-    def test_hold_after_verification_derives_needs_user(self):
-        state = self.held()
-        new = st.next_state(fixture_state(), state, NOW)
-        self.assertEqual(find(new["tasks"], "T-0090")["status"], "needs_user")
-        self.assertEqual(find(new["workers"], "w-0090")["intended_state"], "running")
-
-    def test_hold_with_no_result_and_fail_closed(self):
-        state = self.held("git")
-        task = find(state["tasks"], "T-0090")
-        task["artifacts"], task["no_result"] = [], [no_result("w-0090")]
-        st.next_state(fixture_state(), state, NOW)
-        task["user_actions"] = []
-        self.assertRejected(state, "no_result w-0090 must name a terminated, non-replaced worker of the task once",
-                            current=fixture_state())
-
-    def test_read_action_invariants(self):
-        pattern = "read action for w-0090 needs a live"
-        base = self.held()
-        self.assertEqual(st.validate(base), [])
-        other = copy.deepcopy(base)
-        # w-0090 has a findings entry here too, so the read action fails on task membership alone.
-        investigation_task(other, "T-0095", "w-0095", cwd="/data/inv2")["findings"] = [finding("w-0095"), finding("w-0090")]
-        find(other["tasks"], "T-0095")["user_actions"] = [read_action("w-0090", "UA-0201")]
-        self.assertInvalid(other, pattern)
-        for mutate in (
-            lambda s: find(s["tasks"], "T-0090").pop("investigation"),
-            lambda s: find(s["tasks"], "T-0090").update(findings=[]),
-            lambda s: find(s["tasks"], "T-0090")["user_actions"].append(read_action("w-0090", "UA-0201")),
-            lambda s: find(s["workers"], "w-0090").update(intended_state="terminated"),
-            lambda s: find(s["workers"], "w-0090").update(observed_state="terminated"),
-            lambda s: find(s["workers"], "w-0090").update(observed_state="missing"),
-        ):
-            bad = copy.deepcopy(base)
-            mutate(bad)
-            self.assertInvalid(bad, pattern)
-
-        state = fixture_state()
-        add_project(state, last_review=1)
-        project_worker(state, "T-0090", "w-0090")
-        task = find(state["tasks"], "T-0090")
-        commit_artifacts(state, "T-0090")
-        task.update(investigation=True, findings=[finding("w-0090")], user_actions=[read_action("w-0090")])
-        w = find(state["workers"], "w-0090")
-        w["last_report"] = rep("m1")
-        for review_state, ok in (("requested", False), ("approved", True)):
-            w["review"] = review(state=review_state)
-            if ok:
-                self.assertEqual(st.validate(state), [])
-            else:
-                self.assertInvalid(state, pattern)
-        w["review"] = review(state="waived", reason="Review not needed")
-        self.assertEqual(st.validate(state), [])
-
-    def test_resolution_archives_and_requires_push_decision_for_unpushed_commit(self):
-        current = self.held()
+    def test_missing_worker_with_findings_finishes_task(self):
+        current = self.investigated()
         cand = copy.deepcopy(current)
-        find(cand["tasks"], "T-0090")["user_actions"] = []
-        find(cand["workers"], "w-0090")["intended_state"] = "terminated"
-        new = st.next_state(current, cand, NOW)
-        cand = copy.deepcopy(new)
         find(cand["tasks"], "T-0090")["confirmed"] = {"at": NOW}
-        find(cand["workers"], "w-0090")["observed_state"] = "terminated"
-        new = st.next_state(new, cand, NOW)
-        self.assertEqual(find(new["history"], "T-0090")["findings"], [finding("w-0090")])
-
-        current = self.held("git")
-        cand = copy.deepcopy(current)
-        find(cand["tasks"], "T-0090")["user_actions"] = []
-        find(cand["workers"], "w-0090")["intended_state"] = "terminated"
-        self.assertRejected(cand, "commit delivery termination requires a push-decision user_action", current=current)
-        push_decision(cand, "T-0090")
-        st.next_state(current, cand, NOW)
-
-    def test_held_missing_worker_finishes_task(self):
-        current = self.held()
-        cand = copy.deepcopy(current)
-        find(cand["tasks"], "T-0090").update(user_actions=[], confirmed={"at": NOW})
         find(cand["workers"], "w-0090").update(intended_state="terminated", observed_state="missing")
         new = st.next_state(current, cand, NOW)
         self.assertNotIn("T-0090", [t["id"] for t in new["tasks"]])
@@ -3592,51 +3492,9 @@ class InvestigationTest(unittest.TestCase):
 
         cand = copy.deepcopy(current)
         task = find(cand["tasks"], "T-0090")
-        task["user_actions"], task["findings"] = [], []
+        task["findings"] = []
         find(cand["workers"], "w-0090").update(intended_state="terminated", observed_state="missing")
         self.assertEqual(find(st.next_state(current, cand, NOW)["tasks"], "T-0090")["status"], "needs_user")
-
-    def test_project_hold_review_cycle(self):
-        current = fixture_state()
-        add_project(current, last_review=1)
-        project_worker(current, "T-0090", "w-0090")
-        commit_artifacts(current, "T-0090")
-        task = find(current["tasks"], "T-0090")
-        task.update(investigation=True, findings=[finding("w-0090")], user_actions=[read_action("w-0090")])
-        w = find(current["workers"], "w-0090")
-        w["last_report"], w["review"] = rep("m1"), review(state="approved")
-        self.assertEqual(st.validate(current), [])  # (a)
-
-        # (b) a later done returns to review: a new id, and the read action leaves with it.
-        cand = copy.deepcopy(current)
-        cand["projects"][0]["last_review_number"] = 2
-        cw = find(cand["workers"], "w-0090")
-        cw["last_report"], cw["review"] = rep("m2"), review("R-0002", "requested", "m2")
-        self.assertRejected(cand, "read action for w-0090 needs a live", current=current)
-        find(cand["tasks"], "T-0090")["user_actions"] = []
-        st.next_state(current, cand, NOW)
-
-        def resolve(review_value, observed):
-            cand = copy.deepcopy(current)
-            find(cand["tasks"], "T-0090")["user_actions"] = []
-            push_decision(cand, "T-0090")
-            cw = find(cand["workers"], "w-0090")
-            cw.update(last_report=rep("m2"), review=review_value, intended_state="terminated", observed_state=observed)
-            return cand
-
-        # (c) terminating on an approval of an older report fails the approval gate.
-        self.assertRejected(resolve(review(state="approved"), "terminated"),
-                            "terminated project worker needs an approved review of its latest report", current=current)
-        # (d) closing the held session waives the same review id, so only the approved findings reach the stub.
-        reason = "session closed while holding R-0001; later turns were not reviewed"
-        for observed in ("terminated", "missing"):
-            cand = resolve(review(state="waived", reason=reason), observed)
-            ctask = find(cand["tasks"], "T-0090")
-            ctask["user_actions"] = []
-            ctask["confirmed"] = {"at": NOW}
-            ctask["branches"][0]["pushed"] = True
-            new = st.next_state(current, cand, NOW)
-            self.assertEqual(find(new["history"], "T-0090")["findings"], [finding("w-0090")])
 
 
 
@@ -4604,19 +4462,6 @@ class ViewTest(unittest.TestCase):
         done = st.parse_user_actions(note_section(st.apply_note_ops(notes["u7"], ops["u7"], NOW, 3)[0], "アクション"))
         self.assertEqual([(u["id"], u["detector"], st.ua_open(u)) for u in done], [("UA-0041", "start_possible", False)])
 
-    def test_held_worker_reads_as_a_read_action(self):
-        self.task["awaiting_read"] = ["w-0020"]
-        view = st.join_view(self.state, self.notes)
-        task = find(view["tasks"], "T-0020")
-        self.assertEqual(st._held_ids(task), {"w-0020"})
-        state, _ = st.split_view(view, view)
-        self.assertEqual(find(state["tasks"], "T-0020")["awaiting_read"], ["w-0020"])
-        cleared = copy.deepcopy(view)
-        find(cleared["tasks"], "T-0020")["user_actions"] = [u for u in task["user_actions"] if not st._read_action_worker(u)]
-        state, ops = st.split_view(view, cleared)
-        self.assertNotIn("held", find(state["tasks"], "T-0020"))
-        self.assertEqual(ops, {})
-
     def test_task_waiting_for_its_location_needs_no_worker(self):
         view = st.join_view(self.state, self.notes)
         task = find(view["tasks"], "T-0020")
@@ -4629,7 +4474,6 @@ class ViewTest(unittest.TestCase):
         cases = [
             (lambda s: self.task.__setitem__("title", "x"), "['title'] belong to the note"),
             (lambda s: self.task.__setitem__("uid", "nope"), "note nope not found"),
-            (lambda s: self.task.__setitem__("awaiting_read", ["w-9999"]), "awaiting_read must list workers of the task"),
             (lambda s: self.task.__setitem__("user_hold", {"at": NOW, "reason": "later"}), "user_hold must be"),
             (lambda s: self.task.__setitem__("note_seen", {"status": 1}), "note_seen must be"),
             (lambda s: s["history"].append({"id": "T-0020", "uid": "20261110_090000", "archived_at": NOW}),
@@ -4657,7 +4501,7 @@ def wk(intended="running", observed="idle", **kw):
 
 class NotePropsTest(unittest.TestCase):
     def test_task_rows(self):
-        read = {"id": "held-w-0020", "description": "Read the result of w-0020 (held)", "since": NOW}
+        ask = {"id": "UA-0002", "description": "r", "since": NOW}
         rows = [
             (item(confirmed={"at": NOW}), wk(), ("done", "user")),
             (item(cancel={"at": NOW, "reason": "x"}), wk("terminated", "idle"), ("archived", None)),
@@ -4665,8 +4509,8 @@ class NotePropsTest(unittest.TestCase):
             (item(user_hold={"at": NOW, "reason": "pause"}, artifacts_quarantine={"at": NOW, "ua": "UA-0001"},
                   user_actions=[{"id": "UA-0001", "description": "q", "since": NOW}]), wk(), None),
             (item(), wk("terminated", "terminated"), ("done", "user")),
-            (item(user_actions=[read]), wk(), ("in progress", "user")),
-            (item(user_actions=[read, {"id": "UA-0001", "description": "q", "since": NOW}]), wk(), ("in progress", "user")),
+            (item(user_actions=[ask]), wk(), ("in progress", "user")),
+            (item(user_actions=[ask, {"id": "UA-0001", "description": "q", "since": NOW}]), wk(), ("in progress", "user")),
             (item(artifacts_quarantine={"at": NOW, "ua": "UA-0001"},
                   user_actions=[{"id": "UA-0001", "description": "q", "since": NOW}]), wk(), ("in progress", "user")),
             (item(), wk("terminated", "terminated", **{"intended_state": "running"}), ("in progress", "user")),
@@ -5103,8 +4947,16 @@ class VaultEnv:
     def values(self, uid):
         return st.note_values(self.text(uid))
 
+    def herdr(self, state):
+        """commit takes no running session without a runtime; the task and project helpers above set none."""
+        sessions = [(w, w["id"]) for w in state["workers"]] + [(p["manager"], p["id"].lower()) for p in state.get("projects", [])]
+        for session, handle in sessions:
+            if session["intended_state"] == "running" and "runtime" not in session:
+                session.update(runtime="herdr", handle=handle, session_id=str(uuid.uuid5(uuid.NAMESPACE_OID, handle)))
+        return state
+
     def save(self):
-        self.state_path.write_text(st.serialize(self.state), encoding="utf-8")
+        self.state_path.write_text(st.serialize(self.herdr(self.state)), encoding="utf-8")
 
     def load(self):
         return json.loads(self.state_path.read_text(encoding="utf-8"))
@@ -5116,7 +4968,7 @@ class VaultEnv:
         return code, out.getvalue(), err.getvalue()
 
     def commit(self, cand=None, ops=None):
-        (self.dir / "state.next.json").write_text(st.serialize(cand if cand is not None else self.load()), encoding="utf-8")
+        (self.dir / "state.next.json").write_text(st.serialize(self.herdr(cand if cand is not None else self.load())), encoding="utf-8")
         argv = ["commit", "--state", str(self.state_path), "--candidate", str(self.dir / "state.next.json")]
         if ops is not None:
             (self.dir / "state.next.notes.json").write_text(json.dumps(ops, ensure_ascii=False), encoding="utf-8")
@@ -5204,18 +5056,63 @@ class NoteCommitTest(unittest.TestCase):
         self.assertEqual(props["parent"], f"[[{project_note['uid']}|Work MCP]]")
         self.assertEqual(self.env.scan(), {"events": [], "warnings": []})
 
-    def test_held_task_waits_for_the_user_and_done_user_confirms(self):
-        cand = self.env.load()
-        f = dict(finding("w-0020"), title=find(cand["workers"], "w-0020").get("title"),
-                 session_id=find(cand["workers"], "w-0020").get("session_id"))
-        find(cand["tasks"], "T-0020").update(awaiting_read=["w-0020"], investigation=True, findings=[f])
-        code, _, err = self.env.commit(cand)
+    def test_a_candidate_with_a_removed_form_is_refused_and_can_be_repaired(self):
+        last = {"message_ref": "m1", "status": "done", "summary": "s", "next_action": "", "at": NOW}
+        project = add_project({"supervisor": {}})
+        cases = [
+            (lambda s, t, w: t.update(awaiting_read=["w-0020"]), "task T-0020: awaiting_read was removed after version 0.3.0; remove the key"),
+            (lambda s, t, w: w.pop("runtime"), "worker w-0020: a running session without runtime"),
+            (lambda s, t, w: s.update(projects=[project]), "project P-0001: manager: a running session without runtime"),
+            (lambda s, t, w: w.update(last_report=dict(last, read_confirmed=True)), "worker w-0020: last_report.read_confirmed was removed"),
+            (lambda s, t, w: t.update(pr_comment_watch={"action": "AA-0005", "at": NOW}), "pr_comment_watch must be false or absent"),
+            (lambda s, t, w: t.update(pr_comments_seen={PRW: {"inline": 1}}), "pr_comments_seen must map PR urls to a time"),
+        ]
+        for mutate, message in cases:
+            with self.subTest(message=message):
+                old = self.env.load()
+                mutate(old, find(old["tasks"], "T-0020"), find(old["workers"], "w-0020"))
+                self.env.state_path.write_text(st.serialize(old), encoding="utf-8")
+                before, note_before = self.env.state_path.read_bytes(), self.env.text(U1)
+                with mock.patch.object(self.env, "herdr", lambda state: state):
+                    code, _, err = self.env.commit(old)
+                self.assertEqual(code, 1)
+                self.assertIn(message, err)
+                self.assertEqual((self.env.state_path.read_bytes(), self.env.text(U1)), (before, note_before))
+                self.env.save()
+        # What the message says to do is accepted, also when the current state still has the form.
+        old = self.env.load()
+        find(old["tasks"], "T-0020").update(awaiting_read=["w-0020"], no_result=[{"worker_id": "w-0020", "summary": "s", "at": NOW}])
+        find(old["workers"], "w-0020")["last_report"] = last
+        self.env.state_path.write_text(st.serialize(old), encoding="utf-8")
+        task = find(old["tasks"], "T-0020")
+        del task["awaiting_read"]
+        task["kept"] = ["w-0020"]
+        code, _, err = self.env.commit(old, {U1: [{"op": "report_set", "text": "ok"}]})
         self.assertEqual(code, 0, err)
-        self.assertEqual(st._pair(self.env.values(U1)), ("in progress", "user"))
-        self.assertEqual(self.env.commit()[0], 0)
-        self.env.put(U1, self.env.text(U1).replace('status: "in progress"', 'status: "done"'))
-        events = self.env.scan()["events"]
-        self.assertEqual([(e["uid"], e["event"], e["row"]) for e in events], [(U1, "confirm", 13)])
+
+    def test_an_open_read_action_in_a_note_is_refused_until_it_is_acked(self):
+        read = [{"op": "ua_add", "ua": ua(90, "Read the result of w-0020 (held)", since=NOW)}]
+        before = self.env.text(U1)
+        code, _, err = self.env.commit(ops={U1: read})
+        self.assertEqual(code, 1)
+        self.assertIn("UA-0090 asks to read a held worker's result, which was removed after version 0.3.0", err)
+        self.assertEqual(self.env.text(U1), before)
+        self.env.put(U1, st.apply_note_ops(before, read, NOW, 1)[0])
+        self.assertEqual(self.env.commit()[0], 1)
+        code, _, err = self.env.commit(ops={U1: [{"op": "ua_ack", "id": "UA-0090"}]})
+        self.assertEqual(code, 0, err)
+
+    def test_a_finished_session_without_runtime_and_session_ids_still_commit(self):
+        old = self.env.load()
+        old["supervisor"]["session_ids"] = ["sess_sup_01", "sess_sup_02"]
+        w = find(old["workers"], "w-0020")
+        w.update(intended_state="terminated", observed_state="terminated", session_id="sess_x")
+        del w["runtime"]
+        find(old["tasks"], "T-0020")["cancel"] = {"at": NOW, "reason": "x"}
+        self.env.state_path.write_text(st.serialize(old), encoding="utf-8")
+        code, _, err = self.env.commit(old)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.env.load()["supervisor"]["session_ids"], ["sess_sup_01", "sess_sup_02"])
 
     def test_kept_task_gets_the_completion_ask_and_done_user_confirms(self):
         cand = self.env.load()
@@ -7858,8 +7755,8 @@ class PrCommentWatchTest(unittest.TestCase):
         expected = (f"pr-comments: T-0030 {PRW} own=inline:11 others=- seen={at(12)}", at(12))
         self.assertEqual(message(at(10)), expected)
         self.assertEqual(message(at(12)), (None, at(12)))
-        # The ids per kind that an earlier version recorded still count.
-        self.assertEqual(message({"inline": 10, "review": 7}), expected)
+        with self.assertRaisesRegex(st.StateError, "removed after version 0.3.0"):
+            message({"inline": 10, "review": 7})
 
     def test_a_review_drafted_before_and_submitted_after_a_reply_is_not_lost(self):
         gh = FakeGh({"issue": [gh_comment(20, "me", st.WORKER_MARK + " done", minute=20)],
@@ -7871,7 +7768,7 @@ class PrCommentWatchTest(unittest.TestCase):
         gh = FakeGh({"inline": [gh_comment(1, "me", "x")]})
         told = [f"pr-comments: T-0030 {PRW} own=inline:1 others=- seen={at(1)}"]
         hold = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
-        cases = [({}, told), ({"pr_comment_watch": {"action": "AA-0005", "at": NOW}}, told), ({"pr_comment_watch": False}, []),
+        cases = [({}, told), ({"pr_comment_watch": False}, []),
                  ({"user_hold": hold}, []), ({"cancel": {"at": NOW, "reason": "x"}}, [])]
         for fields, expected in cases:
             with self.subTest(fields=fields):
@@ -7915,20 +7812,21 @@ class PrCommentWatchTest(unittest.TestCase):
             gh.permission_error = refused
             self.assertEqual(poll_comments(self.view(), gh, {}), [f"pr-comments: T-0030 {PRW} own=issue:2 others=- seen={at(2)}"])
 
-    def test_the_ids_of_an_earlier_version_do_not_break_the_memo(self):
-        gh, memo = FakeGh({"issue": [gh_comment(1, "me", "x")]}), {}
-        self.assertEqual(poll_comments(self.view(seen={"issue": 1}), gh, memo), [])
-        self.assertEqual(poll_comments(self.view(seen=at(1)), gh, memo), [])
+    def test_the_ids_of_an_earlier_version_are_reported_and_nothing_is_sent(self):
+        gh, memo, err = FakeGh({"issue": [gh_comment(1, "me", "x")]}), {"pr_seen": {PRW: at(1)}}, io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(poll_comments(self.view(seen={"issue": 1}), gh, memo), [])
+        self.assertIn("pr_comments_seen holds comment ids", err.getvalue())
 
     def test_a_closed_pr_is_not_answered(self):
         gh = FakeGh({"inline": [gh_comment(1, "me", "x")]}, state="MERGED")
         self.assertEqual(poll_comments(self.view(), gh, {}), [])
 
     def test_validate_watch_and_seen(self):
-        for watch in (None, False, {"action": "AA-0005", "at": NOW}):
+        for watch in (None, False):
             self.assertEqual(st._pr_comment_watch_errors({"id": "T-0030", "pr_comment_watch": watch, "pr_comments_seen": {PRW: at(3)}}), [])
         for bad in ({"pr_comment_watch": True}, {"pr_comments_seen": {PRW: {"push": 1}}},
-                    {"pr_comments_seen": {"https://x/y": {"inline": 1}}}, {"pr_comments_seen": {PRW: {"inline": -1}}}, {"pr_comments_seen": {PRW: "yesterday"}}):
+                    {"pr_comments_seen": {"https://x/y": {"inline": 1}}}, {"pr_comments_seen": {PRW: {"inline": 1}}}, {"pr_comment_watch": {"action": "AA-0005", "at": NOW}}, {"pr_comments_seen": {PRW: "yesterday"}}):
             with self.subTest(bad=bad):
                 self.assertTrue(st._pr_comment_watch_errors(dict({"id": "T-0030"}, **bad)))
 
@@ -8661,7 +8559,7 @@ class ObsidianVaultTest(unittest.TestCase):
 
     def observe(self, env, observed, edit=lambda cand: None):
         cand = env.load()
-        find(cand["workers"], "w-0020").update(intended_state="running", observed_state=observed, session_id="s-1")
+        find(cand["workers"], "w-0020").update(intended_state="running", observed_state=observed, session_id=SID)
         edit(cand)
         code, _, err = env.commit(cand)
         self.assertEqual(code, 0, err)
