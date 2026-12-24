@@ -168,6 +168,14 @@ describe("artifactTarget", () => {
 		});
 	});
 
+	it("makes no link of a url that is not http(s)", () => {
+		expect(artifactTarget(item("javascript:alert(1)", null), "/v")).toBeNull();
+		expect(artifactTarget(item("file:///v/a.md", "/v/a.md"), "/v")).toEqual({
+			kind: "vault",
+			path: "a.md",
+		});
+	});
+
 	it("leads a file under the vault to its vault path, and any other file to its absolute path", () => {
 		expect(artifactTarget(item(null, "/v/a/b.md"), "/v/")).toEqual({
 			kind: "vault",
@@ -233,5 +241,23 @@ describe("noteActions", () => {
 			},
 		]);
 		for (const a of actions) expect(lines[a.line]).toContain(a.title);
+	});
+
+	it("reads past a code block, and nothing inside it", () => {
+		const text = [
+			"## アクション",
+			"### [UA-0001] @user 実行してください",
+			"```sh",
+			"# install",
+			"### [UA-0009] @user example",
+			"~~~",
+			"```",
+			"### [UA-0002] @user 選んでください",
+			"## 成果物",
+		].join("\n");
+		expect(noteActions(text).map((a) => [a.id, a.line])).toEqual([
+			["UA-0001", 1],
+			["UA-0002", 7],
+		]);
 	});
 });

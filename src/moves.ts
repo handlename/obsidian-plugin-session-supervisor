@@ -1,5 +1,5 @@
 import MOVES from "./moves.json";
-import { sectionLines } from "./note-info";
+import { withoutFences } from "./note-info";
 
 export type Kind = "task" | "project";
 export type Guard =
@@ -85,12 +85,33 @@ export function availableMoves(note: NoteState): Move[] {
 export const CANCEL_REASON_SECTION = "取り消し理由";
 export const HOLD_REASON_SECTION = "保留理由";
 
+const isLaterSection = (line: string) =>
+	["## 関連ノート", "## 関連資料", "## ログ"].includes(line);
+
+/**
+ * The lines [start, end) of the reason section, its heading included; null when text has none. A `# ` in a fenced code
+ * block does not end it, but a later section always does, so that an unclosed fence never takes the rest of the note.
+ */
+function reasonSpan(lines: string[], section: string): [number, number] | null {
+	const start = lines.indexOf(`## ${section}`);
+	if (start < 0) return null;
+	const rest = withoutFences(lines.slice(start + 1));
+	const end = rest.findIndex(
+		(l, i) => /^#{1,2} /.test(l) || isLaterSection(lines[start + 1 + i] ?? ""),
+	);
+	return [start, end < 0 ? lines.length : start + 1 + end];
+}
+
 /** The body of the reason section `## <section>` of text, "" when it has none. */
 export function reasonOf(text: string, section: string): string {
-	return sectionLines(text, section)
-		.map(([line]) => line)
-		.join("\n")
-		.trim();
+	const lines = text.split("\n");
+	const span = reasonSpan(lines, section);
+	return span
+		? lines
+				.slice(span[0] + 1, span[1])
+				.join("\n")
+				.trim()
+		: "";
 }
 
 /**
@@ -104,18 +125,14 @@ export function withReason(
 	reason: string,
 ): string {
 	const lines = text.split("\n");
-	const head = `## ${section}`;
-	const block = reason.trim() ? [head, "", reason.trim(), ""] : [];
-	const start = lines.indexOf(head);
-	if (start >= 0) {
-		const end = lines.findIndex((l, i) => i > start && /^#{1,2} /.test(l));
-		lines.splice(start, (end < 0 ? lines.length : end) - start, ...block);
+	const block = reason.trim() ? [`## ${section}`, "", reason.trim(), ""] : [];
+	const span = reasonSpan(lines, section);
+	if (span) {
+		lines.splice(span[0], span[1] - span[0], ...block);
 		return lines.join("\n");
 	}
 	if (!block.length) return text;
-	const next = lines.findIndex((l) =>
-		["## 関連ノート", "## 関連資料", "## ログ"].includes(l),
-	);
+	const next = lines.findIndex(isLaterSection);
 	if (next < 0) return `${text.replace(/\n*$/, "")}\n\n${block.join("\n")}`;
 	lines.splice(next, 0, ...(lines[next - 1]?.trim() ? [""] : []), ...block);
 	return lines.join("\n");

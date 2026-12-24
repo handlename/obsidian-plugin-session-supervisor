@@ -26,9 +26,25 @@ export interface ActionItem {
 	done: boolean;
 }
 
-/** The body of `## <name>` with each line's index: from below the heading up to the next heading of level 1 or 2. */
+/** lines with those of fenced code blocks blanked out, by the rule of state_tool's `_strip_ignored`. */
+export function withoutFences(lines: string[]): string[] {
+	let fence: string | null = null;
+	return lines.map((line) => {
+		if (fence === null) {
+			fence = line.match(/^\s*(`{3,}|~{3,})/)?.[1] ?? null;
+			return fence === null ? line : "";
+		}
+		if (line.trim() === fence) fence = null;
+		return "";
+	});
+}
+
+/**
+ * The body of `## <name>` with each line's index: from below the heading up to the next heading of level 1 or 2.
+ * Fenced code blocks hold no headings, and their lines are blank.
+ */
 export function sectionLines(text: string, name: string): [string, number][] {
-	const lines = text.split("\n");
+	const lines = withoutFences(text.split("\n"));
 	const start = lines.findIndex((l) => l.trimEnd() === `## ${name}`);
 	if (start < 0) return [];
 	const rest = lines.map((l, i): [string, number] => [l, i]).slice(start + 1);
@@ -122,12 +138,13 @@ export type ArtifactTarget =
 	/** A file outside the vault, by its absolute path. */
 	| { kind: "external"; path: string };
 
-/** Where an artifact row leads: its url, else its file inside or outside the vault at vaultBase (null when unknown). */
+/** Where an artifact row leads: its http(s) url, else its file inside or outside the vault at vaultBase (null when unknown). */
 export function artifactTarget(
 	item: ArtifactItem,
 	vaultBase: string | null,
 ): ArtifactTarget | null {
-	if (item.url) return { kind: "url", url: item.url };
+	if (item.url && /^https?:\/\//i.test(item.url))
+		return { kind: "url", url: item.url };
 	if (!item.path) return null;
 	const slash = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
 	const base = vaultBase && slash(vaultBase);
