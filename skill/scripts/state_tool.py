@@ -2507,8 +2507,9 @@ def _fm_scalar(raw):
 def _frontmatter(text):
     """Line-oriented frontmatter subset, or None when the text does not start with `---`.
     entries: (key, start, end, value) with end exclusive, so a block list's `  - x` lines belong to its key."""
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip("\r\n") != "---":
+    # Not splitlines(): it also splits at U+2028, U+0085 and others, which a YAML value may contain.
+    lines = re.split(r"(?<=\n)", text)
+    if lines[0].rstrip("\r\n") != "---":
         return None
     close = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
     if close is None:
