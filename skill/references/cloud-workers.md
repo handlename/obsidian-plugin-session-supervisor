@@ -66,7 +66,22 @@ Every message that [worker-prompt.md](worker-prompt.md) sends with `hc send <ter
 
 Nudge: "Your last turn ended without a report in the mailbox. Write it as your brief says (ArtifactData, collection `reports`), then end the turn."
 
-The Interactive message has no cloud form: a cloud worker is never interactive.
+The Interactive message has no cloud form: a cloud worker is never interactive. The Push follow-up has another form (next section).
+
+## Pull request (6.3 step 7)
+
+The commits of a cloud worker are already on origin, so only a pull request is left to ask for. Once the user has allowed one, reuse the worker as in 6.3 step 7, but send it this message with `cloud-send` instead of the Push follow-up. There is no push decision to resolve, and `commit` refuses a `push_consent.message` without one: record a consent given in this chat as an agent action first (6.7), and name it in `push_consent.action` in the next candidate (6.3 step 6, Consent from the action). `{commit}` is the verified head, and `{base}` the branch that `{pr_base_flag}` would name, or the remote default branch (without `origin/`) when that flag is empty.
+
+````markdown
+The user allowed a pull request for your branch `{branch}`: `> {task.push_consent.text}`. Its commits are already on origin.
+
+1. Confirm that `git ls-remote origin refs/heads/{branch}` prints `{commit}`. If it does not, open nothing and end the turn with status `needs_input`, putting the value in `blockers`.
+2. When `gh api "repos/<owner>/<repo>/pulls?head=<owner>:{branch}&state=open"` lists a pull request, report that one. Otherwise open one with `gh api repos/<owner>/<repo>/pulls -f title="<title>" -f head={branch} -f base={base} -F body=@<file>`. Write the body to a file outside the commit; it starts with `<sub>🤖 by session-supervisor worker</sub>`.
+
+Make no new commits. End the turn and write your report as your brief says, with `branch` = `{branch}`, `commit` = `{commit}`, and the pull request's URL in `pr`.
+````
+
+Verify it as below, and confirm the pull request with `observe` (6.0, purpose `pr-state`, target `repo` = `cwd`, `branch`).
 
 ## Verification (6.3 step 5)
 
