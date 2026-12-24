@@ -42,6 +42,9 @@ INTENDED_STATES = ("queued", "running", "terminated")
 OBSERVED_STATES = ("none", "running", "idle", "needs_input", "terminated", "missing")
 MODELS = ("opus", "sonnet", "haiku")
 SUPERVISOR_MODEL = "opus"
+# Settings of sv only, not of sv-chat. The claude.ai connectors (Slack, Notion, ...) are tools sv must not use, and their
+# names alone fill its context; claude-artifacts, which holds the mailbox of cloud workers, is not one of them.
+SUPERVISOR_SETTINGS = {"model": SUPERVISOR_MODEL, "disableClaudeAiConnectors": True}
 ACTIVE_OBSERVED = ("running", "idle", "needs_input", "missing")
 TASK_STATUSES = ("needs_user", "running", "waiting", "done")
 # doc: a document that has only a URL, such as a Claude Artifact on claude.ai.
@@ -5260,7 +5263,7 @@ def cmd_setup(args):
         ("PreToolUse", GUARD_MATCHER, guard_hook_command(script, target)),
     )
     # A model the user already chose is kept; the Capability check (references/capability-check.md) reports a non-opus supervisor.
-    report.append((_install_hooks(settings_path, settings, wanted, {"model": SUPERVISOR_MODEL}), settings_path))
+    report.append((_install_hooks(settings_path, settings, wanted, SUPERVISOR_SETTINGS), settings_path))
 
     if state_path.exists():
         report.append(("exists", state_path))
