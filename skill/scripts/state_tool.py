@@ -120,7 +120,7 @@ NOTE_ASSIGNEES = ASSIGNEES + ("external",)
 EXTERNAL_PAIR = ("waiting", "external")
 REVIEW_WAIT_TEXT = {"ja": "PR のレビュー: {labels}", "en": "Review of {labels}"}
 NOTE_KEYS = ("uid", "title", "para", "aliases", "created_at", "archived_at", "tags", "start_date", "due_date",
-             "pending_until", "started_at", "completed_at", "status", "assignee", "waiting_for", "summary", "subtasks", "task_id", "project_id", "parent", "proposed_by",
+             "pending_until", "started_at", "completed_at", "agent_cost", "agent_cost_estimated", "status", "assignee", "waiting_for", "summary", "subtasks", "task_id", "project_id", "parent", "proposed_by",
              "follows")
 NOTE_RAW_KEYS = ("created_at", "archived_at")
 NOTE_SUMMARY_MAX = 80
@@ -2601,12 +2601,13 @@ def new_note_text(uid, title, kind, status, assignee, now, request="", parent=No
         "archived_at": None,
         "tags": list(NOTE_TAGS[kind]) + project_tags(list(parent_tags or ())),
         "start_date": None, "due_date": None, "pending_until": None,
-        "started_at": None, "completed_at": None, "status": status, "assignee": assignee, "summary": None,
+        "started_at": None, "completed_at": None, "agent_cost": None, "status": status, "assignee": assignee, "summary": None,
         "parent": f"[[{parent}{alias}]]" if parent else None, "follows": f"[[{follows}]]" if follows else None,
         "proposed_by": proposed_by,
     }
     head = "".join(_prop_line(k, values[k]) + "\n" for k in NOTE_KEYS
-                   if k in values and (values[k] is not None or k not in ("parent", "proposed_by", "follows")))
+                   if k in values and (values[k] is not None or k not in ("parent", "proposed_by", "follows"))
+                   and (k != "agent_cost" or kind == "task"))
     content = (request or "").strip("\n")
     if original and original.strip("\n"):
         content = "\n\n".join(c for c in (content, "\n".join([QUOTE_HEAD] + _quote(original.strip("\n")))) if c)
@@ -4889,6 +4890,163 @@ def _just_started(kind, item, workers, current):
             and all(s.get("observed_state", "none") == "none" for s in before))
 
 
+# USD per million tokens: (input, cache read, output); a cache write costs 1.25 (5 minutes) or 2 (1 hour) times the input.
+# From https://platform.claude.com/docs/en/about-claude/pricing and .../models/overview, read on 2026-12-25. Only sessions
+# without a total of Claude Code use it (state-schema.md, Agent cost): add a new model here, or its cost stays unknown.
+MODEL_PRICES = {
+    "claude-fable-5-2": (8, 0.2, 40), "claude-fable-5-1": (10, 0.25, 50), "claude-fable-5": (10, 1, 50),
+    "claude-opus-5-6": (4, 0.2, 20), "claude-opus-5-5": (4, 0.2, 20), "claude-opus-5": (5, 0.5, 25),
+    "claude-opus-4-8": (5, 0.5, 25), "claude-opus-4-7": (5, 0.5, 25), "claude-opus-4-6": (5, 0.5, 25),
+    "claude-opus-4-5": (5, 0.5, 25),
+    "claude-sonnet-5-6": (2, 0.1, 10), "claude-sonnet-5-5": (2, 0.1, 10), "claude-sonnet-5": (2, 0.2, 10),
+    "claude-sonnet-4-6": (3, 0.3, 15), "claude-sonnet-4-5": (3, 0.3, 15),
+    "claude-haiku-5-5": (0.1, 0.01, 0.5), "claude-haiku-4-5": (1, 0.1, 5),
+}
+# {model: (prompt tokens, factor)}: a request with a longer prompt costs factor times as much.
+LONG_PROMPT_PRICES = {"claude-haiku-5-5": (100_000, 5)}
+FAST_MODE_MODELS = ("claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5")
+FAST_MODE_FACTOR = 2
+US_INFERENCE_FACTOR = 1.1
+WEB_SEARCH_USD = 0.01
+AGENT_COST_TEXT = {
+    "ja": {"head": "agent_cost を記録できませんでした: {reasons}", "cloud": "クラウドのセッションの transcript はこのマシンにありません",
+           "transcript": "transcript が見つからないか、読めません", "usage": "transcript に使用量の記録がありません",
+           "price": "{model} の価格が分かりません", "earlier": "再開前の作業の費用が記録されていません"},
+    "en": {"head": "agent_cost was not recorded: {reasons}", "cloud": "the transcript of a cloud session is not on this machine",
+           "transcript": "its transcript is missing or cannot be read", "usage": "its transcript has no usage record",
+           "price": "the price of {model} is unknown", "earlier": "the cost of the work before the reopening is not recorded"},
+}
+
+
+def request_cost(message):
+    """USD of one API response by its usage, or None when its model or speed has no known price."""
+    usage = message["usage"]
+    model = re.sub(r"-\d{8}$", "", message.get("model") or "")
+    fast = usage.get("speed") == "fast"
+    if model not in MODEL_PRICES or (fast and model not in FAST_MODE_MODELS) or usage.get("speed") not in (None, "standard", "fast"):
+        return None
+    price_in, price_read, price_out = MODEL_PRICES[model]
+    fresh, read, written = (usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    hour = (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
+    cost = (fresh * price_in + read * price_read + ((written - hour) * 1.25 + hour * 2) * price_in
+            + (usage.get("output_tokens") or 0) * price_out) / 1e6
+    limit, factor = LONG_PROMPT_PRICES.get(model, (None, 1))
+    if limit and fresh + read + written > limit:
+        cost *= factor
+    cost *= (FAST_MODE_FACTOR if fast else 1) * (US_INFERENCE_FACTOR if usage.get("inference_geo") == "us" else 1)
+    return cost + ((usage.get("server_tool_use") or {}).get("web_search_requests") or 0) * WEB_SEARCH_USD
+
+
+def _responses(lines):
+    """{message id: message} of the API responses in transcript lines. A response spans several lines with the same id;
+    the last one has its final usage."""
+    found = {}
+    for line in lines:
+        if '"assistant"' not in line:
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        message = entry.get("message") if isinstance(entry, dict) and entry.get("type") == "assistant" else None
+        if isinstance(message, dict) and isinstance(message.get("usage"), dict) and message.get("model") != "<synthetic>":
+            found[message.get("id") or entry.get("uuid")] = message
+    return found
+
+
+def session_cost(path):
+    """(USD, estimated) of a finished session with its subagents, or (None, (reason, model)). Claude Code writes the
+    session's running total as a `cost-state` line when it exits; without one that covers the whole session (a crash, a
+    model Claude Code has no price for), the cost is estimated from the usage of each response."""
+    total, before, since = None, [], []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"cost-state"' in line:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    entry = None
+                if isinstance(entry, dict) and entry.get("type") == "cost-state" and entry.get("sessionId", path.stem) == path.stem:
+                    total, before, since = entry, before + since, []
+            elif '"assistant"' in line:
+                since.append(line)
+    usd = (total or {}).get("totalCostUSD")
+    known = isinstance(usd, (int, float)) and not isinstance(usd, bool) and usd >= 0 and not total.get("hasUnknownModelCost")
+    if known and not _responses(since):
+        return usd, False
+    responses = _responses(before + since)
+    for sub in sorted(path.with_suffix("").rglob("*.jsonl")):
+        with open(sub, encoding="utf-8", errors="replace") as f:
+            responses.update(_responses(f))
+    if not responses:
+        return None, ("usage", None)
+    unpriced = [m.get("model") for m in responses.values() if request_cost(m) is None]
+    if unpriced:
+        return None, ("price", unpriced[0])
+    # A total written before the session went on is still a lower bound.
+    return max(sum(map(request_cost, responses.values())), usd if known else 0), True
+
+
+def task_cost(task, workers):
+    """(USD, estimated, problems) of the workers of a finished task, each session counted once. problems is
+    [(worker id, reason, model)]: with one of them the sum is incomplete."""
+    usd, estimated, problems, counted = 0, False, [], set()
+    for wid in task.get("worker_ids", []):
+        worker = workers.get(wid) or {}
+        sid, observed = worker.get("session_id"), worker.get("observed_state", "none")
+        if not sid or observed == "none" or sid in counted:
+            continue
+        counted.add(sid)
+        if worker.get("runtime") == "cloud":
+            problems.append((wid, "cloud", None))
+            continue
+        try:
+            path = _transcript_path(worker.get("cwd") or "", sid)
+        except StateError:
+            # A launch given up as missing never started: it left neither a transcript nor a report.
+            if observed != "missing" or worker.get("last_report"):
+                problems.append((wid, "transcript", None))
+            continue
+        try:
+            cost, detail = session_cost(path)
+        except (OSError, TypeError, ValueError, AttributeError):
+            # The transcript format is internal to Claude Code; a change of it must not stop commit.
+            problems.append((wid, "transcript", None))
+            continue
+        if cost is None:
+            problems.append((wid, *detail))
+        else:
+            usd, estimated = usd + cost, estimated or detail
+    return usd, estimated, problems
+
+
+def agent_cost_changes(task, workers, props, lang):
+    """(props, log text or None) for the note of a task that moves to history. A reopened task (`art_from`) adds the
+    cost of its new workers to the value of the note."""
+    if not any((workers.get(wid) or {}).get("session_id") and workers[wid].get("observed_state", "none") != "none"
+               for wid in task.get("worker_ids", [])):
+        return {}, None
+    reopened = "art_from" in task
+    if props.get("agent_cost") not in (None, "") and not reopened:
+        return {}, None
+    # The frontmatter reader gives numbers as text.
+    earlier = props.get("agent_cost") if re.fullmatch(r"\d+(\.\d+)?", str(props.get("agent_cost"))) else None
+    usd, estimated, problems = task_cost(task, workers)
+    texts = AGENT_COST_TEXT[lang]
+    reasons = [f"{wid} ({texts[reason].format(model=model)})" for wid, reason, model in problems]
+    if reopened and earlier is None:
+        reasons.append(texts["earlier"])
+    if reasons:
+        cleared = {k: None for k in ("agent_cost", "agent_cost_estimated") if props.get(k) not in (None, "")}
+        return cleared, texts["head"].format(reasons=", ".join(reasons))
+    if not usd:
+        return {}, None
+    changes = {"agent_cost": round(usd + float(earlier or 0), 2)}
+    if estimated:
+        changes["agent_cost_estimated"] = True
+    return changes, None
+
+
 def _commit_v3(args, current):
     now = _now()
     note_conf = _note_props_for(args.state)
@@ -5007,6 +5165,22 @@ def _commit_v3(args, current):
                 props[uid] = dict(props.get(uid, {}), **changes)
             except StateError as e:
                 problems.append(f"{paths[uid]}: props not written ({e})")
+    # The worker records leave the state with this commit, so the cost of a finished task is read here.
+    cost_logs = {}
+    for task in view_cand["tasks"]:
+        uid = task.get("uid")
+        if task["id"] in live_ids or not after.get(uid):
+            continue
+        try:
+            changes, log = agent_cost_changes(task, workers_cand, parse_frontmatter(after[uid])[0], note_lang(task.get("request")))
+            if changes:
+                after[uid] = set_props(after[uid], changes)
+                props[uid] = dict(props.get(uid, {}), **changes)
+        except StateError as e:
+            problems.append(f"{paths[uid]}: props not written ({e})")
+            continue
+        if log:
+            cost_logs[uid] = {"op": "log", "id": f"sv-log-r{rev}-cost", "text": log}
     task_uids = {t.get("uid") for key in ("tasks", "history") for t in view_new.get(key, [])}
     # A task note created without a task waits for the user to delegate it (a chat request or a proposal, references/intake-launch.md 6.1).
     loose = sorted(uid for uid, items in ops.items() for o in items
@@ -5028,6 +5202,8 @@ def _commit_v3(args, current):
 
     # 6. Storage form, the ops commit itself adds, note_seen and the journal.
     state_new, ops_all = split_view(view_cand, view_new, ops)
+    for uid, op in cost_logs.items():
+        ops_all.setdefault(uid, []).append(op)
     # The completion ask points the user at 完了報告, so the commit that adds it must write the grounds.
     task_ids = {t.get("uid"): t["id"] for t in view_new["tasks"]}
     unreported = [task_ids.get(uid, uid) for uid, items in ops_all.items()
