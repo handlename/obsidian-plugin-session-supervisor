@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.4.0](https://github.com/handlename/obsidian-plugin-session-supervisor/compare/0.3.0...0.4.0) - 2026-12-25
+- feat: run git workers as Claude Code cloud sessions on request by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/56
+- fix: keep Claude as committer of cloud worker commits by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/58
+- feat: respond to CI failures of tracked pull requests by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/65
+- feat: show the PR status as badges in the note info view by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/59
+- feat: start sv-chat in Agent Client with one operation by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/64
+- fix: keep explanatory documents out of the work directory by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/60
+- feat: add commands that create task and project notes by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/66
+- feat: ask a reason when a note is put on hold by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/62
+- feat: take push consent from the done criteria and subtasks of a task by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/63
+- feat: record explainer pages as artifacts of the task by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/61
+- feat: resolve merge conflicts of tracked pull requests by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/67
+- feat: show tasks that wait for someone else as waiting / external by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/68
+- feat: reply to review comments from facts without asking first by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/69
+- feat: record when the work of a task started in started_at by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/70
+- fix: keep sv-watch messages until they are sent by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/71
+- fix: keep later sections readable when note text has `<!--` in code by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/72
+- fix: keep the user's card move and a deleted note after a commit by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/73
+- fix: serialize concurrent commits with a lock by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/74
+- fix: read frontmatter values that contain U+2028 by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/75
+- fix: close guard gaps for gh options and jj short forms by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/76
+- fix: offer the cancel label when a task has no open action by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/77
+- fix: do not write a status that changed while its dialog was open by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/78
+- fix: cut the digest at a line and name the omitted tasks by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/79
+- docs: fix contradictions in the skill texts by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/80
+- refactor: drop the automatic "can start now" user action by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/81
+- chore: delete the v2 migration and the template scripts by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/82
+- refactor: delete dead code and duplicates in state_tool.py by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/83
+- docs: describe this repository in AGENTS.md by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/84
+- test: make the launcher tests fast and independent of the directory by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/85
+- fix: read code blocks and link schemes of a note as state_tool does by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/86
+- fix: keep the fold and scroll of the info panel on a refresh by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/87
+- feat: print done actions short in notes-scan and note-show by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/88
+- feat: send a message file to a session with one command by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/89
+- feat: complete pr_closed follow-ups when sv-watch reports the merge by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/90
+- feat: add turn-start, one command for the start of a turn by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/91
+- feat: let sv-watch find lost signals instead of a /loop by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/92
+- feat: pass the core rules to sv as a system prompt by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/93
+- feat: collect fixed repository facts with state_tool observe by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/94
+- feat: turn off the claude.ai connectors in the supervisor directory by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/95
+- feat: compact the supervisor's context earlier by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/96
+- feat: do not wake the supervisor when CI only starts by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/97
+- docs: fix the messages a cloud worker cannot follow by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/98
+- feat: poll the cloud mailbox every 10 minutes by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/99
+- feat: let launch-plan add the standing rules of a worker brief by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/100
+- refactor: remove Roots → Re-run and the TypeScript dashboard generator by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/101
+- refactor: remove the handling of states of earlier versions by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/102
+- fix: let a push-only worker take over a branch that is only on origin by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/103
+- feat: record the cost of a task's workers in agent_cost by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/104
+
 ## [0.3.0](https://github.com/handlename/obsidian-plugin-session-supervisor/compare/0.2.0...0.3.0) - 2026-12-16
 - fix: skip skill extraction when the plugin folder is a checkout by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/12
 - feat: pick a root for a note outside every root in set title and project by @handlename in https://github.com/handlename/obsidian-plugin-session-supervisor/pull/14
