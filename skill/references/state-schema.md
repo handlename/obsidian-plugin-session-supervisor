@@ -390,6 +390,14 @@ When the written `status` becomes `done` or `archived`, `commit` also writes the
 - Work that started before this property existed gets no value, also when it is reopened (`art_from`) or its manager is replaced. A task without workers (a batch confirmation task, a task the user did alone) gets none either.
 - It is written also while `user_hold` is set or the props are deferred, and is not a key of `## Note props`.
 
+`agent_cost` (task notes only) is what the workers of the task cost, in USD with two decimals, as a plain number. `commit` writes it by itself in the commit that moves the task to `history`, because the worker records leave the state there; a cancelled task gets it too. The supervisor, the project manager, and `claude` sessions a worker started itself are not in it.
+
+- Each worker session (`session_id`) counts once, subagents included. When the session's transcript ends with the total Claude Code writes at exit (`cost-state`), that total is used. Otherwise (a crash, a restart of the machine, a model Claude Code has no price for) the cost is estimated from the token usage of each response and `MODEL_PRICES` in `state_tool.py`, and `agent_cost_estimated: true` is written as well. An estimate is usually a few percent low (up to 13% in sessions that had both), because requests that leave no message in the transcript are missing. Both are computed from list prices; they are not the bill.
+- `agent_cost` stays empty, and a line of `## ログ` gives the reason, when the cost of one of the sessions is unknown: a cloud worker (its transcript is not on this machine), a transcript that is missing or cannot be read, or a model or speed without a known price. A part of the cost is never written as the whole. A launch that never started a session does not count.
+- A reopened task (`art_from`) keeps its value while it runs; at its next move to `history`, `commit` adds the cost of the new workers. When there was no value (the task finished before this property existed, or its cost was unknown), it stays empty.
+- A value the user wrote by hand before the first completion is kept. A task without workers gets none.
+- To update the prices, change `MODEL_PRICES` (and `LONG_PROMPT_PRICES`, `FAST_MODE_MODELS`) from the page named above it, with the date it was read. Values already written do not change.
+
 `waiting_for` is written with the props: emptied whenever they are not `waiting` / `external`, and left alone when the props are not written.
 
 Props are written only when the note's current values equal the candidate's `note_seen`; otherwise the note is reported in `notes_deferred` and handled by the next scan. Stubs get no `status` / `assignee`.

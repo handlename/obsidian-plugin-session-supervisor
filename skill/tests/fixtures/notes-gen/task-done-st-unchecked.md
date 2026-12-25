@@ -11,6 +11,7 @@ due_date: null
 pending_until: null
 started_at: null
 completed_at: null
+agent_cost: null
 status: "in progress"
 assignee: "user"
 summary: null

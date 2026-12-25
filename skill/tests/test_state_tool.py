@@ -3540,7 +3540,7 @@ class FrontmatterTest(unittest.TestCase):
     def test_reads_json_shapes(self):
         props, _, errors = st.parse_frontmatter(note("task_managed"))
         self.assertEqual(errors, [])
-        self.assertEqual(list(props), [k for k in st.NOTE_KEYS if k not in ("waiting_for", "summary", "subtasks", "task_id", "project_id", "proposed_by", "follows")])
+        self.assertEqual(list(props), [k for k in st.NOTE_KEYS if k not in ("agent_cost_estimated", "waiting_for", "summary", "subtasks", "task_id", "project_id", "proposed_by", "follows")])
         self.assertEqual((props["uid"], props["aliases"], props["tags"]), ("20261109_221500", [], ["task", "oss"]))
         self.assertEqual((props["status"], props["assignee"], props["parent"]), ("in progress", "user", "[[20261101_090000]]"))
         self.assertEqual(props["created_at"], "2026-11-09 22:15:00")
@@ -3610,7 +3610,7 @@ class NoteTemplateTest(unittest.TestCase):
                                         'tags: ["supervised"]\n'))
         props, body, errors = st.parse_frontmatter(text)
         self.assertEqual(errors, [])
-        self.assertEqual(list(props), [k for k in st.NOTE_KEYS if k not in ("waiting_for", "subtasks", "task_id", "project_id", "proposed_by", "follows")])
+        self.assertEqual(list(props), [k for k in st.NOTE_KEYS if k not in ("agent_cost_estimated", "waiting_for", "subtasks", "task_id", "project_id", "proposed_by", "follows")])
         self.assertEqual((props["status"], props["assignee"], props["parent"]), ("in progress", "agent", "[[20261101_090000]]"))
         self.assertFalse(re.search(r"^# ", body, re.M))
         sections = st.parse_sections(body)
@@ -3623,6 +3623,7 @@ class NoteTemplateTest(unittest.TestCase):
         self.assertEqual(props["tags"], ["supervised", "project", "task"])
         self.assertNotIn("parent", props)
         self.assertNotIn("follows", props)
+        self.assertNotIn("agent_cost", props)
         sections = st.parse_sections(st.parse_frontmatter(text)[1])
         self.assertEqual(list(sections), ["概要", "タスク", "知見", "関連ノート", "関連資料", "ログ"])
         self.assertIn("    - 'parent == this'\n", sections["タスク"])
@@ -8685,6 +8686,164 @@ class ObsidianVaultTest(unittest.TestCase):
         self.assertFalse(st._just_started("project", project("idle"), {}, {"projects": [project("running")]}))
         replaced = {"previous_session_ids": ["s-0"]}
         self.assertFalse(st._just_started("project", project("running", **replaced), {}, {"projects": [project("none", **replaced)]}))
+
+    # agent_cost
+
+    def transcript(self, env, sid, *entries, sub=None):
+        path = env.dir / "cfg" / "projects" / "-repo-a" / (f"{sid}/subagents/{sub}.jsonl" if sub else f"{sid}.jsonl")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in entries), encoding="utf-8")
+        return path
+
+    @staticmethod
+    def response(mid, model="claude-opus-5-6", **usage):
+        return {"type": "assistant", "message": {"id": mid, "model": model, "usage": usage}}
+
+    @staticmethod
+    def total(usd, sid=SID, **kw):
+        return {"type": "cost-state", "sessionId": sid, "totalCostUSD": usd, **kw}
+
+    def finish(self, env, *workers, task_id="T-0020", ops=None, **task):
+        """Archive the task (cancelled, so that no delivery is needed) with these worker records."""
+        cand = env.load()
+        item = find(cand["tasks"], task_id)
+        base = find(cand["workers"], item["worker_ids"][0])
+        for i, kw in enumerate(workers):
+            worker = base if i == 0 else copy.deepcopy(base)
+            worker.update(intended_state="terminated", observed_state="terminated", runtime="herdr", session_id=SID)
+            worker.update(kw)
+            if i:
+                worker.update(id=f"w-9{i:03}", handle=f"w-9{i:03}")
+                item["worker_ids"].append(worker["id"])
+                cand["workers"].append(worker)
+        item.update(cancel={"at": NOW, "reason": "不要"}, **task)
+        with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(env.dir / "cfg")):
+            code, _, err = env.commit(cand, ops)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(env.load()["tasks"], [])
+        return st.parse_frontmatter(env.text(U1))[0]
+
+    def cost_env(self):
+        env = VaultEnv(self)
+        env.add_task("T-0020", "w-0020", U1)
+        env.save()
+        return env
+
+    def test_agent_cost_is_the_recorded_total_of_all_sessions(self):
+        env, other = self.cost_env(), str(uuid.uuid4())
+        self.transcript(env, SID, self.response("m1", output_tokens=1), self.total(1.0), self.response("m2", output_tokens=1), self.total(1.931))
+        self.transcript(env, other, self.total(2.5, other))
+        props = self.finish(env, {}, {"session_id": other}, {"session_id": other})
+        self.assertEqual(props["agent_cost"], "4.43")
+        self.assertNotIn("agent_cost_estimated", props)
+        self.assertIn("\nagent_cost: 4.43\n", env.text(U1))
+        self.assertNotIn("agent_cost was not recorded", env.text(U1))
+
+    def test_agent_cost_is_estimated_without_a_total(self):
+        env = self.cost_env()
+        self.transcript(env, SID, self.response("m1", output_tokens=5), self.response("m1", output_tokens=100_000),
+                        {"type": "assistant", "message": {"id": "s", "model": "<synthetic>", "usage": {}}})
+        self.transcript(env, SID, self.response("m2", "claude-haiku-4-5-20251001", input_tokens=1_000_000), sub="agent-1")
+        props = self.finish(env, {})
+        self.assertEqual((props["agent_cost"], props["agent_cost_estimated"]), ("3.0", True))
+
+    def test_session_cost_uses_a_total_only_when_it_covers_the_session(self):
+        env = self.cost_env()
+        late = self.response("m2", output_tokens=100_000)
+        path = self.transcript(env, SID, self.total(5.0), late)
+        self.assertEqual(st.session_cost(path), (5.0, True))
+        self.transcript(env, SID, self.total(0.5), late)
+        self.assertEqual(st.session_cost(path), (2.0, True))
+        self.transcript(env, SID, late, self.total(5.0, hasUnknownModelCost=True))
+        self.assertEqual(st.session_cost(path), (2.0, True))
+        self.transcript(env, SID, late, self.total(5.0, "another-session"))
+        self.assertEqual(st.session_cost(path), (2.0, True))
+        self.transcript(env, SID, self.response("m1", "claude-new-9", output_tokens=1))
+        self.assertEqual(st.session_cost(path), (None, ("price", "claude-new-9")))
+        self.transcript(env, SID, {"type": "user"})
+        self.assertEqual(st.session_cost(path), (None, ("usage", None)))
+
+    def test_request_cost(self):
+        def cost(model="claude-opus-5-6", **usage):
+            value = st.request_cost(self.response("m", model, **usage)["message"])
+            return value if value is None else round(value, 6)
+
+        self.assertEqual(cost(input_tokens=1_000_000, cache_read_input_tokens=1_000_000, output_tokens=1_000_000), 24.2)
+        self.assertEqual(cost(cache_creation_input_tokens=3_000_000, cache_creation={"ephemeral_1h_input_tokens": 1_000_000}), 18.0)
+        self.assertEqual(cost(output_tokens=1_000_000, speed="fast"), 40.0)
+        self.assertEqual(cost(output_tokens=1_000_000, inference_geo="us"), 22.0)
+        self.assertEqual(cost(server_tool_use={"web_search_requests": 3}), 0.03)
+        self.assertEqual(cost("claude-haiku-5-5", input_tokens=100_000), 0.01)
+        self.assertEqual(cost("claude-haiku-5-5", input_tokens=100_000, cache_read_input_tokens=100_000), 0.055)
+        self.assertIsNone(cost("claude-sonnet-5-6", output_tokens=1, speed="fast"))
+        self.assertIsNone(cost(output_tokens=1, speed="turbo"))
+        self.assertIsNone(cost(None))
+
+    def test_agent_cost_stays_empty_with_the_reason_when_a_session_is_unknown(self):
+        cloud = {"runtime": "cloud", "session_id": "session_01"}
+        for worker, reason in ((cloud, "w-9001 (the transcript of a cloud session is not on this machine)"),
+                               ({"session_id": str(uuid.uuid4())}, "w-9001 (its transcript is missing or cannot be read)")):
+            env = self.cost_env()
+            self.transcript(env, SID, self.total(1.0))
+            props = self.finish(env, {}, worker, ops={U1: [{"op": "log", "text": "取り消しました"}]})
+            self.assertIsNone(props.get("agent_cost"))
+            log = note_section(env.text(U1), "ログ")
+            self.assertIn(f"agent_cost was not recorded: {reason}", log)
+            self.assertIn("取り消しました", log)
+        env = self.cost_env()
+        self.transcript(env, SID, {"type": "assistant", "message": {"id": "m", "model": "claude-opus-5-6", "usage": {"input_tokens": "x"}}})
+        self.assertIsNone(self.finish(env, {}).get("agent_cost"))
+        self.assertIn("cannot be read", env.text(U1))
+
+    def test_agent_cost_texts_have_the_same_keys_in_both_languages(self):
+        self.assertEqual(set(st.AGENT_COST_TEXT["ja"]), set(st.AGENT_COST_TEXT["en"]))
+
+    def test_agent_cost_ignores_sessions_that_never_started(self):
+        env = self.cost_env()
+        self.transcript(env, SID, self.total(1.0))
+        props = self.finish(env, {}, {"session_id": str(uuid.uuid4()), "observed_state": "missing", "last_report": None},
+                            {"session_id": None, "observed_state": "missing", "last_report": None})
+        self.assertEqual(props["agent_cost"], "1.0")
+
+    def test_agent_cost_stays_empty_when_no_session_ran(self):
+        env = self.cost_env()
+        self.assertIsNone(self.finish(env, {"observed_state": "missing", "last_report": None}).get("agent_cost"))
+        self.assertNotIn("agent_cost was not recorded", env.text(U1))
+
+    def test_agent_cost_of_a_reopened_task_adds_the_new_workers(self):
+        def reopened(props, *entries, **worker):
+            env = self.cost_env()
+            env.put(U1, st.set_props(env.text(U1), props))
+            self.transcript(env, SID, *entries)
+            return self.finish(env, worker, art_from=2), env.text(U1)
+
+        props, _ = reopened({"agent_cost": 1.5, "agent_cost_estimated": True}, self.total(2.0))
+        self.assertEqual((props["agent_cost"], props["agent_cost_estimated"]), ("3.5", True))
+        self.assertEqual(reopened({"agent_cost": 2}, self.total(2.0))[0]["agent_cost"], "4.0")
+        props, text = reopened({}, self.total(2.0))
+        self.assertIsNone(props.get("agent_cost"))
+        self.assertIn("the cost of the work before the reopening is not recorded", text)
+        props, _ = reopened({"agent_cost": 1.5, "agent_cost_estimated": True}, {"type": "user"})
+        self.assertEqual((props["agent_cost"], props["agent_cost_estimated"]), (None, None))
+        unstarted = {"w-1": {"session_id": SID, "observed_state": "none"}}
+        self.assertEqual(st.agent_cost_changes({"worker_ids": ["w-1"], "art_from": 2}, unstarted, {"agent_cost": "1.5"}, "en"), ({}, None))
+
+    def test_agent_cost_keeps_a_value_written_by_hand(self):
+        env = self.cost_env()
+        env.put(U1, st.set_props(env.text(U1), {"agent_cost": 9}))
+        self.transcript(env, SID, self.total(2.0))
+        self.assertEqual(self.finish(env, {})["agent_cost"], "9")
+
+    def test_agent_cost_is_written_once_when_the_note_write_is_replayed(self):
+        env = self.cost_env()
+        self.transcript(env, SID, self.total(2.0))
+        patch, _ = failing_writes({1}, OSError)
+        with patch:
+            self.assertIsNone(self.finish(env, {}).get("agent_cost"))
+        self.assertEqual(env.commit()[0], 0)
+        self.assertEqual(st.parse_frontmatter(env.text(U1))[0]["agent_cost"], "2.0")
+        self.assertEqual(env.commit()[0], 0)
+        self.assertEqual(st.parse_frontmatter(env.text(U1))[0]["agent_cost"], "2.0")
 
     def test_supervised_tags(self):
         self.assertEqual(st.note_kind({"tags": ["task"]}), None)

@@ -11,6 +11,7 @@ due_date:
 pending_until:
 started_at:
 completed_at:
+agent_cost: null
 status: "in progress"
 assignee: "user"
 task_id: T-0999
