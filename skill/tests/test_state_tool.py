@@ -3638,12 +3638,14 @@ class NoteTemplateTest(unittest.TestCase):
         self.assertEqual(list(sections), ["概要", "タスク", "知見", "関連ノート", "関連資料", "ログ"])
         self.assertIn("    - 'parent == this'\n", sections["タスク"])
         self.assertNotIn("inFolder", sections["タスク"])
-        self.assertEqual(sections["タスク"].count(st.TASK_SORT + "\n"), 3)
-        self.assertEqual(sections["タスク"].count(st.PRIORITY_FORMULA + "\n"), 3)
+        self.assertEqual(sections["タスク"].count(st.TASK_SORT + "\n"), 2)
+        self.assertEqual(sections["タスク"].count(st.PRIORITY_FORMULA + "\n"), 2)
         self.assertIn("summary, priority,", sections["タスク"])
         user, agent = sections["タスク"].split("### エージェントの番")
         self.assertTrue(user.lstrip("\n").startswith("### ユーザーの番\n"))
-        self.assertIn("""    - 'assignee == "user"'\n""", user)
+        self.assertIn("""    - assignee.containsAny("user", "external")\n""", user)
+        self.assertIn("order: [formula.title, waiting_for, summary, priority, task_id, subtasks]\n", user)
+        self.assertNotIn("waiting", agent)
         self.assertIn("""    - 'assignee == "agent"'\n""", agent)
         self.assertNotIn("assignee]", sections["タスク"])
         follows = st.parse_frontmatter(st.new_note_text("u", "t", "task", "backlog", "agent", NOTE_NOW, follows="20261101_000000"))[0]
@@ -4638,6 +4640,64 @@ class ExternalWaitTest(unittest.TestCase):
         self.assertEqual(props(), ("in progress", "user", None))
         self.assertNotIn("external_wait", env.load()["tasks"][0])
 
+    def test_card_dragged_out_of_waiting_gets_a_valid_pair(self):
+        for status in ("backlog", "in progress", "pending"):
+            with self.subTest(status=status):
+                env = VaultEnv(self)
+                env.add_task("T-0020", "w-0020", U1, uas=[{"id": "UA-0001", "kind": "ask", "description": "どうしますか", "since": NOW}])
+                env.state["tasks"][0]["external_wait"] = {"at": NOW, "for": "A 社の回答"}
+                env.save()
+                self.assertEqual(env.commit()[0], 0)
+                props = lambda: tuple(st.parse_frontmatter(env.text(U1))[0].get(k) for k in ("status", "assignee", "waiting_for"))
+                self.assertEqual(props(), ("waiting", "external", "A 社の回答"))
+                env.put(U1, st.set_props(env.text(U1), {"status": status}))
+                # A commit before the drag is handled leaves it alone.
+                self.assertEqual(env.commit()[0], 0)
+                self.assertEqual(props(), (status, "external", "A 社の回答"))
+                event, = env.scan()["events"]
+                self.assertEqual(event["event"], "pause")
+                cand = env.load()
+                task = cand["tasks"][0]
+                task.update(note_seen=event["ack"], user_hold={"at": NOW, "status": status, "assignee": "external", "reason": "pause"})
+                del task["external_wait"]
+                code, _, err = env.commit(cand)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(props(), (status, "user", None))
+                self.assertEqual(env.scan()["events"], [])
+
+    def test_drag_of_a_held_card_survives_a_commit_that_writes_its_note(self):
+        env = VaultEnv(self)
+        env.add_task("T-0020", "w-0020", U1, uas=[{"id": "UA-0001", "kind": "ask", "description": "どうしますか", "since": NOW}])
+        env.save()
+        self.assertEqual(env.commit()[0], 0)
+        env.put(U1, st.set_props(env.text(U1), {"status": "pending"}))
+        event, = env.scan()["events"]
+        cand = env.load()
+        cand["tasks"][0].update(note_seen=event["ack"], user_hold={"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"})
+        self.assertEqual(env.commit(cand)[0], 0)
+        env.put(U1, st.set_props(env.text(U1), {"status": "waiting"}))
+        code, _, err = env.commit(ops={U1: [{"op": "log", "text": "x"}]})
+        self.assertEqual(code, 0, err)
+        event, = env.scan()["events"]
+        self.assertEqual(event["event"], "wait")
+
+    def test_card_dragged_from_waiting_to_archived_gets_a_valid_pair(self):
+        env = VaultEnv(self)
+        env.add_task("T-0020", "w-0020", U1, uas=[{"id": "UA-0001", "kind": "ask", "description": "どうしますか", "since": NOW}])
+        env.state["tasks"][0]["external_wait"] = {"at": NOW, "for": "A 社の回答"}
+        env.save()
+        self.assertEqual(env.commit()[0], 0)
+        env.put(U1, st.set_props(env.text(U1), {"status": "archived"}))
+        event, = env.scan()["events"]
+        self.assertEqual(event["event"], "cancel")
+        cand = env.load()
+        cand["tasks"][0].update(note_seen=event["ack"], cancel={"at": NOW, "reason": "不要"})
+        cand["workers"][0].update(intended_state="terminated", observed_state="terminated")
+        code, _, err = env.commit(cand)
+        self.assertEqual(code, 0, err)
+        props = st.parse_frontmatter(env.text(U1))[0]
+        self.assertEqual((props["status"], props["assignee"], props.get("waiting_for")), ("archived", "user", None))
+
     def test_shape(self):
         for bad in ({"at": NOW}, {"at": NOW, "for": ""}, "x"):
             self.assertTrue(st._runtime_shape_errors("tasks T-0020", {"external_wait": bad}))
@@ -4733,7 +4793,17 @@ class UserTransitionTest(unittest.TestCase):
         (WE, nv("done", "external"), dict(LIVE, confirmable=True), "confirm", 13),
         (WE, DU, LIVE, "cancel", 15),
         (WE, nv("archived", "external"), LIVE, "cancel", 17),
-        (WE, nv("in progress", "external"), LIVE, "invalid", 4),
+        # Dragged on the user's kanban: only the status changes, and the card becomes the user's.
+        (WE, nv("in progress", "external"), LIVE, "pause", 7),
+        (WE, nv("backlog", "external"), LIVE, "pause", 7),
+        (WE, nv("pending", "external"), dict(LIVE, active=True), "pause", 5),
+        (WE, nv("done", "external"), LIVE, "cancel", 15),
+        (nv("in progress", "external"), nv("pending", "external"), PAUSED, "none", 9),
+        (nv("in progress", "external"), nv("in progress", "external"), PAUSED, "none", 0),
+        (PU, WU, PAUSED, "wait", 28),
+        (None, WU, {}, "none", 2),
+        (IPU, nv("in progress", "external"), LIVE, "invalid", 4),
+        (IPA, nv("pending", "external"), LIVE, "invalid", 4),
         (IPA, nv("waiting", "agent"), LIVE, "invalid", 4),
         (IPA, WE, PROJ, "invalid", 4),
         # A note_seen written before doc_shas existed reports no edit.
@@ -5656,6 +5726,7 @@ class StatusShortcutTest(unittest.TestCase):
         ("task", "agent に渡す", "pending/user", "stub", "reopen", 16),
         ("task", "agent に渡す", "in progress/user", "untracked", "pickup", 1),
         ("task", "agent に渡す", "pending/user", "untracked", "pickup", 1),
+        ("task", "agent に渡す", WAITING, "untracked", "pickup", 1),
         ("task", "agent に渡す", "done/agent", "idle", "reopen", 16),
         ("task", "agent に渡す", "done/user", "idle", "reopen", 16),
         ("task", "agent に渡す", "done/agent", "stub", "reopen", 16),
@@ -6028,30 +6099,68 @@ class SetupVaultTest(unittest.TestCase):
             self.assertIn(f"exists: {dashboard}", proc.stdout)
             self.assertEqual(dashboard.read_text(encoding="utf-8"), "mine\n")
 
-    def test_dashboard_without_external_waits_is_migrated(self):
+    def test_dashboard_of_an_earlier_layout_is_migrated(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "sup"
             board = target / "vault" / "Supervisor.md"
             board.parent.mkdir(parents=True)
             setup = lambda: subprocess.run([sys.executable, str(SCRIPT), "setup", "--dir", str(target)],
                                            capture_output=True, text=True).stdout
-            old = st.dashboard_note("_templates", external=False)
-            self.assertNotIn("external", old)
-            board.write_text(old, encoding="utf-8")
-            self.assertIn(f"updated: {board}\n", setup())
-            self.assertEqual(board.read_text(encoding="utf-8"), st.dashboard_note("_templates"))
-            self.assertIn(f"exists: {board}\n", setup())
-            # An edited dashboard is only reported.
-            board.write_text("mine\n" + old, encoding="utf-8")
-            self.assertIn(f"outdated: {board} (", setup())
-            self.assertEqual(board.read_text(encoding="utf-8"), "mine\n" + old)
+            for waits, problem in ((st.WAITS_OWN, "kanban is retired"), (st.WAITS_NONE, "are not shown")):
+                old = st.dashboard_note("_templates", waits=waits)
+                board.write_text(old, encoding="utf-8")
+                self.assertIn(f"updated: {board}\n", setup())
+                self.assertEqual(board.read_text(encoding="utf-8"), st.dashboard_note("_templates"))
+                self.assertIn(f"exists: {board}\n", setup())
+                # An edited dashboard is only reported.
+                board.write_text("mine\n" + old, encoding="utf-8")
+                self.assertRegex(setup(), f"outdated: {re.escape(str(board))} .*{problem}")
+                self.assertEqual(board.read_text(encoding="utf-8"), "mine\n" + old)
+
+    def test_outdated_kanbans_of_a_dashboard_edited_by_hand(self):
+        own = st.dashboard_note("_templates", waits=st.WAITS_OWN)
+        # The user showed external waits on their own kanban and kept the separate one.
+        edited = own.replace("""'assignee == "user"'""", 'assignee.containsAny("user", "external")')
+        self.assertIn("retired", st.outdated_kanbans(edited))
+        merged = re.sub(r"## 外部の対応待ち\n.*?(?=## プロジェクト)", "", edited, flags=re.S)
+        self.assertIn("waiting_for", st.outdated_kanbans(merged))
+        self.assertIsNone(st.outdated_kanbans(merged.replace("[formula.title, summary, priority", "[formula.title, waiting_for, summary, priority", 1)))
+        self.assertIsNone(st.outdated_kanbans(st.dashboard_note("_templates")))
+        self.assertIsNone(st.outdated_kanbans("mine\n"))
+
+    def test_task_section_of_open_project_notes_is_migrated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "sup"
+            setup = lambda: subprocess.run([sys.executable, str(SCRIPT), "setup", "--dir", str(target)],
+                                           capture_output=True, text=True).stdout
+            setup()
+            new = st.new_note_text("20261110_090000", "p", "project", "in progress", "agent", NOTE_NOW, "概要")
+            old = {w: new.replace(st.PROJECT_TASKS_SECTION, st.project_tasks_section(w)) for w in (st.WAITS_OWN, st.WAITS_NONE)}
+            notes = {
+                "own": (old[st.WAITS_OWN], new, "updated"),
+                "none": (old[st.WAITS_NONE], new, "updated"),
+                "current": (new, new, None),
+                "edited": (old[st.WAITS_OWN].replace("name: 外部", "name: x"),) * 2 + ("outdated",),
+                "done": (st.set_props(old[st.WAITS_NONE], {"status": "done"}),) * 2 + (None,),
+                "end": (old[st.WAITS_NONE][:old[st.WAITS_NONE].index("## 知見")], new[:new.index("## 知見")], "updated"),
+            }
+            path = lambda name: target / "vault" / f"{name}.md"
+            for name, (text, _, _) in notes.items():
+                path(name).write_text(text, encoding="utf-8")
+            report = setup()
+            for name, (text, want, status) in notes.items():
+                with self.subTest(name=name):
+                    self.assertEqual(path(name).read_text(encoding="utf-8"), want)
+                    self.assertEqual(re.findall(rf"(\w+): {re.escape(str(path(name)))}", report), [status] if status else [])
+                    # The supervisor's scan does not take the change for an edit of the user's.
+                    self.assertEqual(st.note_values(text), st.note_values(want))
 
     def test_task_kanbans_sort_by_priority_then_last_change(self):
         note = st.dashboard_note("_templates")
         tasks, projects = note.split("## プロジェクト")
-        self.assertEqual(tasks.count(st.TASK_SORT + "\n"), 3)
-        self.assertEqual(tasks.count(st.PRIORITY_FORMULA + "\n"), 3)
-        self.assertEqual(tasks.count(st.TASK_ORDER), 2)
+        self.assertEqual(tasks.count(st.TASK_SORT + "\n"), 2)
+        self.assertEqual(tasks.count(st.PRIORITY_FORMULA + "\n"), 2)
+        self.assertEqual(tasks.count(st.TASK_ORDER), 1)
         self.assertNotIn("sort:", projects)
         self.assertNotIn("priority", projects)
         self.assertNotIn("created_at", note)
@@ -6063,16 +6172,17 @@ class SetupVaultTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             vault = target / "vault"
             dashboard = (vault / "Supervisor.md").read_text(encoding="utf-8")
-            self.assertEqual(dashboard.count("type: kanban"), 4)
-            self.assertIn("""'assignee == "external"'""", dashboard)
-            self.assertIn("groupOrder: [waiting, done, archived]", dashboard)
-            self.assertIn("""'assignee == "user"'""", dashboard)
+            self.assertEqual(dashboard.count("type: kanban"), 3)
+            self.assertIn("""- assignee.containsAny("user", "external")\n""", dashboard)
+            self.assertIn("groupOrder: [backlog, in progress, waiting, pending, done, archived]", dashboard)
+            self.assertIn("order: [formula.title, waiting_for, summary, priority, subtasks, task_id, parent]\n", dashboard)
+            self.assertNotIn("外部の対応待ち", dashboard)
             self.assertIn("""'assignee == "agent"'""", dashboard)
-            self.assertEqual(dashboard.count("""'!file.hasTag("project")'"""), 3)
+            self.assertEqual(dashboard.count("""'!file.hasTag("project")'"""), 2)
             self.assertIn("## プロジェクト", dashboard)
             self.assertIn("order: [formula.title, summary, project_id, assignee]\n", dashboard)
             self.assertIn("groupOrder: [backlog, in progress, pending, done, archived]", (vault / "Supervisor.md").read_text(encoding="utf-8"))
-            self.assertEqual(dashboard.count("order: [formula.title, summary, priority, subtasks, task_id, parent]\n"), 2)
+            self.assertEqual(dashboard.count("order: [formula.title, summary, priority, subtasks, task_id, parent]\n"), 1)
             self.assertIn('file.hasTag("supervised")', dashboard)
             self.assertEqual(list(vault.rglob("sv-*")), [])
             self.assertFalse((vault / ".obsidian").exists())
@@ -9092,7 +9202,7 @@ class SharedVaultRootTest(unittest.TestCase):
                                 "assignee": "agent", "request": "t", "parent": project_note["uid"]}]})
         self.assertEqual(code, 0, err)
         project_text = (self.v / "sv1" / project_note["path"]).read_text(encoding="utf-8")
-        self.assertEqual(project_text.count(st.PROJECT_TASKS_FILTER), 3)
+        self.assertEqual(project_text.count(st.PROJECT_TASKS_FILTER), 2)
         props = st.parse_frontmatter((self.v / "sv1" / task_note["path"]).read_text(encoding="utf-8"))[0]
         self.assertTrue(props["parent"].startswith(f"[[{project_note['uid']}"), props["parent"])
         self.assertFalse((self.v / project_note["path"]).exists())
@@ -9137,8 +9247,8 @@ class SharedVaultRootTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         board = (self.v / "sv1/Supervisor.md").read_text(encoding="utf-8")
         self.assertEqual(board, st.dashboard_note("_templates", root="sv1"))
-        self.assertEqual(board.count("type: kanban"), 4)
-        self.assertEqual(board.count('    - file.inFolder("sv1")\n'), 4)
+        self.assertEqual(board.count("type: kanban"), 3)
+        self.assertEqual(board.count('    - file.inFolder("sv1")\n'), 3)
         self.assertFalse((self.v / "Supervisor.md").exists())
         self.assertNotIn("inFolder(\"sv1\")", st.dashboard_note("_templates"))
 

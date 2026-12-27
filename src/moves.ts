@@ -70,8 +70,18 @@ export interface NoteState {
 	body: string[];
 }
 
+/**
+ * `status/assignee` as state_tool reads it. A drag on the user's kanban changes only the status, so until the
+ * supervisor writes the pair, `external` outside `waiting` means the user, and `user` in `waiting` means external.
+ */
+function notePair(status: string, assignee: string): string {
+	if (assignee === "agent") return `${status}/${assignee}`;
+	if (status === "waiting") return "waiting/external";
+	return `${status}/${assignee === "external" ? "user" : assignee}`;
+}
+
 export function availableMoves(note: NoteState): Move[] {
-	const now = `${note.status}/${note.assignee}`;
+	const now = notePair(note.status, note.assignee);
 	const when = guards(note.body, note.tracked);
 	return (MOVES as Move[]).filter(
 		(m) =>

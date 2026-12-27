@@ -67,6 +67,11 @@
   -webkit-line-clamp: 2;
 }
 
+/* Only a card that waits for someone else has a waiting_for line, which tells it apart on the user's kanban. */
+.bases-kanban-card-property[data-property="note.waiting_for"]:has(> .bases-kanban-card-line:empty) {
+  display: none;
+}
+
 .callout[data-callout="sv-agent"] {
   --callout-color: var(--mono-rgb-100);
   --callout-icon: lucide-bot;

@@ -12,7 +12,7 @@ Section 6.5. `setup` brings an unedited dashboard from an earlier version up to 
         direction: DESC
 ```
 
-A `## タスク` kanban written before 0.79.0 shows all of the project's tasks on one kanban; to split it by `assignee` like the dashboard, replace the section with the `## タスク` section of a project note `state_tool` creates, in the note and in the project template (the user's section, so `commit` never rewrites it; until then `setup` reports the template as `outdated`). Task kanbans written before 0.82.0 (the `## タスク` sections, and an edited dashboard) ignore `priority`; to sort them by it, replace the `## タスク` section the same way, and in each task kanban of an edited dashboard add the `priority_rank` line under `formulas:`, replace its `sort:` lines (or add them under `order:`) with the ones below, and add `priority` after `summary` in its `order:` line:
+A `## タスク` kanban written before 0.79.0 shows all of the project's tasks on one kanban; to split it by `assignee` like the dashboard, replace the section with the `## タスク` section of a project note `state_tool` creates, in the note and in the project template (the user's section, so `commit` never rewrites it; `setup` reports the template as `outdated` until then, and itself replaces only a note's section that an earlier version generated, last paragraph below). Task kanbans written before 0.82.0 (the `## タスク` sections, and an edited dashboard) ignore `priority`; to sort them by it, replace the `## タスク` section the same way, and in each task kanban of an edited dashboard add the `priority_rank` line under `formulas:`, replace its `sort:` lines (or add them under `order:`) with the ones below, and add `priority` after `summary` in its `order:` line:
 
 ```yaml
 formulas:
@@ -30,7 +30,12 @@ formulas:
 
 The task kanbans of an earlier dashboard show the bare `project_id` on each card. To show the project as the titled link of the task note's `parent` instead, replace `project_id` with `parent` in the `order:` line of each task kanban of an edited dashboard (an unedited one, `setup` brings up to date); keep `project_id` in the `## プロジェクト` kanban, where it is the project's own id.
 
-A dashboard or `## タスク` section from before external waits (6.20) has no kanban for `assignee: external`, so tasks in `waiting` / `external` are on none of its kanbans. `setup` replaces a dashboard that is exactly the previous layout and reports an edited one as `outdated`. Then tell the user, and with their consent add the section `## 外部の対応待ち` of a newly created dashboard (as above) between `## エージェントの番` and `## プロジェクト`, with the `file.inFolder` filter lines of the other kanbans (the dashboard is a vault file outside `commit`: when the guard blocks the edit, give the user the section to paste). For project notes, replace the `## タスク` section as described above, in each open project's note and in the project template. The notes and `state.json` need no migration: `commit` writes the new values when it next writes a task's props.
+The tasks in `waiting` / `external` (6.20) belong on the kanban `ユーザーの番`. Earlier versions showed them on a kanban of their own, `外部の対応待ち`, or on none. `setup` replaces a dashboard, and the `## タスク` section of a project note that is not `done` or `archived`, when it is exactly one of these two layouts, and reports an edited one as `outdated` with what is wrong (a `## タスク` section with a single kanban, from before 0.79.0, is not reported in a note). Then tell the user, and with their consent make these changes to the dashboard or the section (vault files outside `commit`: when the guard blocks the edit, give the user the lines to paste):
+
+- In the `ユーザーの番` kanban, replace the filter line `- 'assignee == "user"'` with `- assignee.containsAny("user", "external")`, add `waiting` after `in progress` in `groupOrder:`, and add `waiting_for` after `formula.title` in `order:`.
+- Delete the `外部の対応待ち` section, its heading and its block, when there is one.
+
+`setup` reports a project template with an earlier `## タスク` section as `outdated` too; replace the section as described above. The notes and `state.json` need no migration.
 
 ## Uninstall
 

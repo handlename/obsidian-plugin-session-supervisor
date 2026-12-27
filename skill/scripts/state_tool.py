@@ -3997,12 +3997,12 @@ def user_transition(seen, cur, ctx):
     task = ctx.get("kind") == "task"
     if (cur is None or ctx.get("duplicate") or pair[0] not in NOTE_STATUSES or pair[1] not in NOTE_ASSIGNEES
             or pair in (("pending", "agent"), ("waiting", "agent")) or (not task and "waiting" in pair)
-            or (pair[1] == "external" and (not task or pair[0] not in ("waiting", "done", "archived")))):
+            or (pair[1] == "external" and (not task or (pair[0] not in ("waiting", "done", "archived") and seen.get("assignee") != "external")))):
         return result("invalid", 4, seen)
-    if pair == ("done", "external"):
-        # The card was dragged to done on the kanban of external waits.
-        pair = ("done", "user")
     prev = (seen.get("status"), seen.get("assignee"))
+    if pair != prev and pair[1] == "external" and pair[0] != "waiting":
+        # A drag on the user's kanban changes only the status: outside its waiting column a card is the user's.
+        pair = (pair[0], "user")
     art_changed = cur.get("art_sha") != seen.get("art_sha")
     # A project-note edit left out of another event's ack is reported by the next scan.
     doc_changed = ctx.get("kind") == "project" and bool(doc_changes(seen, cur))
@@ -5199,22 +5199,29 @@ def _commit_v3(args, current):
         if not after.get(uid):
             continue
         derived = note_props(kind, item, workers)
-        if derived is None:
-            continue
         cur_pair = _pair(note_values(after[uid]))
+        if derived is None and cur_pair[0] == "waiting":
+            continue
         seen = seen_cmp.get(uid)
         if seen is not None and base.get(uid) and _pair(note_values(base[uid])) != _pair(seen):
-            deferred.append(uid)
+            if derived is not None:
+                deferred.append(uid)
             continue
-        changes = {}
+        fm = parse_frontmatter(after[uid])[0]
+        # `external` goes only with waiting: a card dragged out of that column becomes the user's, a held one too.
+        changes = {"assignee": "user"} if cur_pair[1] == "external" and (derived or cur_pair)[0] != "waiting" else {}
+        if derived is None:
+            derived = (cur_pair[0], None)
+            date_props = {}
+        else:
+            date_props = _date_props(derived[0], now, note_conf)
         if derived[0] != cur_pair[0]:
             changes["status"] = derived[0]
             if derived[0] not in ("done", "archived"):
-                changes.update(_reset_props(parse_frontmatter(after[uid])[0], note_conf))
+                changes.update(_reset_props(fm, note_conf))
         # A time is set when the note reaches done / archived, also when the user moved it there first; a fixed value
         # (e.g. para) is always written.
-        fm = parse_frontmatter(after[uid])[0]
-        changes.update({k: v for k, v in _date_props(derived[0], now, note_conf).items()
+        changes.update({k: v for k, v in date_props.items()
                         if fm.get(k) != v and not (note_conf[derived[0]].get(k) == "{now}" and fm.get(k))})
         if derived[1] and derived[1] != cur_pair[1]:
             changes["assignee"] = derived[1]
@@ -5308,7 +5315,8 @@ def _commit_v3(args, current):
             new_seen[uid] = values
             continue
         merged = dict(seen)
-        if uid not in deferred:
+        # A status the user set and no scan has handled yet stays unseen, on a held note too.
+        if old is None or _pair(old) == _pair(seen):
             merged.update(status=values["status"], assignee=values["assignee"])
         # Our own section writes are acked, a user's unhandled section change is left for the next scan.
         for key in ("ua_sha", "art_sha", "doc_shas"):
@@ -5514,10 +5522,15 @@ TASK_SORT = ("\n    sort:\n      - property: formula.priority_rank\n        dire
 # A task card shows its project as the note's `parent` link (titled, `[[uid|<title>]]`) rather than the bare P-id.
 TASK_ORDER = "[formula.title, summary, priority, subtasks, task_id, parent]"
 PROJECT_ORDER = "[formula.title, summary, project_id, assignee]"
-# The kanban of the tasks that wait for someone else: its cards say for what, and only its own columns are drop targets.
-EXTERNAL_ORDER = "[formula.title, waiting_for, summary, priority, subtasks, task_id, parent]"
 GROUPS = "[backlog, in progress, pending, done, archived]"
+# The user's kanban also holds the tasks that wait for someone else, in its own column, and its cards say for what.
+USER_GROUPS = "[backlog, in progress, waiting, pending, done, archived]"
+# The columns of the separate kanban those tasks had in an earlier layout.
 EXTERNAL_GROUPS = "[waiting, done, archived]"
+
+
+def _with_waiting_for(order):
+    return order.replace("formula.title, ", "formula.title, waiting_for, ", 1)
 
 
 def _kanban_base(name, filters, templates, order=TASK_ORDER, sort="", formulas="", root=None, groups=GROUPS):
@@ -5545,39 +5558,97 @@ views:
 
 _NOT_PROJECT = """'!file.hasTag("project")'"""
 _ASSIGNEE_IS = """'assignee == "{}"'"""
+_ASSIGNEE_USER_KANBAN = 'assignee.containsAny("user", "external")'
+# Where the tasks that wait for someone else (waiting / external) are shown: on the user's kanban, or, in the layouts
+# setup replaces, on a kanban of their own or on none.
+WAITS_SHARED, WAITS_OWN, WAITS_NONE = "shared", "own", "none"
 
 
-# The project note's own tasks on three kanbans by assignee, like the dashboard: `this` is the note that holds the
+def _task_kanbans(kanban, order, waits):
+    """[(heading, block)] of the task kanbans by assignee; kanban(name, filter, order, groups) makes a block."""
+    shared = waits == WAITS_SHARED
+    out = [("ユーザーの番", kanban("ユーザー", _ASSIGNEE_USER_KANBAN if shared else _ASSIGNEE_IS.format("user"),
+                             _with_waiting_for(order) if shared else order, USER_GROUPS if shared else GROUPS)),
+           ("エージェントの番", kanban("エージェント", _ASSIGNEE_IS.format("agent"), order, GROUPS))]
+    if waits == WAITS_OWN:
+        out.append(("外部の対応待ち", kanban("外部", _ASSIGNEE_IS.format("external"), _with_waiting_for(order), EXTERNAL_GROUPS)))
+    return out
+
+
+# The project note's own tasks on two kanbans by assignee, like the dashboard: `this` is the note that holds the
 # block, and a link equals the file it resolves to, so `parent == this` matches both `[[<uid>]]` (state_tool) and
 # `[[<path>|<title>]]` (the plugin's project command). Cards of a column are sorted by priority, then by the last change of the task note.
 PROJECT_TASKS_FILTER = "'parent == this'"
-PROJECT_TASKS_SECTION = "## タスク\n\n" + "\n".join(
-    f"### {heading}\n\n" + _kanban_base(name, (_NOT_PROJECT, PROJECT_TASKS_FILTER, _ASSIGNEE_IS.format(who)), None,
-                                         order, TASK_SORT, PRIORITY_FORMULA, groups=groups)
-    for heading, name, who, order, groups in (
-        ("ユーザーの番", "ユーザー", "user", "[formula.title, summary, priority, task_id, subtasks]", GROUPS),
-        ("エージェントの番", "エージェント", "agent", "[formula.title, summary, priority, task_id, subtasks]", GROUPS),
-        ("外部の対応待ち", "外部", "external", "[formula.title, waiting_for, summary, priority, task_id, subtasks]", EXTERNAL_GROUPS)))
 
 
-def dashboard_note(templates, order=TASK_ORDER, sort=TASK_SORT, formulas=PRIORITY_FORMULA, root=None,
-                   project_order=PROJECT_ORDER, external=True):
-    """Tasks on three kanbans by assignee, sorted by priority, and projects, which stay in progress / agent until closed,
-    on their own. external=False gives the layout before external waits, which setup replaces."""
-    user = _kanban_base("ユーザー", (_NOT_PROJECT, _ASSIGNEE_IS.format("user")), templates, order, sort, formulas, root)
-    agent = _kanban_base("エージェント", (_NOT_PROJECT, _ASSIGNEE_IS.format("agent")), templates, order, sort, formulas, root)
-    project = _kanban_base("プロジェクト", ('file.hasTag("project")',), templates,
-                           project_order, root=root)
-    waits = _kanban_base("外部", (_NOT_PROJECT, _ASSIGNEE_IS.format("external")), templates, EXTERNAL_ORDER, sort, formulas,
-                         root, EXTERNAL_GROUPS)
-    waits = f"## 外部の対応待ち\n\n{waits}\n" if external else ""
-    return f"## ユーザーの番\n\n{user}\n## エージェントの番\n\n{agent}\n{waits}## プロジェクト\n\n{project}"
+def project_tasks_section(waits=WAITS_SHARED):
+    def kanban(name, who, order, groups):
+        return _kanban_base(name, (_NOT_PROJECT, PROJECT_TASKS_FILTER, who), None, order, TASK_SORT, PRIORITY_FORMULA, groups=groups)
+    blocks = _task_kanbans(kanban, "[formula.title, summary, priority, task_id, subtasks]", waits)
+    return "## タスク\n\n" + "\n".join(f"### {heading}\n\n{block}" for heading, block in blocks)
+
+
+PROJECT_TASKS_SECTION = project_tasks_section()
+
+
+def dashboard_note(templates, root=None, waits=WAITS_SHARED):
+    """Tasks on two kanbans by assignee, sorted by priority, and projects, which stay in progress / agent until closed,
+    on their own."""
+    def kanban(name, who, order, groups):
+        return _kanban_base(name, (_NOT_PROJECT, who), templates, order, TASK_SORT, PRIORITY_FORMULA, root, groups)
+    blocks = _task_kanbans(kanban, TASK_ORDER, waits) + [
+        ("プロジェクト", _kanban_base("プロジェクト", ('file.hasTag("project")',), templates, PROJECT_ORDER, root=root))]
+    return "\n".join(f"## {heading}\n\n{block}" for heading, block in blocks)
+
+
+def outdated_kanbans(text):
+    """What is wrong with task kanbans the user edited (a dashboard, a `## タスク` section), or None: tasks in
+    waiting / external on a kanban of their own or on none, or cards that do not say what the task waits for."""
+    if 'assignee == "agent"' not in text:
+        return None
+    if re.search(r"^#+ 外部の対応待ち\s*$", text, re.M):
+        return "the '外部の対応待ち' kanban is retired: its tasks belong on 'ユーザーの番'"
+    if '"external"' not in text:
+        return "tasks in waiting / external are not shown"
+    return None if "waiting_for" in text else "the cards do not show waiting_for"
+
+
+def migrated_project_note(text):
+    """text with a `## タスク` section that is exactly what an earlier version generated replaced by the current one."""
+    for waits in (WAITS_OWN, WAITS_NONE):
+        # Only a whole section counts: the older layout is the beginning of the newer one.
+        text = re.sub(rf"^{re.escape(project_tasks_section(waits))}(?=\n*(?:#{{1,2}} |\Z))", lambda _: PROJECT_TASKS_SECTION, text, flags=re.M)
+    return text
+
+
+def _setup_project_notes(supervisor_dir):
+    """Bring the `## タスク` section of the open project notes up to date, like the dashboard: one the user edited is
+    only reported. Holds the lock of commit, which writes the same notes."""
+    lock = os.open(supervisor_dir, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        notes_dir, texts, _ = _vault_index(os.path.join(supervisor_dir, "state.json"))
+        report = []
+        for rel, text in texts.items():
+            props, body, errors = parse_frontmatter(text)
+            if errors or note_kind(props) != "project" or props.get("status") in ("done", "archived"):
+                continue
+            path, new = Path(notes_dir) / rel, migrated_project_note(text)
+            if new != text:
+                _write_atomic(str(path), new)
+                report.append(("updated", path))
+                continue
+            problem = outdated_kanbans(parse_sections(body).get("タスク", ""))
+            if problem:
+                report.append(("outdated", f"{path} (## タスク: {problem}; references/maintenance.md)"))
+        return report
+    finally:
+        os.close(lock)
 
 
 def _setup_vault(supervisor_dir):
-    """Create the dashboard note when it is missing, and replace one that is exactly what the previous version created.
-    One the user edited is never written: without a kanban of external waits, which would hide those tasks, it is
-    reported as outdated.
+    """Create the dashboard note when it is missing, and replace one that is exactly what an earlier version created.
+    One the user edited is never written, only reported as outdated (outdated_kanbans).
     Templates are built with the user (references/setup.md, Vault interview); the commands and styles come from the
     Obsidian plugin."""
     vault, dashboard, templates = vault_locations(supervisor_dir)
@@ -5588,18 +5659,18 @@ def _setup_vault(supervisor_dir):
     report = []
     for path, text in files:
         old = path.read_text(encoding="utf-8") if path.exists() else None
-        if old == dashboard_note(templates, root=root, external=False):
+        if old in [dashboard_note(templates, root, waits) for waits in (WAITS_OWN, WAITS_NONE)]:
             _write_atomic(str(path), text)
             report.append(("updated", path))
-        elif old and _ASSIGNEE_IS.format("agent") in old and _ASSIGNEE_IS.format("external") not in old:
-            report.append(("outdated", f"{path} (no '## 外部の対応待ち' kanban: tasks in waiting / external are not shown; "
-                                       "references/maintenance.md)"))
+        elif old and outdated_kanbans(old):
+            report.append(("outdated", f"{path} ({outdated_kanbans(old)}; references/maintenance.md)"))
         elif old is not None:
             report.append(("exists", path))
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             _write_atomic(str(path), text)
             report.append(("created", path))
+    report += _setup_project_notes(supervisor_dir)
     # Note templates are the user's: setup only reports those whose notes would differ from the ones state_tool creates.
     report += [("outdated", f"{path} ({'; '.join(errors)})") for path, errors in outdated_templates(Path(vault) / templates)]
     return report

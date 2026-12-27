@@ -1,7 +1,7 @@
 [
 {"kind": "task", "label": "agent に渡す", "from": ["backlog/user"], "to": "backlog/agent"},
 {"kind": "task", "label": "agent に渡す", "from": ["in progress/user", "pending/user", "waiting/external"], "tracked": true, "to": "in progress/agent"},
-{"kind": "task", "label": "agent に渡す", "from": ["in progress/user", "pending/user"], "tracked": false, "to": "backlog/agent"},
+{"kind": "task", "label": "agent に渡す", "from": ["in progress/user", "pending/user", "waiting/external"], "tracked": false, "to": "backlog/agent"},
 {"kind": "task", "label": "agent に渡す", "from": ["done/agent", "done/user"], "to": "backlog/agent"},
 {"kind": "task", "label": "自分に引き取る", "from": ["in progress/agent", "waiting/external"], "to": "in progress/user"},
 {"kind": "task", "label": "保留", "from": ["in progress/user", "in progress/agent", "waiting/external"], "to": "pending/user"},

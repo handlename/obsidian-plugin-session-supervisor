@@ -91,6 +91,20 @@ describe("availableMoves", () => {
 		]);
 	});
 
+	it("reads a card dragged on the user's kanban by its column", () => {
+		for (const status of ["in progress", "pending"])
+			expect(labels("task-done-only", status, "external")).toEqual(
+				labels("task-done-only", status, "user"),
+			);
+		expect(labels("task-done-only", "waiting", "user")).toEqual(
+			labels("task-done-only", "waiting", "external"),
+		);
+		expect(labels("task-ua-open", "waiting", "user", false)).toContain(
+			"agent に渡す(backlog/agent)",
+		);
+		expect(labels("task-done-only", "waiting", "agent")).toEqual([]);
+	});
+
 	it("follows tracked on an untracked task", () => {
 		expect(labels("task-ua-open", "in progress", "user", false)).toEqual([
 			"agent に渡す(backlog/agent)",

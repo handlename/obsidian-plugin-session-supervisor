@@ -7,7 +7,7 @@ filters:
     - file.inFolder("supervisor/work")
     - '!file.inFolder("_templates")'
     - '!file.hasTag("project")'
-    - 'assignee == "user"'
+    - assignee.containsAny("user", "external")
 formulas:
   title: link(file.name, title)
   priority_rank: 'if(priority == "A", 1, if(priority == "C", 3, 2))'
@@ -17,13 +17,13 @@ views:
     groupBy:
       property: status
       direction: ASC
-    order: [formula.title, summary, priority, subtasks, task_id, parent]
+    order: [formula.title, waiting_for, summary, priority, subtasks, task_id, parent]
     sort:
       - property: formula.priority_rank
         direction: ASC
       - property: file.mtime
         direction: DESC
-    groupOrder: [backlog, in progress, pending, done, archived]
+    groupOrder: [backlog, in progress, waiting, pending, done, archived]
     hideEmptyGroups: false
 ```
 
@@ -53,35 +53,6 @@ views:
       - property: file.mtime
         direction: DESC
     groupOrder: [backlog, in progress, pending, done, archived]
-    hideEmptyGroups: false
-```
-
-## 外部の対応待ち
-
-```base
-filters:
-  and:
-    - file.hasTag("supervised")
-    - file.inFolder("supervisor/work")
-    - '!file.inFolder("_templates")'
-    - '!file.hasTag("project")'
-    - 'assignee == "external"'
-formulas:
-  title: link(file.name, title)
-  priority_rank: 'if(priority == "A", 1, if(priority == "C", 3, 2))'
-views:
-  - type: kanban
-    name: 外部
-    groupBy:
-      property: status
-      direction: ASC
-    order: [formula.title, waiting_for, summary, priority, subtasks, task_id, parent]
-    sort:
-      - property: formula.priority_rank
-        direction: ASC
-      - property: file.mtime
-        direction: DESC
-    groupOrder: [waiting, done, archived]
     hideEmptyGroups: false
 ```
 
