@@ -51,6 +51,7 @@ Reserved headings: the user actions below are recognized by their heading, by th
 | `Write the additional request` (6.13 `reopen`) | `追加の依頼を書いてください` |
 | `Agree to the proposed done criteria` (6.11 `proposal_note`) | `完了条件の案に合意してください` |
 | `The work is done: check the grounds in 完了報告 and the results, then set this note to done / user` (written by `commit` itself; written before 0.72.0 as `The work is done: check the results and set this note to done / user` / `作業が完了しました。結果を確認して done / user にしてください`, read the same by its `auto=task_done` metadata) | `作業が完了しました。完了報告の根拠と結果を確認して done / user にしてください` |
+| `Check why the P-NNNN project manager stops right after it starts` (6.12) | `P-NNNN のマネージャーが起動直後に停止する原因を確認してください` |
 | `Answer the P-NNNN project manager: <question>` (6.11 step 4; written before 0.81.0 as `... in its session: <question>` / `...: そのセッションで回答してください: <question>`, read the same by its prefix) | `マネージャーへの回答待ち P-NNNN: <question>` |
 
 | User action | Kind | Added in | Resolved by (ack it in that candidate) |
@@ -76,7 +77,7 @@ Reserved headings: the user actions below are recognized by their heading, by th
 | Task or project: "Answer the P-xxxx project manager: `<question>`" (a question about one task on that task's note, any other on the project note) | `auto=manager_report` | 6.11 step 4 | The user's answer sent to the manager (6.11 step 4, "Answers"), or the manager's next report processed in 6.11 (by difference) |
 | Project: "Approve the pending tool request of the P-xxxx project manager in its session" | `auto=approval_cleared` | 6.4 (`pending_approval`) | `manager-reconcile` no longer reporting `pending_approval` |
 | Project: "Session `<name>` was started by the P-xxxx project manager; check it in Herdr" | `auto=foreign_session_gone` | 6.4 (`foreign_session`) | Reconciliation no longer reporting that session |
-| Project: "Project manager of P-xxxx disappeared 3 times: start another one or close the project?" | `ask answer` | 6.12 | The user's instruction carried out |
+| Project: "Check why the P-xxxx project manager stops right after it starts" (Reserved headings; the supervisor keeps starting it meanwhile) | `auto=worker_started` | 6.12 (`restart_wait`) | The manager's next report processed in 6.11 |
 | Project: "Please terminate the previous P-xxxx manager session in Herdr" | `auto=archived_observed` | 6.4 (`stale_previous`) | Reconciliation observing that session `terminated` |
 | Project: "Pass review R-NNNN to the P-xxxx project manager in its session: ..." (send unavailable) | `auto=review_state` | Degraded modes | `review.state` leaving `requested`, or cancel |
 | Project: "T-xxxx of this project is still running ..." (Reserved headings) | `auto=children_closed` | 6.13 (project `confirm`) | `commit` acks it when it closes the project |

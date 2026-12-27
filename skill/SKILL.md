@@ -256,7 +256,7 @@ For `handle_turn` of 6.4, follow [references/projects.md](references/projects.md
 
 #### 6.12 Manager replacement
 
-A manager whose terminal is gone is resumed (`launch-plan --resume`, not a replacement); one that went missing or was terminated outside the supervisor is replaced up to 3 times, then the user is asked. Procedure: [references/projects.md](references/projects.md).
+While a project is open and not on hold, its stopped manager is always started again without asking the user, with no limit on the number of times: `turn-start` prints `resume` (`launch-plan --resume`), `replace` (a new session), or `restart_wait` (it keeps ending after its start; the next start is due later, and a user action reports it). Procedure: [references/projects.md](references/projects.md).
 
 #### 6.13 Note events
 
