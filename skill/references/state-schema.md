@@ -225,8 +225,9 @@ Optional (absent counts as an empty list). A project groups tasks under one proj
 | `model` | Optional, as for workers. |
 | `last_report` | `null`, `{message_ref, status, summary, at}` with `status` `idle` or `needs_input`, or `{message_ref, status: "unparsed", error, at}`. `message_ref` makes the manager's turn-end handling idempotent (projects.md 6.11). |
 | `previous_session_ids[]` | Session ids (conversation uuids) of earlier managers of this project. Their turns and reports are ignored. A replacement sets the handle `p-NNNN` and otherwise reuses it. |
-| `replacements` | Integer >= 0: how many times the manager was replaced (projects.md 6.12). |
-| `resumed_at` | Optional string or null: when the supervisor resumed this session after its terminal was gone (projects.md 6.12, Resume). Removed once the manager is live again or replaced; while it is set, a gone terminal is a failed resume (`missing`) instead of another `resume`. Resumes do not count in `replacements`. |
+| `replacements` | Integer >= 0: how many times the manager was replaced (projects.md 6.12). A count only: nothing limits it. |
+| `restarts` | Optional list of ISO times, written only by `commit`: the automatic starts (a new `resumed_at`, or the new `session_id` of a replacement) in a row, each within two hours of the one before. `manager-reconcile` takes the wait before the next start from it (projects.md 6.12, `restart_wait`). |
+| `resumed_at` | Optional string or null: when the supervisor resumed this session after its terminal was gone (projects.md 6.12, Resume). Removed once the manager is live again or replaced; while it is set, a gone terminal is a failed resume (`replace`) instead of another `resume`. Resumes do not count in `replacements`. |
 
 ### tasks[]
 

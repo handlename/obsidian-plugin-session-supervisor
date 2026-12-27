@@ -6,6 +6,8 @@ Date: 2026-12-25
 
 Accepted
 
+Amended by [40. Restart a stopped project manager without a limit and without asking](0040-restart-a-stopped-project-manager-without-a-limit-and-without-asking.md)
+
 ## Context
 
 The supervisor learns that a session ended its turn from the report signal of that session. A signal can be lost: the worker forgets it, the core crashes, or the supervisor's own turn fails. As a fallback, the supervisor kept a self-paced `/loop` that reconciled every 30 to 60 minutes while any worker or manager existed, so with an open project it never stopped. In 14 days, 596 of 626 such turns changed nothing, and they made up 30-48% of the weighted token cost.

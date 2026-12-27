@@ -58,6 +58,16 @@ REVIEW_STATES = ("requested", "superseded", "rejected", "approved", "waived")
 MANAGER_REPORT_STATUSES = ("idle", "needs_input")
 HUB_WAIT_MINUTES = 30
 REVIEW_WAIT_MINUTES = 120
+# Minutes from the last automatic start of a project manager to the next one, by the number of its starts in a row: a
+# failed resume is replaced at once, and a manager that keeps ending is started at most once an hour (references/projects.md 6.12).
+RESTART_DELAYS = (0, 0, 10, 30, 60)
+# A start this long after the one before it begins a new row: the manager stayed up. Longer than the longest delay and
+# the time until sv acts on it, so that an hourly start never looks like that.
+RESTART_ROW_MINUTES = 120
+# Touched by sv.sh when it resumed a manager, which it cannot record in state.json.
+MANAGERS_RESUMED = ".supervisor/managers-resumed"
+# The question that earlier versions asked instead of a fourth replacement: acked when found, never asked again.
+OLD_REPLACEMENT_QUESTION_RE = re.compile(r"disappeared 3 times|3 ?(?:回|度)(?:も|続けて|連続で)?(?:消|失|いなく|見つから|停止|止ま|終了)")
 PROJECT_ID_RE = re.compile(r"^P-(\d{4,})$")
 TASK_ID_RE = re.compile(r"^T-(\d{4,})$")
 REVIEW_ID_RE = re.compile(r"^R-(\d{4,})$")
@@ -1214,6 +1224,9 @@ def _manager_shape_errors(prefix, m, project_id=None):
         errors.append(f"{prefix}: manager.previous_session_ids must be a list of strings")
     if not _nonneg_int(m.get("replacements", 0)):
         errors.append(f"{prefix}: manager.replacements must be a non-negative integer")
+    restarts = m.get("restarts", [])
+    if not isinstance(restarts, list) or not all(_parse_time(t) for t in restarts):
+        errors.append(f"{prefix}: manager.restarts must be a list of ISO times")
     report = m.get("last_report")
     if report is not None:
         status = report.get("status") if isinstance(report, dict) else None
@@ -1759,6 +1772,21 @@ def _end_external_waits(current, state):
             del task["external_wait"]
 
 
+def _record_restarts(current, state, now):
+    """`manager.restarts` is written only here: the automatic starts (a resume, a replacement's session) in a row."""
+    before = {p["id"]: p.get("manager") or {} for p in _projects(current)}
+    for p in _projects(state):
+        m, old = p["manager"], before.get(p["id"], {})
+        resumed = m.get("resumed_at") and m["resumed_at"] != old.get("resumed_at")
+        replaced = m.get("session_id") and m["session_id"] != old.get("session_id") and m.get("previous_session_ids")
+        restarts = list(old.get("restarts", []))
+        if resumed or replaced:
+            restarts = _restart_row(old, _parse_time(now)) + [now]
+        m.pop("restarts", None)
+        if restarts:
+            m["restarts"] = restarts
+
+
 def next_state(current, candidate, now):
     """Return the state to write for `candidate`, or raise StateError."""
     if not isinstance(candidate, dict) or candidate.get("rev") != current.get("rev"):
@@ -1779,6 +1807,7 @@ def next_state(current, candidate, now):
     _drop_waiting_start_actions(state)
     _sync_completion_actions(state, now)
     _end_external_waits(current, state)
+    _record_restarts(current, state, now)
     errors = _batch_review_errors(current, state)
     if errors:
         raise StateError(errors)
@@ -4442,30 +4471,46 @@ def _parse_time(value):
     return t if t.tzinfo else t.astimezone()
 
 
-def waits(state, now, hub_minutes=HUB_WAIT_MINUTES, review_minutes=REVIEW_WAIT_MINUTES):
-    """Workers whose wait for their project manager crossed a threshold and has no wait user action yet."""
+def _held(item):
+    """Whether the sessions of a task or project must not be started."""
+    return any(item.get(k) for k in ("cancel", "user_hold", "artifacts_quarantine"))
+
+
+def waits(state, now, hub_minutes=HUB_WAIT_MINUTES, review_minutes=REVIEW_WAIT_MINUTES, restarting=(), resumed_at=None):
+    """Workers whose wait for their project manager crossed a threshold and has no wait user action yet. The user can do
+    nothing about a wait for a manager that the supervisor starts again (recorded so, or in restarting: project ids), and
+    the wait counts anew from that start, or from resumed_at, when sv.sh last resumed managers."""
     now_t = _parse_time(now)
     if now_t is None:
         raise StateError(f"--now {now!r} is not an ISO time")
     tasks = {t["id"]: t for t in state.get("tasks", []) if t.get("project_id")}
+    down, started = set(restarting), {}
+    for p in _projects(state):
+        m = p.get("manager") or {}
+        if not _held(p) and (m.get("intended_state") == "queued" or m.get("intended_state") == "running" and _gone(m)):
+            down.add(p["id"])
+        started[p["id"]] = max((_parse_time(t) for t in m.get("restarts", [])), default=None)
+
+    def over(since, project_id, minutes):
+        times = [t for t in (_parse_time(since), started.get(project_id), _parse_time(resumed_at)) if t]
+        return _parse_time(since) and (now_t - max(times)).total_seconds() > minutes * 60
+
     found = []
     for w in state.get("workers", []):
         task = tasks.get(w.get("task_id"))
-        if task is None or task.get("cancel") or w.get("replaced_by"):
+        if task is None or task.get("cancel") or w.get("replaced_by") or task["project_id"] in down:
             continue
         descs = [ua.get("description", "") for ua in task.get("user_actions", [])]
         base = {"worker_id": w["id"], "task_id": task["id"], "project_id": task["project_id"]}
         report = w.get("last_report") or {}
         if (report.get("status") == "awaiting_manager" and w.get("observed_state") in ("idle", "needs_input")
                 and not any(d.startswith(p.format(wid=w["id"])) for p in HUB_WAIT_PREFIXES for d in descs)):
-            since = _parse_time(w.get("awaiting_since"))
-            if since and (now_t - since).total_seconds() > hub_minutes * 60:
+            if over(w.get("awaiting_since"), task["project_id"], hub_minutes):
                 found.append(dict(base, kind="hub", since=w["awaiting_since"]))
         review = w.get("review") or {}
         if review.get("state") == "requested" and not any(
                 d.startswith(p.format(wid=w["id"])) for p in REVIEW_WAIT_PREFIXES for d in descs):
-            since = _parse_time(review.get("at"))
-            if since and (now_t - since).total_seconds() > review_minutes * 60:
+            if over(review.get("at"), task["project_id"], review_minutes):
                 found.append(dict(base, kind="review", review_id=review["id"], since=review["at"]))
     return found
 
@@ -4475,20 +4520,43 @@ def _resumable_manager(manager):
     return manager.get("runtime") == "herdr" and isinstance(sid, str) and bool(UUID_RE.match(sid))
 
 
+def _restart_row(manager, now_t):
+    """The recorded starts since the manager last stayed up, oldest first."""
+    row, after = [], now_t
+    for t in reversed(manager.get("restarts", [])):
+        if (after - _parse_time(t)).total_seconds() > RESTART_ROW_MINUTES * 60:
+            break
+        row.insert(0, t)
+        after = _parse_time(t)
+    return row
+
+
+def restart_due(manager, now_t):
+    """When the supervisor may start this gone manager again, or None when it may now."""
+    row = _restart_row(manager, now_t)
+    if not row:
+        return None
+    due = _parse_time(row[-1]) + timedelta(minutes=RESTART_DELAYS[min(len(row), len(RESTART_DELAYS) - 1)])
+    return due if due > now_t else None
+
+
 def vanished_managers(state, terminals):
     """Handles of the running herdr managers whose terminal is gone from `hc ls --all` (own_terminals) and that can be
     resumed: after a machine or Herdr restart sv.sh resumes them (launch-plan --resume --run). A manager with
-    `resumed_at` already had its resume and is left to the supervisor (references/projects.md 6.12)."""
+    `resumed_at` already had its resume and is left to the supervisor (references/projects.md 6.12); one of a project on
+    hold stays stopped."""
     names = {t.get("name") for t in terminals}
     return [manager_handle(p) for p in _projects(state)
             if (p.get("manager") or {}).get("intended_state") == "running" and _resumable_manager(p["manager"])
-            and not p["manager"].get("resumed_at") and manager_handle(p) not in names]
+            and not p["manager"].get("resumed_at") and not _held(p) and manager_handle(p) not in names]
 
 
-def manager_reconcile(manager, rows, events=None):
+def manager_reconcile(manager, rows, events=None, now=None, held=False):
     """Decisions for one manager session from rows (manager_rows_from_hc) and an optional summary of its latest message.
     rows: objects with session_id, started_by, and running / archived flags.
-    events: {"last_message_ref": str | null, "pending_approval": bool}; without it, handle_turn and pending_approval are not judged."""
+    events: {"last_message_ref": str | null, "pending_approval": bool}; without it, handle_turn and pending_approval are not
+    judged, and a gone manager counts as one without a conversation to resume.
+    now: ISO time; without it, the recorded restarts are not judged. held: its project is on hold."""
     sid = manager.get("session_id")
     previous = set(manager.get("previous_session_ids", []))
     decisions = []
@@ -4505,21 +4573,25 @@ def manager_reconcile(manager, rows, events=None):
             row = r
     if sid is None or manager.get("intended_state") == "queued":
         return decisions
-    if row is None:
+    if row is None or row.get("archived"):
+        missing = {"decision": "update", "observed_state": "missing"}
+        now_t = _parse_time(now)
+        due = now_t and restart_due(manager, now_t)
         if manager.get("intended_state") == "terminated":
-            if manager.get("observed_state") not in ("terminated", "missing"):
-                decisions.append({"decision": "update", "observed_state": "missing"})
-        elif _resumable_manager(manager) and not manager.get("resumed_at"):
-            # A machine or Herdr restart removes the terminal; the conversation is resumed, not replaced (references/projects.md 6.12).
-            decisions.append({"decision": "resume", "session_id": sid})
+            if row is not None:
+                decisions.append({"decision": "update", "observed_state": "terminated"})
+            elif not _gone(manager):
+                decisions.append(missing)
+        elif held:
+            decisions.append(missing)
+        elif due:
+            decisions += [{"decision": "restart_wait", "until": due.isoformat(timespec="seconds")}, missing]
         else:
-            decisions.append({"decision": "missing", "session_id": sid})
-        return decisions
-    if row.get("archived"):
-        if manager.get("intended_state") == "terminated":
-            decisions.append({"decision": "update", "observed_state": "terminated"})
-        else:
-            decisions.append({"decision": "external_archive", "session_id": sid})
+            # The same conversation once, when there is one; a session that does not stay up is replaced.
+            resumable = (_resumable_manager(manager) and (events or {}).get("last_message_ref") and not manager.get("resumed_at")
+                         and not (now_t and _restart_row(manager, now_t)))
+            decisions.append({"decision": "resume" if resumable else "replace", "session_id": sid,
+                              "terminal": "gone" if row is None else "finished"})
         return decisions
     if manager.get("resumed_at"):
         decisions.append({"decision": "resumed", "session_id": sid})
@@ -6088,6 +6160,7 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
         raise StateError(f"the prompt of {ident} does not name the advisor `{prefix}sv-advisor`; fill the "
                          "{advisor configured only: ...} block (references/manager-prompt.md) and run launch-plan again")
     _check_related(ident, prompt, related)
+    _check_manager_hold(state, ident)
     if session.get("runtime") != "herdr" or session.get("handle") != ident:
         raise StateError(f"{ident} must have runtime 'herdr' and handle {ident!r} in the state before launch")
     sid = session.get("session_id")
@@ -6120,6 +6193,11 @@ def launch_argv(state, ident, prompt, herdr, parent=None, figures=None, done_whe
     # The prompt goes last: a variadic option right before it would take it as a value.
     argv += ["--permission-mode", "auto", "-n", session.get("title") or ident, REPORT_TOOL.format(prefix), prompt]
     return argv
+
+
+def _check_manager_hold(state, ident):
+    if any(manager_handle(p) == ident and _held(p) for p in _projects(state)):
+        raise StateError(f"the project of {ident} is on hold; its manager is not started")
 
 
 def _check_related(ident, prompt, related):
@@ -6258,6 +6336,7 @@ def resume_argv(state, ident, herdr, prefix=""):
         raise StateError(f"{ident} is not a herdr manager with a uuid session_id")
     if session.get("intended_state") == "terminated":
         raise StateError(f"{ident} is intended terminated; it is not resumed")
+    _check_manager_hold(state, ident)
     if not cwd or not os.path.isabs(cwd):
         raise StateError(f"{ident} has no absolute cwd")
     argv = ["hc", "run", "--bg", "--json", "--name", prefix + ident, "--cwd", cwd, "--label", f"sv={kind}", "--label", label,
@@ -6566,7 +6645,7 @@ def _session_row(session, row, read_ref):
     return {k: v for k, v in dict(row, recorded=session.get("observed_state"), new_message=new).items() if v is not None}
 
 
-def _manager_decisions(view, terminals, rows, read_ref):
+def _manager_decisions(view, terminals, rows, read_ref, now):
     workers = {w.get("handle") for w in view.get("workers", []) if w.get("runtime") == "herdr"}
     out = {}
     for project in _projects(view):
@@ -6574,8 +6653,12 @@ def _manager_decisions(view, terminals, rows, read_ref):
         if manager.get("runtime") != "herdr":
             continue
         own = manager_rows_from_hc(manager, handle, terminals, workers)
-        ref = read_ref(handle) if rows[handle]["observed_state"] in ("idle", "needs_input") else None
-        found = manager_reconcile(manager, own, {"last_message_ref": ref, "pending_approval": any(r.get("blocked") for r in own)})
+        ref = read_ref(handle) if rows[handle]["observed_state"] != "running" else None
+        found = manager_reconcile(manager, own, {"last_message_ref": ref, "pending_approval": any(r.get("blocked") for r in own)},
+                                  now, _held(project))
+        if not _held(project):
+            found += [{"decision": "old_question", "id": ua["id"]} for ua in project.get("user_actions", [])
+                      if OLD_REPLACEMENT_QUESTION_RE.search(ua.get("description", ""))]
         # An update to what is recorded says nothing, except for a manager that should have ended.
         ended = manager.get("intended_state") == "terminated" and not _gone(manager)
         if ended or any(d != {"decision": "update", "observed_state": manager.get("observed_state")} for d in found):
@@ -6592,14 +6675,13 @@ def _running_workers(state):
 
 def _queued_starts(view):
     """The queued workers and managers to start or to leave waiting, without those of a held or cancelled item."""
-    held = lambda item: any(item.get(k) for k in ("cancel", "user_hold", "artifacts_quarantine"))
     tasks, out = {t["id"]: t for t in view.get("tasks", [])}, []
     for p in _projects(view):
-        if (p.get("manager") or {}).get("intended_state") == "queued" and not held(p):
+        if (p.get("manager") or {}).get("intended_state") == "queued" and not _held(p):
             out.append({"project": p["id"]})
     for w in view.get("workers", []):
         task = tasks.get(w.get("task_id"))
-        if w.get("intended_state") != "queued" or w.get("observed_state") != "none" or task is None or held(task):
+        if w.get("intended_state") != "queued" or w.get("observed_state") != "none" or task is None or _held(task):
             continue
         row = {"id": w["id"], "task_id": task["id"]}
         if task.get("after"):
@@ -6610,7 +6692,15 @@ def _queued_starts(view):
     return out
 
 
-def turn_start(view, scan, chat, terminals, read_ref, now, prefix=""):
+def _managers_resumed_at(state_path):
+    try:
+        mtime = os.stat(os.path.join(os.path.dirname(os.path.abspath(state_path)), MANAGERS_RESUMED)).st_mtime
+    except OSError:
+        return None
+    return datetime.fromtimestamp(mtime).astimezone().isoformat(timespec="seconds")
+
+
+def turn_start(view, scan, chat, terminals, read_ref, now, prefix="", resumed_at=None):
     """What a supervisor turn has to handle (references/reconciliation.md 6.4), with only the keys that hold something.
     scan: notes_scan. chat: (pending entries, warnings). terminals: own_terminals, or None when hc could not be read.
     read_ref(id): the message_ref of a session's latest message, or None."""
@@ -6620,17 +6710,20 @@ def turn_start(view, scan, chat, terminals, read_ref, now, prefix=""):
         rows = {r["id"]: r for r in observe_hc(view, terminals, prefix)}
         workers = [w for w in view.get("workers", []) if w.get("runtime") == "herdr"]
         out["sessions"] = [r for w in workers for r in [_session_row(w, rows[w["handle"]], read_ref)] if r]
-        out["managers"] = _manager_decisions(view, terminals, rows, read_ref)
+        out["managers"] = _manager_decisions(view, terminals, rows, read_ref, now)
         if not any(t.get("name") == "sv-watch" and t.get("state") == "live" for t in terminals):
             out["warnings"] = [f"{prefix}sv-watch is not running"]
-    out["waits"], out["queued"] = waits(view, now), _queued_starts(view)
+    restarting = [pid for pid, found in out.get("managers", {}).items()
+                  if {d["decision"] for d in found} & {"resume", "replace", "restart_wait"}]
+    out["waits"], out["queued"] = waits(view, now, restarting=restarting, resumed_at=resumed_at), _queued_starts(view)
     return {k: v for k, v in out.items() if v}
 
 
 def attention(found, view, max_workers=DEFAULT_MAX_WORKERS):
     """{key: what sv-watch names} of the conditions in a turn_start result that nothing else tells sv about when its
     signal was lost. A key changes with what there is to handle.
-    A running session needs nothing, and an approval that is already recorded waits for the user."""
+    A running session needs nothing, an approval that is already recorded waits for the user, and a manager recorded as
+    missing waits for its next start."""
     out = {}
     for r in found.get("sessions", []):
         state, new = r["observed_state"], r.get("new_message")
@@ -6639,7 +6732,8 @@ def attention(found, view, max_workers=DEFAULT_MAX_WORKERS):
     managers = {p["id"]: p.get("manager") or {} for p in _projects(view)}
     for pid, decisions in found.get("managers", {}).items():
         kinds = {d["decision"] for d in decisions}
-        waiting = kinds == {"pending_approval", "update"} and managers[pid].get("observed_state") == "needs_input"
+        waiting = (kinds == {"pending_approval", "update"} and managers[pid].get("observed_state") == "needs_input"
+                   or kinds == {"restart_wait", "update"} and managers[pid].get("observed_state") == "missing")
         if not waiting and any(d.get("observed_state") != "running" for d in decisions):
             out[f"{pid} {json.dumps(decisions, sort_keys=True)}"] = f"{manager_handle({'id': pid})} {', '.join(sorted(kinds - {'update'})) or 'stopped'}"
     for e in found.get("chat", {}).get("entries", []):
@@ -6716,7 +6810,8 @@ def cmd_turn_start(args):
     vault, texts, uids = _vault_index(args.state)
     view = join_view(state, _notes_by_uid(texts, uids))
 
-    out = turn_start(view, notes_scan(state, texts, uids, vault), _pending_chat(args.state), terminals, _ref_reader(state), _now(), prefix)
+    out = turn_start(view, notes_scan(state, texts, uids, vault), _pending_chat(args.state), terminals, _ref_reader(state), _now(), prefix,
+                     _managers_resumed_at(args.state))
     extracted = Path(vault_locations(sup)[0], os.path.dirname(PLUGIN_DATA), "skill/scripts/state_tool.py")
     if extracted.is_file() and extracted.read_bytes() != Path(__file__).read_bytes():
         warnings.append(f"the installed state_tool.py differs from the extracted skill ({extracted}): do step 5 of the Capability check")
@@ -7019,7 +7114,8 @@ def cmd_roster(args):
 
 
 def cmd_waits(args):
-    print(json.dumps(waits(_load_view(args.state), args.now or _now(), args.hub_minutes, args.review_minutes), ensure_ascii=False))
+    print(json.dumps(waits(_load_view(args.state), args.now or _now(), args.hub_minutes, args.review_minutes,
+                           resumed_at=_managers_resumed_at(args.state)), ensure_ascii=False))
     return 0
 
 
@@ -7040,8 +7136,9 @@ def cmd_manager_reconcile(args):
     workers = {w.get("handle") for w in view.get("workers", []) if w.get("runtime") == "herdr"}
     terminals = own_terminals(data.get("terminals", []), dir_name_prefix(os.path.dirname(os.path.abspath(args.state))))
     rows = manager_rows_from_hc(project["manager"], manager_handle(project), terminals, workers)
-    events = {"last_message_ref": args.last_message_ref, "pending_approval": any(r.get("blocked") for r in rows)}
-    print(json.dumps(manager_reconcile(project["manager"], rows, events), ensure_ascii=False))
+    ref = args.last_message_ref or _ref_reader(view)(manager_handle(project))
+    events = {"last_message_ref": ref, "pending_approval": any(r.get("blocked") for r in rows)}
+    print(json.dumps(manager_reconcile(project["manager"], rows, events, _now(), _held(project)), ensure_ascii=False))
     return 0
 
 
@@ -7598,7 +7695,8 @@ def watch_tick(state_path, notify, runner, memo, pr_interval=180, clock=time.mon
     queue(watch_messages(scan, terminals, target, memo))
     try:
         view = join_view(state, _notes_by_uid(texts, uids))
-        found = turn_start(view, scan, _pending_chat(state_path), terminals, _ref_reader(state, memo.setdefault("refs", {})), _now(), prefix)
+        found = turn_start(view, scan, _pending_chat(state_path), terminals, _ref_reader(state, memo.setdefault("refs", {})), _now(), prefix,
+                           _managers_resumed_at(state_path))
         herdr, _ = parse_herdr(_claude_md_text(os.path.join(os.path.dirname(os.path.abspath(state_path)), "CLAUDE.md")))
         message = attention_message(attention(found, view, herdr.get("max_workers", DEFAULT_MAX_WORKERS)), memo, clock(), grace)
         queue([message] if message else [])
@@ -8023,7 +8121,7 @@ def build_parser():
     p.add_argument("--state", required=True)
     p.add_argument("--project", required=True)
     p.add_argument("--from", dest="from_file", help="read `hc ls --all --json` output from this file instead of running hc")
-    p.add_argument("--last-message-ref", help="message_ref printed by last-message for the manager; omit while it is running")
+    p.add_argument("--last-message-ref", help="message_ref printed by last-message for the manager (default: read from its transcript)")
     p.set_defaults(func=cmd_manager_reconcile)
 
     p = sub.add_parser("vanished-managers", help="print the handles of running herdr managers whose terminal is gone "

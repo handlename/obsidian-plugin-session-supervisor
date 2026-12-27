@@ -15,7 +15,7 @@ import tempfile
 import textwrap
 import unittest
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest import mock
 from pathlib import Path
 
@@ -3199,8 +3199,8 @@ class ProjectCliTest(unittest.TestCase):
         m["last_report"] = {"message_ref": "mm1", "status": "idle", "summary": "", "at": NOW}
         self.assertEqual(decide([row], {"last_message_ref": "mm1"}), ["update"])
         self.assertEqual(decide([row], {"pending_approval": True}), ["pending_approval", "update"])
-        self.assertEqual(decide([]), ["missing"])
-        self.assertEqual(decide([dict(row, archived=True)]), ["external_archive"])
+        self.assertEqual(decide([]), ["replace"])
+        self.assertEqual(decide([dict(row, archived=True)]), ["replace"])
         m["previous_session_ids"] = ["sess_old"]
         self.assertEqual(decide([row, {"session_id": "sess_old", "started_by": "sess_sup_01", "archived": False}]),
                          ["stale_previous", "update"])
@@ -3224,7 +3224,17 @@ class ProjectCliTest(unittest.TestCase):
             hc_ls = Path(d) / "hc-ls.json"
             hc_ls.write_text(json.dumps({"terminals": []}), encoding="utf-8")
             proc = run("manager-reconcile", "--state", str(path), "--project", "P-0001", "--from", str(hc_ls))
-            self.assertEqual(json.loads(proc.stdout), [{"decision": "missing", "session_id": "sess_mgr_P-0001"}])
+            self.assertEqual(json.loads(proc.stdout), [{"decision": "replace", "session_id": "sess_mgr_P-0001", "terminal": "gone"}])
+            # Without --last-message-ref it reads the transcript itself.
+            m = self.state["projects"][0]["manager"]
+            m.update(runtime="herdr", session_id=SID, handle="p-0001")
+            path.write_text(json.dumps(self.state), encoding="utf-8")
+            folder = Path(d) / "cfg" / "projects" / "x"
+            folder.mkdir(parents=True)
+            shutil.copy(FIXTURES / "transcript_small.jsonl", folder / f"{SID}.jsonl")
+            with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(Path(d) / "cfg")):
+                proc = run("manager-reconcile", "--state", str(path), "--project", "P-0001", "--from", str(hc_ls))
+            self.assertEqual(json.loads(proc.stdout)[0]["decision"], "resume")
             self.assertEqual(run("roster", "--state", str(path), "--project", "P-0009").returncode, 1)
 
 
@@ -7118,29 +7128,154 @@ class ManagerHcRowsTest(unittest.TestCase):
     def test_finished_and_missing_manager(self):
         finished = [{"address": "t5", "name": "p-0001", "state": "finished"}]
         rows = st.manager_rows_from_hc(self.manager(), "p-0001", finished)
-        self.assertEqual(st.manager_reconcile(self.manager(), rows), [{"decision": "external_archive", "session_id": SID}])
+        replace = lambda terminal: [{"decision": "replace", "session_id": SID, "terminal": terminal}]
+        self.assertEqual(st.manager_reconcile(self.manager(), rows), replace("finished"))
         rows = st.manager_rows_from_hc(self.manager(intended_state="terminated"), "p-0001", finished)
         self.assertEqual(st.manager_reconcile(self.manager(intended_state="terminated"), rows),
                          [{"decision": "update", "observed_state": "terminated"}])
-        self.assertEqual(st.manager_reconcile(self.manager(), st.manager_rows_from_hc(self.manager(), "p-0001", [])),
-                         [{"decision": "missing", "session_id": SID}])
+        self.assertEqual(st.manager_reconcile(self.manager(), st.manager_rows_from_hc(self.manager(), "p-0001", [])), replace("gone"))
 
     def test_gone_manager_is_resumed_once(self):
         m = self.manager(runtime="herdr")
-        self.assertEqual(st.manager_reconcile(m, st.manager_rows_from_hc(m, "p-0001", [])),
-                         [{"decision": "resume", "session_id": SID}])
+        finished = [{"address": "t5", "name": "p-0001", "state": "finished", "reason": "killed"}]
+        decide = lambda m, terminals=(), ref="a9": st.manager_reconcile(
+            m, st.manager_rows_from_hc(m, "p-0001", terminals), {"last_message_ref": ref}, NOW)
+        gone = lambda decision, terminal="gone", sid=SID: [{"decision": decision, "session_id": sid, "terminal": terminal}]
+        self.assertEqual(decide(m), gone("resume"))
+        self.assertEqual(decide(m, finished), gone("resume", "finished"))
+        # Nothing to resume: the session ended before its first message.
+        self.assertEqual(decide(m, ref=None), gone("replace"))
         m["resumed_at"] = "2026-12-10T09:00:00+09:00"
-        self.assertEqual(st.manager_reconcile(m, st.manager_rows_from_hc(m, "p-0001", [])),
-                         [{"decision": "missing", "session_id": SID}])
+        self.assertEqual(decide(m), gone("replace"))
+        self.assertEqual(decide(m, finished), gone("replace", "finished"))
         live = [{"address": "t5", "name": "p-0001", "state": "live", "status": "idle"}]
-        self.assertEqual([d["decision"] for d in st.manager_reconcile(m, st.manager_rows_from_hc(m, "p-0001", live))],
-                         ["resumed", "update"])
-        finished = [{"address": "t5", "name": "p-0001", "state": "finished"}]
-        self.assertEqual(st.manager_reconcile(m, st.manager_rows_from_hc(m, "p-0001", finished)),
-                         [{"decision": "external_archive", "session_id": SID}])
-        not_uuid = self.manager(runtime="herdr", session_id="sess_x")
-        self.assertEqual(st.manager_reconcile(not_uuid, st.manager_rows_from_hc(not_uuid, "p-0001", [])),
-                         [{"decision": "missing", "session_id": "sess_x"}])
+        self.assertEqual([d["decision"] for d in decide(m, live, None)], ["resumed", "update"])
+        self.assertEqual(decide(self.manager(runtime="herdr", session_id="sess_x")), gone("replace", sid="sess_x"))
+
+    def test_restarts_have_no_limit_but_a_rate(self):
+        now = datetime.fromisoformat(NOW)
+        ago = lambda *minutes: [(now - timedelta(minutes=m)).isoformat() for m in minutes]
+        decide = lambda restarts, **kw: st.manager_reconcile(
+            self.manager(runtime="herdr", replacements=6, restarts=restarts, **kw), [], {"last_message_ref": "a9"}, NOW)
+        for name, minutes, expected in (
+            ("never restarted", (), "resume"), ("the resume just failed", (1,), "replace"),
+            ("stayed up for hours", (600, 400, 121), "resume"), ("failed long ago", (1500, 1490, 1480, 1470), "resume"),
+            ("healthy runs, then a failed resume", (900, 600, 300, 1), "replace"), ("an hourly loop", (260, 195, 130, 65), "replace"),
+            ("the second in a row", (3, 1), 9), ("its wait is over", (13, 11), "replace"),
+            ("the third", (20, 15, 1), 29), ("many", (300, 200, 100, 70, 30, 20, 1), 59), ("the hourly one", (260, 195, 130, 65, 1), 59),
+        ):
+            with self.subTest(name):
+                found = decide(ago(*minutes))
+                if isinstance(expected, str):
+                    self.assertEqual([d["decision"] for d in found], [expected])
+                else:
+                    until = (now + timedelta(minutes=expected)).isoformat(timespec="seconds")
+                    self.assertEqual(found, [{"decision": "restart_wait", "until": until}, {"decision": "update", "observed_state": "missing"}])
+        self.assertEqual(decide(ago(3, 1), intended_state="terminated", observed_state="missing"), [])
+        self.assertEqual(st.manager_reconcile(self.manager(runtime="herdr"), [], {"last_message_ref": "a9"}, NOW, held=True),
+                         [{"decision": "update", "observed_state": "missing"}])
+
+    def restart_state(self, **manager):
+        state = fixture_state()
+        add_project(state)
+        state["projects"][0]["manager"].update({"runtime": "herdr", "session_id": SID, "handle": "p-0001", **manager})
+        return state
+
+    def test_commit_records_the_restarts(self):
+        state = self.restart_state()
+        later = "2026-12-28T09:00:00+09:00"
+
+        def commit(state, now, **changes):
+            cand = copy.deepcopy(state)
+            cand["projects"][0]["manager"].update(changes)
+            return st.next_state(state, cand, now)
+        restarts = lambda s: s["projects"][0]["manager"].get("restarts")
+        self.assertIsNone(restarts(commit(state, NOW, observed_state="running")))
+        resumed = commit(state, NOW, resumed_at=NOW)
+        self.assertEqual(restarts(resumed), [NOW])
+        # The candidate cannot drop or invent one, and queuing a replacement is no start yet.
+        queued = commit(resumed, NOW, resumed_at=None, session_id=None, previous_session_ids=[SID], intended_state="queued",
+                        observed_state="none", replacements=7, restarts=[])
+        self.assertEqual(restarts(queued), [NOW])
+        new = "1f8fad5b-d9cb-469f-a165-70867728950e"
+        started = commit(queued, NOW, session_id=new, intended_state="running")
+        self.assertEqual(restarts(started), [NOW, NOW])
+        self.assertEqual(restarts(commit(started, later, resumed_at=later)), [later])
+        bad = copy.deepcopy(state)
+        bad["projects"][0]["manager"]["restarts"] = ["soon"]
+        self.assertIn("manager.restarts must be a list of ISO times", "; ".join(st.validate(bad)))
+
+    def test_turn_start_restarts_the_managers_of_open_projects(self):
+        scan = {"events": [], "warnings": []}
+        run = lambda state: st.turn_start(state, scan, ([], []), [{"name": "sv-watch", "state": "live"}], lambda i: "a9", NOW)
+        state = self.restart_state(observed_state="missing", replacements=6)
+        state["projects"][0]["user_actions"] = [
+            {"id": "UA-0901", "description": "Project manager of P-0001 disappeared 3 times: start another one or close the project?"},
+            {"id": "UA-0902", "description": "P-0001 のマネージャーが 3 回消えました。別のものを起動しますか"},
+            {"id": "UA-0903", "description": "Answer the P-0001 project manager: ok?"}]
+        w = project_worker(state)
+        w["last_report"], w["review"] = rep("m1"), review(at="2026-10-01T00:00:00+09:00")
+        found = run(state)
+        self.assertEqual(found["managers"]["P-0001"], [
+            {"decision": "resume", "session_id": SID, "terminal": "gone"},
+            {"decision": "old_question", "id": "UA-0901"}, {"decision": "old_question", "id": "UA-0902"}])
+        self.assertNotIn("waits", found)
+        # The review waits anew from the restart.
+        m = state["projects"][0]["manager"]
+        m["observed_state"] = "idle"
+        self.assertEqual([x["kind"] for x in st.waits(state, NOW)], ["review"])
+        m["restarts"] = [NOW]
+        self.assertEqual(st.waits(state, NOW), [])
+        # Also from a resume by sv.sh, and not at all for a manager recorded as gone, unless its project is on hold.
+        m["restarts"] = []
+        self.assertEqual(st.waits(state, NOW, resumed_at=NOW), [])
+        for changes in ({"observed_state": "missing"}, {"intended_state": "queued"}):
+            other = copy.deepcopy(state)
+            other["projects"][0]["manager"].update(changes)
+            self.assertEqual(st.waits(other, NOW), [])
+            other["projects"][0]["user_hold"] = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
+            self.assertEqual(len(st.waits(other, NOW)), 1)
+        # While the next start waits, sv-watch names it only until it is recorded.
+        state["projects"][0]["user_actions"] = []
+        m["restarts"] = [NOW, NOW]
+        found = run(state)
+        self.assertEqual(found["managers"]["P-0001"][0]["decision"], "restart_wait")
+        self.assertEqual(list(st.attention({"managers": found["managers"]}, state).values()), ["p-0001 restart_wait"])
+        m["observed_state"] = "missing"
+        self.assertEqual(st.attention({"managers": run(state)["managers"]}, state), {})
+        state["projects"][0]["user_hold"] = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
+        self.assertNotIn("managers", run(state))
+
+    def test_a_crash_loop_through_commit(self):
+        state, clock = self.restart_state(replacements=6), datetime.fromisoformat(NOW)
+        starts, resumes = [], 0
+        # The conversation always has a message, and every session is gone a minute after its start.
+        for minute in range(0, 600):
+            now = (clock + timedelta(minutes=minute)).isoformat()
+            m = state["projects"][0]["manager"]
+            decision = st.manager_reconcile(m, [], {"last_message_ref": "a9"}, now)[0]["decision"]
+            if decision == "restart_wait":
+                continue
+            starts.append(minute)
+            cand = copy.deepcopy(state)
+            if decision == "resume":
+                resumes += 1
+                cand["projects"][0]["manager"]["resumed_at"] = now
+            else:
+                sid = f"{minute:08d}-d9cb-469f-a165-70867728950e"
+                cand["projects"][0]["manager"].update(resumed_at=None, session_id=sid, previous_session_ids=[*m["previous_session_ids"], m["session_id"]])
+            state = st.next_state(state, cand, now)
+        self.assertEqual(starts, [0, 1, 11, 41, *range(101, 600, 60)])
+        self.assertEqual(resumes, 1)
+
+    def test_a_manager_on_hold_is_not_started(self):
+        state = self.restart_state()
+        self.assertEqual(st.vanished_managers(state, []), ["p-0001"])
+        state["projects"][0]["user_hold"] = {"at": NOW, "status": "pending", "assignee": "user", "reason": "pause"}
+        self.assertEqual(st.vanished_managers(state, []), [])
+        for start in (lambda: st.resume_argv(state, "p-0001", {}), lambda: st.launch_argv(state, "p-0001", "go", {})):
+            with self.assertRaisesRegex(st.StateError, "on hold"):
+                start()
 
     def test_vanished_managers(self):
         state = fixture_state()
@@ -9723,6 +9858,7 @@ class LauncherPrefixTest(unittest.TestCase):
         runs = [c for c in calls if c.startswith("hc run --bg --json --name p-0001 ")]
         self.assertEqual(len(runs), 1, calls)
         self.assertIn(f"--parent sv claude --resume {SID} ", runs[0])
+        self.assertTrue((self.target / ".supervisor" / "managers-resumed").is_file())
         self.assertLess(calls.index(runs[0]), calls.index("hc ls --json"))
         # One already resumed by the supervisor (resumed_at) is left to it.
         state["projects"][0]["manager"]["resumed_at"] = NOW
