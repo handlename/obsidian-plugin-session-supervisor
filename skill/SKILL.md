@@ -149,7 +149,7 @@ Artifacts, work branches, and the completion report, whenever you record a verif
 
 - Give every `art_add` / `art_replace_group` item a one-line `desc` in the note's language saying what it is for the user, and `st` = the subtask a verified report finished.
 - `## 成果物` lists only what the user reviews or reads: `pr`, `ci`, `file`, `doc`, and `explainer` rows. Record a git worker's branch and verified head in the task's `branches` (`{ref: "<cwd>#<branch>", head, pushed}`), never as a `branch` or `commit` row.
-- In the candidate in which a task's work finishes (`commit` would add the completion ask), add `report_set` with the completion report, written from what you verified; `commit` fails with `the work of T-xxxx is finished: add report_set` otherwise.
+- In the candidate in which a task's work finishes (`commit` would add the completion ask), add `report_set` with the completion report, written from what you verified, with the result and evidence of each done criterion; `commit` fails with `the work of T-xxxx is finished: add report_set` otherwise.
 
 Figures and explainer pages: when a report carries `figures` (images in the worker's figures folder `<dir>/.supervisor/figures/<worker id>/`) or `explainers` (pages there), copy each with `state_tool.py attach` in the candidate that records the report, and put each printed `embed` / `link` on its own line, with one line saying what it shows, in the text written for that report (`log`, a guidance body, `report_set`, or `ua_answer`). Also record each page, never a figure, in `## 成果物` with `art_add` (kind `explainer`), whatever the report's status. A gone or rejected figure does not fail the report: `log` what `attach` said. Command, folders, and rules: [references/state-change-details.md](references/state-change-details.md).
 
@@ -210,11 +210,11 @@ Every worker gets a `title` of 52 characters or fewer in the candidate that adds
 
 Read [references/turn-end.md](references/turn-end.md) before you handle a worker's turn. It is called only with the workers that reconciliation (6.4) found changed, and never calls 6.4. Outline:
 
-1. Read the latest message (section 2); stop when its `message_ref` equals `last_report.message_ref`, otherwise `parse-report` (`--allow-awaiting-manager` for a project worker). The candidate that records the new `last_report` removes the worker's guidance and pairs the `answered` entries.
+1. Read the latest message (section 2); stop when its `message_ref` equals `last_report.message_ref`, otherwise `parse-report --state` (`--allow-awaiting-manager` for a project worker). The candidate that records the new `last_report` removes the worker's guidance and pairs the `answered` entries.
 2. Parse failure: one resubmit request; when it fails again, a user action summarizing the message.
 3. `in_progress`: at most 3 "continue" nudges on the same step, then "w-xxxx is not progressing" (never replaced automatically). `awaiting_manager`: no nudge and no user action.
 4. `needs_input` / `blocked` / `failed`: one guidance user action "Answer w-xxxx (T-xxxx <title>)" per blocker, updated by difference; nothing about the blockers is sent to the worker; the user's answers from the note or this chat are relayed with the Answer message and acked.
-5. `done`: verify with `observe` (`verify-git` / `verify-files`). A failed check goes back to the worker with the Verification failed message while `continues` is below 3. A project task requests a review instead of step 6.
+5. `done`: verify with `observe` (`verify-git` / `verify-files`) and the `criteria.failures` of `parse-report` (the worker's result and evidence per line of `## 完了条件`). A failed check goes back to the worker with the Verification failed message while `continues` is below 3. A project task requests a review instead of step 6.
 6. Keep the verified worker (`kept`, `intended_state: running`): record its `branches` entry and artifacts from observed values, the push decision for an unpushed `commit` delivery (unless its agent action or a `## 概要` already consented), the result in the note, and its subtasks. Terminate it only when the user confirms the task, on cancel, on replacement, or once it is observed `terminated` or `missing`.
 7. Push decision: resolved only by the user's own words; a worker pushes (Reuse or New push worker), never the supervisor.
 

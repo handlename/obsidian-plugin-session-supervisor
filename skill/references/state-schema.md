@@ -345,8 +345,8 @@ Revival (task-changes.md 6.7 (c)):
 
 `null`, or one of two shapes. `message_ref` is required in both: it is the identifier of the latest message the report was read from (the uuid of the last assistant entry of the session's transcript, or `hc:<handle>:<turn>` when it was read with `hc read`, SKILL.md section 2).
 
-- Parsed: `{message_ref, status, summary, next_action}`, where `status` is the report block's value. `awaiting_manager` is allowed only for workers of project tasks, and then `awaiting_since` is set.
-- Parse failure: `{message_ref, status: "unparsed", error, at}`.
+- Parsed: `{message_ref, status, summary, next_action, criteria?}`, where `status` is the report block's value. `criteria`, on a worker of a task with `## 完了条件`, is the list of `{text, result, evidence}` of its latest verified `done`, kept when a later report brings none, with `result` `met` or `user_check` and no empty text or evidence (turn-end.md 6.3 step 5, Done criteria); otherwise `last_report.criteria must be a list of ...`. `awaiting_manager` is allowed only for workers of project tasks, and then `awaiting_since` is set.
+- Parse failure: `{message_ref, status: "unparsed", error, at, criteria?}`, with `criteria` as above.
 
 Idempotency uses `message_ref`: if the latest message's id equals `last_report.message_ref`, the turn is already processed. Stall detection uses `continues` (see workers[]).
 

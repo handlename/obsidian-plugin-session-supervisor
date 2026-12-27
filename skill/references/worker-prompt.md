@@ -34,7 +34,8 @@ What to do:
 
 Done when:
 {completion criteria, for example: change implemented, tests pass, committed with a clean working tree}
-{task with `## 完了条件` only: the body of that section (`sections["完了条件"]` of `note-show --uid <task uid>`, read from the note when you write this brief, never from an earlier prompt file) comes first, copied line by line, as the user's own done criteria, followed by the delivery's own criteria (committed, pushed, ...). `launch-plan` refuses a prompt file that lacks any non-blank line of that section and names the missing lines; a task without the section, or with an empty one, starts without this check}
+{task with `## 完了条件` only: the body of that section (`sections["完了条件"]` of `note-show --uid <task uid>`, read from the note when you write this brief, never from an earlier prompt file) comes first, under the line `The task's done criteria (report each of them in `criteria`):`, copied line by line, as the user's own done criteria, followed by the line `Also:` and the delivery's own criteria (committed, pushed, ...). `launch-plan` refuses a prompt file that lacks any non-blank line of that section and names the missing lines; a task without the section, or with an empty one, starts without this check}
+{task with `## 完了条件` and several workers only: `You are one of several workers of this task. Another worker covers these criteria; leave them out of `criteria`:` and the criteria that belong to the others, or "none"}
 {investigation only: for example: the conclusion is reported in `summary` and the whole result in `result`}
 
 Delivery:
@@ -100,6 +101,8 @@ The rules that are the same for every worker, and the report format, are not in 
 ```bash
 python3 "<dir>/.supervisor/state_tool.py" worker-rules --state "<dir>/state.json" --worker w-NNNN
 ```
+
+For a task with `## 完了条件`, they end with the rule on `criteria`, the worker's result and evidence per done criterion; a push-only worker does not get it.
 
 "Rules for this worker" above holds only the bullets whose condition is met; leave the heading out when there is none. `launch-plan` refuses a worker's prompt without the report format. A `state_tool.py` copy older than this text does not know `--rules` and starts nothing: update it first (capability-check.md step 5).
 
@@ -219,11 +222,13 @@ Continue with these answers. {approval of a PR comments proposal only (queues-ba
 
 ## Verification failed message
 
-Sent with `hc send <terminal>` when a `done` report fails verification (turn-end.md 6.3 step 5) while the worker's session is live and its `continues` is below 3. `{failures}` lists each failed check as one line `- <check>: <observed values>` (for example `- uncommitted changes remain: src/a.py, notes.txt`, `- no commit on base_branch..HEAD (origin/main)`, `- the PR head 1a2b3c4 differs from HEAD 5d6e7f8`).
+Sent with `hc send <terminal>` when a `done` report fails verification (turn-end.md 6.3 step 5) while the worker's session is live and its `continues` is below 3. `{failures}` lists each failed check as one line `- <check>: <observed values>` (for example `- uncommitted changes remain: src/a.py, notes.txt`, `- no commit on base_branch..HEAD (origin/main)`, `- the PR head 1a2b3c4 differs from HEAD 5d6e7f8`), and the entries of `criteria.failures` as they are.
 
 ````markdown
 From the supervisor: your `done` report did not pass verification:
 {failures}
+{failed done criteria only: The done criteria are those of the task note as it is now. Report them as follows:
+{`criteria.format` of `parse-report`}}
 
 Fix it within your assignment and report `done` again. When you cannot fix it yourself (it needs a decision of the user or an action beyond your permissions), end the turn with status `needs_input` and say why in `blockers`. Your earlier instructions and the rules of your background still apply. End the turn with a `supervisor-report` block as before.
 ````
@@ -336,5 +341,5 @@ Rules:
 
 - `status` values and the `blockers` requirement are the ones listed in the standing rules. `awaiting_manager` is only for workers of a project task.
 - The supervisor reads the block from the full latest message obtained with the event-reading capability, never from the turn-end note (the note is cut at about 400 characters and replaces `"` with `'`).
-- `state_tool.py parse-report --file <message.txt> --expect-task T-0003 --expect-worker w-0004` prints `{"ok": true, "report": {...}}` or `{"ok": false, "error": "..."}`. For a worker of a project task add `--allow-awaiting-manager`; without it `awaiting_manager` is an invalid status. Pass only the worker's last assistant message. Besides the required fields and `status`, it type-checks the fields: `summary` and `next_action` are strings, `blockers` is a list of strings, `artifacts` is an object whose `files` is a list of strings and whose optional `docs` is a list of http(s) urls (`artifacts.docs must be a list of http(s) urls`). The optional `result` must be a string (`result must be a string`). The optional `subtasks_done` must be a list of `ST-NNNN` ids (`subtasks_done must be a list of ST-NNNN ids`). The optional `answered`, with any status, must be a list of objects whose `question` and `answer` are non-empty strings (`answered must be a list of {question, answer} with non-empty strings`); the supervisor matches each `question` with a guidance (turn-end.md 6.3 step 1). The optional `figures`, with any status, must be a list of absolute paths (`figures must be a list of absolute paths`): images the supervisor embeds in the note (state-change-details.md, Figures). The optional `explainers`, with any status, must be a list of absolute paths too (`explainers must be a list of absolute paths`): HTML pages the supervisor links in the note (state-change-details.md, Explainer pages). The template JSON includes none of these.
+- `state_tool.py parse-report --file <message.txt> --expect-task T-0003 --expect-worker w-0004` prints `{"ok": true, "report": {...}}` or `{"ok": false, "error": "..."}`. For a worker of a project task add `--allow-awaiting-manager`; without it `awaiting_manager` is an invalid status. Pass only the worker's last assistant message. Besides the required fields and `status`, it type-checks the fields: `summary` and `next_action` are strings, `blockers` is a list of strings, `artifacts` is an object whose `files` is a list of strings and whose optional `docs` is a list of http(s) urls (`artifacts.docs must be a list of http(s) urls`). The optional `result` must be a string (`result must be a string`). The optional `subtasks_done` must be a list of `ST-NNNN` ids (`subtasks_done must be a list of ST-NNNN ids`). The optional `answered`, with any status, must be a list of objects whose `question` and `answer` are non-empty strings (`answered must be a list of {question, answer} with non-empty strings`); the supervisor matches each `question` with a guidance (turn-end.md 6.3 step 1). The optional `figures`, with any status, must be a list of absolute paths (`figures must be a list of absolute paths`): images the supervisor embeds in the note (state-change-details.md, Figures). The optional `explainers`, with any status, must be a list of absolute paths too (`explainers must be a list of absolute paths`): HTML pages the supervisor links in the note (state-change-details.md, Explainer pages). The optional `criteria` must be a list of objects (`criteria must be a list of {text, result, evidence}`); with `--state <dir>/state.json` the command also compares it with `## 完了条件` of the task note and prints `criteria: {failures, left_out, unmatched, format?}` beside `report` (turn-end.md 6.3 step 5, Done criteria). A missing criterion or evidence is a failed verification, not a parse failure. The template JSON includes none of these.
 - If the multi-line block arrives mangled, ask the worker to resend it as a single-line JSON object inside the same `supervisor-report` fence (the form used in the standing rules).

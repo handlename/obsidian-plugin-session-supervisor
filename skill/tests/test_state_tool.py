@@ -1584,6 +1584,155 @@ class DigestTest(unittest.TestCase):
                 self.assertEqual(len(proc.stdout.strip().splitlines()), 1)
 
 
+def criterion(text, result="met", evidence="checked"):
+    return {"text": text, "result": result, "evidence": evidence}
+
+
+class CriteriaTest(unittest.TestCase):
+    NOTE = "\n- テストが通る\n- PR がマージされている\n"
+    ALL = [criterion("テストが通る"), criterion("PR がマージされている", "user_check", "マージはユーザーが行う")]
+
+    def check(self, criteria=None, note=NOTE, status="done", others=(), subtasks=(), task=None, worker=None, **report):
+        me = {"id": "w-1", "task_id": "T-1", "delivery": "commit", "branch": "hn/fix", "title": "fix", **(worker or {})}
+        report = {"status": status, **({} if criteria is None else {"criteria": criteria}), **report}
+        return st.criteria_check(note, report, {"id": "T-1", **(task or {})}, me, [me, *others], subtasks)
+
+    def failures(self, *args, **kw):
+        return self.check(*args, **kw)["failures"]
+
+    def test_done_criteria_lines(self):
+        body = ("\n以下を満たす\n\n### 必須\n- [ ] テストが通る\n  - 入れ子の条件\n1. 折り返した\n   条件\n<!-- メモ -->\n"
+                "```\n- 例\n```\n---\n-\n")
+        self.assertEqual(st.done_criteria(body), ["以下を満たす", "テストが通る", "入れ子の条件", "折り返した 条件"])
+        for empty in (None, "", "\n \n", "<!-- - x -->"):
+            self.assertEqual(st.done_criteria(empty), [])
+
+    def test_a_complete_report_passes_with_a_criterion_left_to_the_user(self):
+        self.assertEqual(self.check(self.ALL), {"failures": [], "left_out": [], "unmatched": []})
+
+    def test_a_missing_criterion_fails(self):
+        self.assertEqual(self.failures(self.ALL[:1]), ["done criterion is not reported in `criteria`: PR がマージされている"])
+        # A worker started before the field existed reports none.
+        self.assertEqual(len(self.failures(None)), 2)
+
+    def test_not_met_missing_evidence_and_unknown_results_fail(self):
+        for entry, needle in ((criterion("テストが通る", "not_met"), "is reported as not_met"),
+                              (criterion("テストが通る", evidence=" "), "has no evidence"),
+                              ({"text": "テストが通る", "result": "met"}, "has no evidence"),
+                              (criterion("テストが通る", "user_check", ""), "has no evidence"),
+                              (criterion("テストが通る", "ok"), "has the result 'ok'")):
+            with self.subTest(entry=entry):
+                self.assertEqual(self.failures([entry, self.ALL[1]]),
+                                 [f"done criterion {needle}" + (", not one of met, not_met, user_check" if "'ok'" in needle else "")
+                                  + ": テストが通る"])
+
+    def test_spelling_differences_do_not_count(self):
+        self.assertEqual(self.failures([criterion("- テストが 通る"), criterion("ＰＲがマージされている")]), [])
+
+    def test_criteria_edited_while_the_worker_runs(self):
+        result = self.check(self.ALL, note="- テストが 10 秒以内に通る\n- PR がマージされている\n- 文書を直す")
+        self.assertEqual(result["failures"], ["done criterion is not reported in `criteria`: テストが 10 秒以内に通る",
+                                              "done criterion is not reported in `criteria`: 文書を直す"])
+        self.assertEqual(result["unmatched"], ["テストが通る"])
+        self.assertEqual(self.failures(self.ALL, note="- テストが通る"), [])
+
+    def test_nothing_to_check(self):
+        self.assertIsNone(self.check(None, note="\n"))
+        self.assertIsNone(self.check(None, status="needs_input"))
+        for title in ("push hn/fix", "push hn/f…", "push …fix"):
+            self.assertIsNone(self.check(None, worker={"title": title, "delivery": "push_pr"}), title)
+        branch = "claude/t0003-push-notifications-for-the-mobile-app-ab12"
+        self.assertIsNone(self.check(None, worker={"title": f"push {branch}"[:52], "delivery": "push_pr", "branch": branch}))
+        self.assertIsNotNone(self.check(None, worker={"title": "push notifications", "delivery": "push_pr", "branch": branch}))
+        self.assertIsNotNone(self.check(None, worker={"title": "push hn/fix", "delivery": "commit"}))
+
+    def test_several_workers_cover_the_criteria_together(self):
+        done = {"message_ref": "m", "status": "done", "criteria": self.ALL[1:]}
+        other = {"id": "w-2", "task_id": "T-1", "delivery": "commit", "intended_state": "running", "observed_state": "idle",
+                 "last_report": done}
+        open_ = self.check(self.ALL[:1], others=[other])
+        self.assertEqual((open_["failures"], open_["left_out"]), ([], ["PR がマージされている"]))
+        # What a worker does report has to hold, also while others work.
+        self.assertEqual(len(self.failures([criterion("テストが通る", "not_met")], others=[other])), 1)
+        settled = ({"task": {"kept": ["w-2"]}}, {"others": [{**other, "intended_state": "terminated", "observed_state": "terminated"}]},
+                   {"others": [{**other, "review": {"state": "requested", "message_ref": "m"}}]})
+        for kw in settled:
+            with self.subTest(kw=kw):
+                kw = {"others": [other], **kw}
+                self.assertEqual(self.check(self.ALL[:1], **kw), {"failures": [], "left_out": [], "unmatched": []})
+                self.assertEqual(self.failures([], **kw), ["done criterion is not reported in `criteria`: テストが通る"])
+        # A worker reused for the push keeps covering what it verified before; one without criteria keeps nothing open.
+        pushing = {**other, "title": "push hn/a", "branch": "hn/a", "delivery": "push_pr"}
+        self.assertEqual(self.check(self.ALL[:1], others=[pushing]), {"failures": [], "left_out": [], "unmatched": []})
+        self.assertEqual(len(self.failures(self.ALL[:1], others=[{**pushing, "last_report": None}])), 1)
+        # Replaced and other tasks' workers neither cover a criterion nor keep it open.
+        for change in ({"replaced_by": "w-1"}, {"task_id": "T-2"}):
+            with self.subTest(change=change):
+                self.assertEqual(len(self.failures(self.ALL[:1], others=[{**other, **change}], task={"kept": ["w-2"]})), 1)
+
+    def test_a_done_for_one_subtask_may_leave_criteria_to_the_next(self):
+        subtasks = st.parse_subtasks("- [ ] [ST-0001] @agent a\n- [ ] [ST-0002] @agent b\n- [ ] [ST-0003] @user c")
+        self.assertEqual(self.check([], subtasks=subtasks, subtasks_done=["ST-0001"])["failures"], [])
+        self.assertEqual(len(self.failures([], subtasks=subtasks, subtasks_done=["ST-0001", "ST-0002"])), 2)
+        self.assertEqual(len(self.failures([], subtasks=subtasks)), 2)
+        # The worker's own last step, which the note shows as done only after this report.
+        self.assertEqual(len(self.failures([], subtasks=subtasks, subtasks_done=["ST-0001"],
+                                           subtasks_plan=[{"text": "b", "done": True}])), 2)
+
+    def test_malformed_and_contradicting_entries_fail(self):
+        for bad in ({}, {"text": 1}, {"text": ["テストが通る"], "result": "met", "evidence": "x"}):
+            self.assertEqual(len(self.failures([bad, self.ALL[1]])), 1, bad)
+        self.assertEqual(len(self.failures([criterion("テストが通る", ["met"]), self.ALL[1]])), 1)
+        self.assertEqual(len(self.failures([*self.ALL, criterion("テストが通る", "not_met")])), 1)
+
+    def test_criteria_not_in_a_completion_report(self):
+        note = "- テストが通る\n- E2E テストが通る"
+        self.assertEqual(st.criteria_not_in(note, "- E2E テストが通る: CI"), ["テストが通る"])
+        self.assertEqual(st.criteria_not_in(note, "### テストが通る\nCI\n\n### E2E テストが通る\nCI"), [])
+
+    def test_last_report_keeps_only_settled_criteria(self):
+        report = {"message_ref": "m", "status": "done", "summary": "", "next_action": ""}
+        self.assertEqual(st._validate_last_report("w", {**report, "criteria": self.ALL}), [])
+        for bad in ("x", [criterion("a", "not_met")], [criterion("a", evidence="")], ["a"], [criterion("")]):
+            self.assertEqual(len(st._validate_last_report("w", {**report, "criteria": bad})), 1, bad)
+            self.assertEqual(len(st._validate_last_report("w", {"message_ref": "m", "status": "unparsed", "error": "e", "at": NOW,
+                                                                "criteria": bad})), 1, bad)
+
+    def test_cli_checks_the_report_against_the_note(self):
+        for runtime in ("herdr", "cloud"):
+            with self.subTest(runtime=runtime):
+                env, uid = VaultEnv(self), "20261120_090000"
+                env.add_task("T-0020", "w-0020", uid)
+                find(env.state["workers"], "w-0020").update(runtime=runtime, handle="w-0020", session_id=SID, title="fix")
+                env.save()
+                message = env.dir / "last-message.txt"
+                base = {"task_id": "T-0020", "worker_id": "w-0020", "status": "done", "summary": "s", "artifacts": {},
+                        "blockers": [], "next_action": ""}
+
+                def parse(*more, **fields):
+                    message.write_text("```supervisor-report\n" + json.dumps({**base, **fields}) + "\n```", encoding="utf-8")
+                    code, out, err = env.run("parse-report", "--file", str(message), *more)
+                    self.assertEqual(err, "")
+                    return code, json.loads(out)
+
+                state = ("--state", str(env.state_path))
+                self.assertNotIn("criteria", parse(*state)[1])
+                env.put(uid, env.text(uid).replace("## 完了条件\n", "## 完了条件\n" + self.NOTE))
+                self.assertNotIn("criteria", parse()[1])
+                code, out = parse(*state)
+                self.assertEqual((code, len(out["criteria"]["failures"]), out["criteria"]["format"]), (0, 2, st.CRITERIA_RULE))
+                self.assertEqual(parse(*state, criteria=self.ALL)[1]["criteria"], {"failures": [], "left_out": [], "unmatched": []})
+                self.assertEqual(parse(*state, criteria=["x"]),
+                                 (1, {"ok": False, "error": "criteria must be a list of {text, result, evidence}"}))
+                env.path(uid).unlink()
+                code, out, err = env.run("parse-report", "--file", str(message), *state)
+                self.assertEqual(code, 1)
+                message.write_text("```supervisor-report\n" + json.dumps(base) + "\n```", encoding="utf-8")
+                code, out, err = env.run("parse-report", "--file", str(message), *state)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("is not in the vault", err)
+
+
 class ParseReportTest(unittest.TestCase):
     def setUp(self):
         self.events = (FIXTURES / "events_with_reports.txt").read_text(encoding="utf-8")
@@ -5114,6 +5263,23 @@ class NoteCommitTest(unittest.TestCase):
         code, _, err = self.env.commit(ops={U1: [{"op": "ua_ack", "id": "UA-0090"}]})
         self.assertEqual(code, 0, err)
 
+    def test_the_completion_report_holds_every_done_criterion(self):
+        self.env.put(U1, self.env.text(U1).replace("## 完了条件\n", "## 完了条件\n\n- テストが通る\n- PR がマージされている\n"))
+        cand = self.env.load()
+        find(cand["workers"], "w-0020")["last_report"] = {"message_ref": "m1", "status": "done", "summary": "s",
+                                                           "next_action": "", "at": NOW}
+        find(cand["tasks"], "T-0020").update(kept=["w-0020"], no_result=[{"worker_id": "w-0020", "summary": "s", "at": NOW}])
+        report = lambda text: {U1: [{"op": "report_set", "text": text}]}
+        before = self.env.state_path.read_bytes()
+        code, _, err = self.env.commit(cand, report("- テストが通る: 満たした (CI が成功)"))
+        self.assertEqual(code, 1)
+        self.assertIn("report_set of T-0020 lacks these done criteria", err)
+        self.assertIn("error:   PR がマージされている", err)
+        self.assertNotIn("error:   テストが通る", err)
+        self.assertEqual(self.env.state_path.read_bytes(), before)
+        code, _, err = self.env.commit(cand, report("- テストが通る: 満たした (CI が成功)\n- PRがマージされている: ユーザーの確認が必要"))
+        self.assertEqual(code, 0, err)
+
     def test_a_finished_session_without_runtime_and_session_ids_still_commit(self):
         old = self.env.load()
         old["supervisor"]["session_ids"] = ["sess_sup_01", "sess_sup_02"]
@@ -6192,7 +6358,7 @@ class DoneCriteriaConsentTest(unittest.TestCase):
                                                            "next_action": "", "at": NOW}
         code, _, err = self.env.commit(cand, {U1: [
             {"op": "art_add", "items": [{"n": 1, "kind": "pr", "url": self.PR}]},
-            {"op": "report_set", "text": f"PR を作成した: {self.PR}"},
+            {"op": "report_set", "text": f"- テストが通る: CI が成功\n- PR が作成されている: {self.PR}"},
             {"op": "st_set", "id": "ST-0001", "done": True}, {"op": "st_set", "id": "ST-0002", "done": True}]})
         self.assertEqual(code, 0, err)
         self.assertEqual(find(self.env.load()["tasks"], "T-0020")["kept"], ["w-0020"])
@@ -7022,6 +7188,18 @@ class LaunchPlanTest(unittest.TestCase):
         code, out, err = run()
         self.assertEqual(code, 0, err)
         self.assertEqual(task["uid"], uid)
+
+    def test_the_criteria_rule_is_only_for_a_task_with_done_criteria(self):
+        env, launch = self.rules_env()
+        uid = "20261120_090000"
+        rules = lambda: st.worker_rules(env.load(), str(env.state_path), "w-0020")
+        self.assertNotIn("`criteria`", rules())
+        env.put(uid, env.text(uid).replace("## 完了条件\n", "## 完了条件\n\n- tests pass\n"))
+        self.assertTrue(rules().endswith(st.CRITERIA_RULE))
+        self.assertEqual(re.findall(r"\{[a-z_.]+\}", rules()), [])
+        find(env.state["workers"], "w-0020").update(title="push hn/fix", branch="hn/fix", delivery="push_pr")
+        env.save()
+        self.assertNotIn("`criteria`", rules())
 
     def test_launch_requires_the_related_sections_of_the_note(self):
         env = VaultEnv(self)
