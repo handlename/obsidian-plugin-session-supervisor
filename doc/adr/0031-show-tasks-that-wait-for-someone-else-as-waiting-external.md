@@ -6,6 +6,8 @@ Date: 2026-12-24
 
 Accepted
 
+Amended by [43. Show external waits on the user's kanban](0043-show-external-waits-on-the-user-s-kanban.md)
+
 Amends [12. Track PR status through sv-watch and merge-ready rules in CLAUDE.md](0012-track-pr-status-through-sv-watch-and-merge-ready-rules-in-claude-md.md)
 
 ## Context

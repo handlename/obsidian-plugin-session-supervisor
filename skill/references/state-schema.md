@@ -399,7 +399,7 @@ When the written `status` becomes `done` or `archived`, `commit` also writes the
 - A value the user wrote by hand before the first completion is kept. A task without workers gets none.
 - To update the prices, change `MODEL_PRICES` (and `LONG_PROMPT_PRICES`, `FAST_MODE_MODELS`) from the page named above it, with the date it was read. Values already written do not change.
 
-`waiting_for` is written with the props: emptied whenever they are not `waiting` / `external`, and left alone when the props are not written.
+`waiting_for` is written with the props: emptied whenever they are not `waiting` / `external`. On a held note (`user_hold`), whose props are otherwise left alone, `commit` still empties it and turns `assignee: external` into `user`, unless the note's status is `waiting`.
 
 Props are written only when the note's current values equal the candidate's `note_seen`; otherwise the note is reported in `notes_deferred` and handled by the next scan. Stubs get no `status` / `assignee`.
 
@@ -435,7 +435,7 @@ Note ops (all idempotent): `st_adopt {st: {text, id?}}` numbers the first unnumb
 | 1 | untracked (tagged `supervised`; other untracked notes are ignored) | backlog/agent | | `pickup` |
 | 2 | untracked | assignee not agent | | `none` |
 | 3 | untracked | agent with another status | | `invalid` |
-| 4 | tracked | unknown status / assignee, pending/agent, waiting/agent, external with a status other than waiting, done, archived, waiting or external on a project, unreadable frontmatter, duplicate uid | | `invalid` |
+| 4 | tracked | unknown status / assignee, pending/agent, waiting/agent, external with a status other than waiting, done, archived (unless the seen assignee is external, see below), waiting or external on a project, unreadable frontmatter, duplicate uid | | `invalid` |
 | 5 | in progress/agent, waiting/external | in progress/user, backlog/user, pending/user | active | `pause` |
 | 6 | in progress/user | pending/user, backlog/user | active | `pause` |
 | 7 | in progress/agent, waiting/external, or in progress/user | the user values of #5 / #6 | not active | `pause` |
@@ -463,7 +463,16 @@ Note ops (all idempotent): `st_adopt {st: {text, id?}}` numbers the first unnumb
 
 An ack of a status event or of #22 keeps the seen `art_sha` / `doc_shas` when that section changed too, so the next scan reports it; `commit` accepts such an ack. `notes-scan` holds a `project_edit` and a `request` back until the note has not been modified for 60 seconds (`PROJECT_EDIT_SETTLE`), so neither the manager nor a worker reads a note the user is still typing. A `request` is printed by every scan until its requests are numbered (`ua_adopt`), so the supervisor can leave it unacked while the worker is mid-turn. `commit` acks the supervisor's own writes of those sections (`kn_set`) as it does for `## アクション`.
 
-`done` / `external` (a card dragged to `done` on the kanban of external waits) counts as `done` / `user`.
+The user's kanban shows `assignee: user` and `external` together, and dragging a card changes only its `status`. A drag therefore can leave a pair `commit` never writes, which is read as the pair the column stands for; the next `commit` writes that pair:
+
+| Card | Dragged to | Pair in the note | Read and written as | Event |
+| :--- | :--- | :--- | :--- | :--- |
+| waiting/external | backlog, in progress, pending | that status / external | that status / user | `pause` |
+| waiting/external | done | done/external | done/user | `confirm` or `cancel` (#13, #15) |
+| waiting/external | archived | archived/external | archived/user | `cancel` |
+| in progress/user, or paused | waiting | waiting/user | waiting/external | `wait` |
+
+`external` with a status other than `waiting` counts as `user` only when the seen assignee is `external` or the status is `done` or `archived`; otherwise it is `invalid` (#4). An untracked note dragged to `waiting` stays the user's (#2).
 
 The stub case of #16 is checked right after #19 and before the rows that look at a hold or a worker (#8, #11, #12), so a stub set to in progress/agent or backlog/agent is always `reopen` (task-changes.md 6.7 (c)). A change to the same values as before stays `none`.
 
