@@ -10475,6 +10475,54 @@ class SendTest(unittest.TestCase):
                                   env=dict(os.environ, PATH=f"{d}{os.pathsep}{os.environ['PATH']}"))
             self.assertEqual((proc.returncode, proc.stdout), (3, "send|work-w-0030|--|--force\n`x` $(y) 'z'|\n"), proc.stderr)
 
+    def review_env(self, done_when):
+        env = VaultEnv(self)
+        uid = "20261120_090000"
+        env.add_task("T-0020", "w-0020", uid)
+        add_project(env.state)
+        env.state["projects"][0]["manager"].update(runtime="herdr", session_id=SID, handle="p-0001")
+        env.save()
+        env.put(uid, env.text(uid).replace("## 完了条件\n", f"## 完了条件\n\n{done_when}\n"))
+
+        def send(text, ident="p-0001"):
+            (env.dir / "m.md").write_text(text, encoding="utf-8")
+            with mock.patch.object(st.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "sent", "")) as run:
+                code, _, err = env.run("send", "--state", str(env.state_path), "--id", ident, "--message-file", str(env.dir / "m.md"))
+            return code, err, run.called
+        return send
+
+    def review_request(self):
+        """The first line of the template of references/manager-prompt.md, filled in."""
+        text = (SKILL / "references" / "manager-prompt.md").read_text(encoding="utf-8")
+        line = next(x for x in text.splitlines() if x.startswith("From the supervisor: Review request "))
+        return line.replace("{review.id}", "R-0001").replace("{worker.id}", "w-0020") + "\n"
+
+    def test_a_review_request_must_hold_every_done_criterion(self):
+        send = self.review_env("- テストが通る\n  - PR がマージされている")
+        code, err, sent = send(self.review_request() + "- テストが通る\n")
+        self.assertEqual((code, sent), (1, False))
+        self.assertIn("R-0001", err)
+        self.assertIn("  - PR がマージされている", err)
+        self.assertNotIn("  - テストが通る", err)
+        code, err, sent = send(self.review_request() + "- テストが通る\n  - PR がマージされている\n")
+        self.assertEqual((code, sent), (0, True), err)
+        # Any other message to the manager is sent as it is.
+        self.assertEqual(send("From the supervisor: Roster update for P-0001.\n")[::2], (0, True))
+
+    def test_a_review_request_of_a_task_without_done_criteria_is_sent(self):
+        self.assertEqual(self.review_env("")(self.review_request())[::2], (0, True))
+
+    def test_the_brief_and_the_review_request_name_the_three_aspects(self):
+        text = (SKILL / "references" / "manager-prompt.md").read_text(encoding="utf-8")
+        brief = text.split("## background")[1].split("## Messages from the supervisor to the manager")[0]
+        request = text.split("### Review request")[1].split("### Roster update")[0]
+        self.assertIn("{task.done_when}", request)
+        self.assertIn("{worker with `last_report.criteria` only:", request)
+        for name, part in (("brief", brief), ("request", request)):
+            for phrase in ("1. Done criteria:", "2. Purpose:", "3. Leftovers:", "takes no proposals of new tasks"):
+                with self.subTest(part=name, phrase=phrase):
+                    self.assertIn(phrase, part)
+
     def test_the_chat_session_may_not_send(self):
         command = "python3 ../.supervisor/state_tool.py send --state ../state.json --id w-0001 --message-file m.md"
         data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/sup/chat"}
