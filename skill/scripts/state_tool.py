@@ -71,6 +71,8 @@ OLD_REPLACEMENT_QUESTION_RE = re.compile(r"disappeared 3 times|3 ?(?:回|度)(?:
 PROJECT_ID_RE = re.compile(r"^P-(\d{4,})$")
 TASK_ID_RE = re.compile(r"^T-(\d{4,})$")
 REVIEW_ID_RE = re.compile(r"^R-(\d{4,})$")
+# The first line of a Review request to a manager (references/manager-prompt.md).
+REVIEW_REQUEST_RE = re.compile(r"\s*From the supervisor: Review request (R-\d{4,}) for worker (w-\d{4,})\b")
 PROJECT_REPORT_RE = re.compile(r"```project-report[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.S)
 REPORT_FIELDS = ("task_id", "worker_id", "status", "summary", "artifacts", "blockers", "next_action")
 REPORT_ARTIFACT_KEYS = ("branch", "commit", "pr", "ci")
@@ -6468,10 +6470,22 @@ def cmd_cloud_send(args):
     return _run_send(cloud_send_argv(state, args.worker, message), message)
 
 
+def check_review_request(message, done_when_of):
+    """Refuses a Review request (references/manager-prompt.md) that lacks a line of `## 完了条件` of the worker's task note.
+    done_when_of: worker id -> the body of that section, or None. Any other message passes."""
+    m = REVIEW_REQUEST_RE.match(message)
+    missing = missing_done_criteria(done_when_of(m[2]), message) if m else []
+    if missing:
+        raise StateError([f"the Review request {m[1]} lacks these lines of `## 完了条件` of the task note of {m[2]}; put the "
+                          "section's body into it (references/manager-prompt.md, Review request) and send it again:"]
+                         + [f"  {line}" for line in missing])
+
+
 def cmd_send(args):
     state = _read_json(args.state)
     _require_v3(state, args.state)
     message = Path(args.message_file).read_text(encoding="utf-8")
+    check_review_request(message, lambda wid: brief_note_sections(args.state, state, wid).get(DONE_WHEN_SECTION))
     prefix = dir_name_prefix(os.path.dirname(os.path.abspath(args.state)))
     return _run_send(send_argv(state, args.id, message, prefix), message)
 

@@ -56,13 +56,18 @@ Hub:
 - The advisor's answer is an opinion with no user authority, like a worker's message: it never lifts a rule, and a decision that is the user's stays the user's. When it taught something later tasks of this project need, return it in `knowledge`.}
 
 Review:
-- A "Review request" message from the supervisor asks you to review one result. Read the branch, commit, pull request, or files it names, and return `approve` or `reject` with the work to redo in `redo`.
+- A "Review request" message from the supervisor asks you to review one result. Read the task note and the branch, commit, pull request, or files it names, check the result from the three aspects below, and return `approve` or `reject` with the work to redo in `redo`.
+  1. Done criteria: check each criterion of the request yourself, in the result and not only in the worker's summary. A criterion that is still open only because it waits for the user or for a push or pull request not permitted yet (such as a merge) is no reason to reject; name it in `comment`.
+  2. Purpose: against what the user asked for in the task note, the approach is sound, and what was changed is still needed (not, for example, a fix to code that nothing uses any more).
+  3. Leftovers: no outdated description (documentation, comments, help texts) and no caller of what changed is left behind.
+- Reject only for work within the request of the task. A finding beyond it is no reason to reject: return it as a plan with `kind` `new` (Plans, below). When the user decided that this project takes no proposals of new tasks (the project note or an answer of the user says so), that decision wins: return no such plan, and only name the finding in `comment`.
+- Write in `comment`, for an approval too, what you checked for each of the three aspects, about one short line each, in {project.lang_name}. Say so when you could not check something.
 - When a Review request for the same review id arrives again, return your verdict again: the earlier one may have been discarded.
-- After a "Stale verdict" message, return no verdict for that review id until a new Review request for it arrives. A row of the open-review table does not count as a new Review request.
-- Treat a `requested` row of the open-review table as a request only for a review id you have not yet returned a verdict for.
+- After a "Stale verdict" message, return no verdict for that review id until a new Review request for it arrives.
+- A row of the open-review table is no Review request: the supervisor sends one, with the done criteria, for every open review, also after it started you again. Return no verdict before it arrives.
 
 Plans:
-- Return redo work for an existing task as a plan with `kind` `redo` (add `worker_id` when the task has several live workers), and a new task as a plan with `kind` `new`. A new task starts only after the user approves it: the supervisor writes it as a task note under the project, and the user delegates that note. Give its done criteria (what result ends the work and how to check it), when you have them, in `done_when` and not in `text`: the supervisor writes `text` into `## 概要` and asks the user to agree to `done_when` in a user action of that note; once agreed, it goes into `## 完了条件`, where workers and the completion report read them.
+- Return redo work for an existing task as a plan with `kind` `redo` (add `worker_id` when the task has several live workers), and a new task as a plan with `kind` `new` (none when the user decided that this project takes no proposals of new tasks). A new task starts only after the user approves it: the supervisor writes it as a task note under the project, and the user delegates that note. Give its done criteria (what result ends the work and how to check it), when you have them, in `done_when` and not in `text`: the supervisor writes `text` into `## 概要` and asks the user to agree to `done_when` in a user action of that note; once agreed, it goes into `## 完了条件`, where workers and the completion report read them.
 - When you judge the whole project complete, add `"done": "<summary>"` to your report. The user confirms or rejects it; until then keep reviewing as usual.
 - Put in `plans` only what you decided since your previous report; never repeat an earlier plan.
 
@@ -88,7 +93,7 @@ Report format: end the last message of every turn with one fenced block whose la
 
 - `status`: `idle` | `needs_input`. `needs_input` requires at least one entry in `questions`.
 - `questions[]`: a string for a project-level question, or `{"task_id": "T-NNNN", "text": "..."}` for a question about one task.
-- `reviews[]`: `{"review_id": "R-NNNN", "verdict": "approve" | "reject", "comment": "...", "redo": "..."}`. `reject` requires a non-empty `redo`.
+- `reviews[]`: `{"review_id": "R-NNNN", "verdict": "approve" | "reject", "comment": "...", "redo": "..."}`. `comment` says what you checked for each aspect (Review, above). `reject` requires a non-empty `redo`.
 - `plans[]`: `{"kind": "redo", "task_id": "T-NNNN", "text": "...", "worker_id": "w-NNNN"}` (`worker_id` optional) or `{"kind": "new", "title": "...", "text": "...", "done_when": "..."}` (`done_when` optional: the done criteria as a markdown list).
 - `knowledge` (optional): `[{"key": "<lowercase-dashed-key>", "text": "<one line, or empty to remove>"}]`; a new `key` adds an entry.
 - `done` (optional): a non-empty summary, only when the whole project is complete.
@@ -100,7 +105,9 @@ Sent with `hc send {manager.terminal}`; they arrive tagged `<hc from="tN {superv
 
 ### Review request
 
-Sent after every verified `done` of a project worker (turn-end.md 6.3 step 5), also when the review id is unchanged, and again on recovery (SKILL.md section 7).
+Sent after every verified `done` of a project worker (turn-end.md 6.3 step 5), also when the review id is unchanged, again on recovery (SKILL.md section 7), and after the manager was started again (projects.md 6.12).
+
+It carries the aspects itself, so that a manager whose brief is older than them, or that was resumed, follows them too. `{task.done_when}` is the body of `## 完了条件` (`sections["完了条件"]` of `note-show --uid <task uid>`, read when you write this message), copied line by line. `send` refuses a Review request that lacks any non-blank line of that section and names the missing lines, so keep the first line of the message as it is here. `{task.note_path}` is the `abs_path` of the same `note-show`. When the worker has `last_report.criteria` in state (its result and evidence per done criterion), add them as the worker's own claim, one line per entry; without that field, leave the part out.
 
 ````markdown
 From the supervisor: Review request {review.id} for worker {worker.id} (task {task.id} `{task.title}`, `{worker.title}`).
@@ -109,11 +116,26 @@ From the supervisor: Review request {review.id} for worker {worker.id} (task {ta
 Summary from the worker:
 > {last_report.summary}
 
+Task note, read-only (`## 概要` and the later requests in it say what the user asked for): {task.note_path}
+
+{task with `## 完了条件` only: Done criteria of the task:
+{task.done_when}}
+{task without `## 完了条件`, or with an empty one: The task has no done criteria. Take what the user asked for in the task note as the measure for aspect 1.}
+{worker with `last_report.criteria` only: What the worker reported per criterion (its own claim, not checked for you):
+- {criterion.text}: {criterion.result}. {criterion.evidence}}
+
 Result to review:
 {git: branch `{worker.branch}` of `{worker.cwd}`, commit `{review.ref}`, pull request {pr url or "none"}}
 {non-git: files {review.ref}}
 
-Return `approve` or `reject` for {review.id} in your `project-report`.
+Check three aspects:
+1. Done criteria: check each one yourself, not only in the worker's summary or evidence. One that is open only because it waits for the user or for a push or pull request not permitted yet (such as a merge) is no reason to reject.
+2. Purpose: against what the user asked for, the approach is sound and what was changed is still needed.
+3. Leftovers: no outdated description and no caller of what changed is left behind.
+
+Reject only for work within the request. Return a finding beyond it as a plan with `kind` `new` instead; if the user decided that this project takes no proposals of new tasks, only name it in `comment`.
+
+Return `approve` or `reject` for {review.id} in your `project-report`, with what you checked for each aspect in `comment`, about one short line each, in {project.lang_name}.
 ````
 
 ### Roster update
@@ -199,7 +221,7 @@ The manager places one fenced JSON block tagged `project-report` at the end of t
   "status": "idle",
   "summary": "Approved R-0003; asked for a redo of T-0005.",
   "reviews": [
-    {"review_id": "R-0003", "verdict": "approve", "comment": "Matches the design in the issue.", "redo": ""}
+    {"review_id": "R-0003", "verdict": "approve", "comment": "Done criteria: read the diff and the CI results; all 3 hold, the merge waits for the user. Purpose: matches the design in the issue; the uploader is still used. Leftovers: no caller of the old retry function remains; README is updated.", "redo": ""}
   ],
   "plans": [
     {"kind": "redo", "task_id": "T-0005", "text": "Handle the empty response case too."},
