@@ -74,6 +74,8 @@ REVIEW_ID_RE = re.compile(r"^R-(\d{4,})$")
 PROJECT_REPORT_RE = re.compile(r"```project-report[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.S)
 REPORT_FIELDS = ("task_id", "worker_id", "status", "summary", "artifacts", "blockers", "next_action")
 REPORT_ARTIFACT_KEYS = ("branch", "commit", "pr", "ci")
+# The results a worker reports per done criterion; a `done` with `not_met` fails verification.
+CRITERION_RESULTS = ("met", "not_met", "user_check")
 
 REPORT_RE = re.compile(r"```supervisor-report[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.S)
 UA_ID_RE = re.compile(r"^(?:UA|AA)-(\d+)$")
@@ -923,7 +925,24 @@ def _validate_last_report(prefix, report):
                 errors.append(f"{prefix}: last_report requires {key}")
     else:
         errors.append(f"{prefix}: last_report has invalid status {status!r}")
+    criteria = report.get("criteria", [])
+    if not isinstance(criteria, list) or any(_criterion_problem(c) for c in criteria):
+        errors.append(f"{prefix}: last_report.criteria must be a list of {{text, result, evidence}} of a verified done "
+                      "(result met or user_check, no empty text or evidence)")
     return errors
+
+
+def _criterion_problem(entry):
+    """Why an entry of `criteria` does not settle its done criterion, or None."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("text"), str) or not entry["text"].strip():
+        return "has no text"
+    if entry.get("result") not in CRITERION_RESULTS:
+        return f"has the result {entry.get('result')!r}, not one of {', '.join(CRITERION_RESULTS)}"
+    if entry["result"] == "not_met":
+        return "is reported as not_met"
+    if not isinstance(entry.get("evidence"), str) or not entry["evidence"].strip():
+        return "has no evidence"
+    return None
 
 
 def _kept_errors(prefix, task, workers_by_id):
@@ -2018,6 +2037,9 @@ def parse_report(text, expect_task=None, expect_worker=None, allow_awaiting_mana
             isinstance(p, dict) and isinstance(p.get("text"), str) and p["text"].strip() and "\n" not in p["text"]
             and isinstance(p.get("done", False), bool) for p in plan):
         return {"ok": False, "error": "subtasks_plan must be a list of {text, done?} with one-line texts"}
+    criteria = report.get("criteria", [])
+    if not isinstance(criteria, list) or not all(isinstance(c, dict) for c in criteria):
+        return {"ok": False, "error": "criteria must be a list of {text, result, evidence}"}
     if expect_task is not None and report["task_id"] != expect_task:
         return {"ok": False, "error": f"task_id {report['task_id']!r} does not match {expect_task!r}"}
     if expect_worker is not None and report["worker_id"] != expect_worker:
@@ -2657,6 +2679,109 @@ def parse_sections(body):
         if m and m.group(1).strip() not in sections:
             sections[m.group(1).strip()] = "\n".join(lines[i + 1:_section_end(stripped, i)])
     return sections
+
+
+_LIST_MARK_RE = re.compile(r"(?:(?:[-*+]|\d+[.)]|\[[ xX]\])\s+)+")
+
+
+def done_criteria(body):
+    """The criteria of a `## 完了条件` body: every list item of any level (with its indented continuation lines) and
+    every other line, except headings, fenced blocks, comments, and lines without a word."""
+    items, in_item = [], False
+    for line in _strip_ignored((body or "").split("\n")):
+        text = line.strip()
+        if not text:
+            continue
+        mark = _LIST_MARK_RE.match(text)
+        if re.match(r"#{1,6}\s", text):
+            in_item = False
+        elif mark:
+            items.append(text[mark.end():])
+            in_item = True
+        elif in_item and line[0].isspace():
+            items[-1] += " " + text
+        else:
+            items.append(text)
+            in_item = False
+    return [item for item in items if re.search(r"\w", item)]
+
+
+def _squeeze(text):
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
+def _criterion_key(text):
+    """What two spellings of one criterion share: the list mark, the line breaks, the spaces, and full-width or
+    half-width forms do not count."""
+    return _squeeze(" ".join(done_criteria(text)) or text)
+
+
+def criteria_not_in(done_when, text):
+    """The done criteria that a completion report does not name. The longest are looked up first and each uses up its
+    place, so that a criterion inside the text of another one does not count as named."""
+    rest, lacking = _squeeze(text), []
+    criteria = done_criteria(done_when)
+    for c in sorted(criteria, key=len, reverse=True):
+        if _criterion_key(c) in rest:
+            rest = rest.replace(_criterion_key(c), "\n", 1)
+        else:
+            lacking.append(c)
+    return [c for c in criteria if c in lacking]
+
+
+def _push_only(worker):
+    """A worker whose current work is only a push: its title is `push <branch>`, the branch possibly shortened
+    (references/intake-launch.md 6.2.2)."""
+    title, branch = worker.get("title") or "", worker.get("branch") or ""
+    if worker.get("delivery") != "push_pr" or not title.startswith("push ") or not branch:
+        return False
+    head, *tail = re.split(r"…|\.\.\.", title[len("push "):].strip())
+    # Without an ellipsis, only a title near the limit of 52 characters can be a cut one.
+    if not tail:
+        return head == branch or (len(title) >= 40 and branch.startswith(head))
+    return bool(head or tail[-1]) and branch.startswith(head.strip()) and branch.endswith(tail[-1].strip())
+
+
+def _result_settled(task, worker):
+    """The worker's latest `done` was verified: it is finished, kept, or in the review of its project manager."""
+    review, report = worker.get("review") or {}, worker.get("last_report") or {}
+    return (_finished(worker) or worker.get("id") in task.get("kept", [])
+            or (review.get("state") in ("requested", "approved") and review.get("message_ref") == report.get("message_ref")))
+
+
+def criteria_check(done_when, report, task, worker, workers, subtasks=()):
+    """Compares `criteria` of a parsed `done` with the note's current `## 完了条件`. None when there is nothing to check:
+    another status, a task without done criteria, or a push-only worker. failures: the failed checks. left_out: criteria
+    the report omits while another worker or a later subtask of the task can still settle them (no failure yet).
+    unmatched: reported criteria that the note does not have (now)."""
+    wanted = {_criterion_key(c): c for c in done_criteria(done_when)}
+    if report["status"] != "done" or not wanted or _push_only(worker):
+        return None
+    failures, unmatched, seen = [], [], set()
+    for entry in report.get("criteria", []):
+        text = entry.get("text")
+        key = _criterion_key(text) if isinstance(text, str) else None
+        if key not in wanted:
+            unmatched.append(text)
+            continue
+        seen.add(key)
+        problem = _criterion_problem(entry)
+        if problem:
+            failures.append(f"done criterion {problem}: {wanted[key]}")
+    others = [w for w in workers if w.get("task_id") == task.get("id") and w.get("id") != worker.get("id")
+              and not w.get("replaced_by")]
+    # A worker that now only pushes was verified before: its criteria count, and it settles no further one.
+    settled = [w for w in others if _push_only(w) or _result_settled(task, w)]
+    seen |= {_criterion_key(c["text"]) for w in settled for c in (w.get("last_report") or {}).get("criteria", [])}
+    finished = report.get("subtasks_done", [])
+    # The note still shows the steps of the worker's own plan open that this report finishes.
+    steps = {p["text"].strip() for p in report.get("subtasks_plan", []) if p.get("done")}
+    more = len(settled) < len(others) or (bool(finished) and any(
+        s["assignee"] == "agent" and not s["done"] and s["id"] not in finished and s["text"] not in steps for s in subtasks))
+    missing = [text for key, text in wanted.items() if key not in seen]
+    if not more:
+        failures += [f"done criterion is not reported in `criteria`: {text}" for text in missing]
+    return {"failures": failures, "left_out": missing if more else [], "unmatched": unmatched}
 
 
 def _ua_meta(meta):
@@ -5291,6 +5416,17 @@ def _commit_v3(args, current):
     if unreported:
         raise StateError(f"the work of {', '.join(sorted(unreported))} is finished: add report_set {{text}} with the grounds "
                          "for completion to the ops of its note (references/state-change-details.md, Completion report)")
+    new_workers = {w["id"]: w for w in view_new["workers"]}
+    for t in view_new["tasks"]:
+        uid = t.get("uid")
+        # A member of a batch gets no completion ask, but its report is read the same way.
+        if any(o.get("op") == "report_set" for o in ops.get(uid, [])) and _work_finished(t, new_workers):
+            sections = parse_sections(parse_frontmatter(after[uid])[1])
+            lacking = criteria_not_in(sections.get(DONE_WHEN_SECTION), sections.get(REPORT_SECTION, ""))
+            if lacking:
+                raise StateError([f"report_set of {t['id']} lacks these done criteria of its note; give each "
+                                  "with its result and evidence (references/state-change-details.md, Completion report):"]
+                                 + [f"  {c}" for c in lacking])
     for uid, items in ops_all.items():
         extra = items[len(ops.get(uid, [])):]
         if extra and after.get(uid):
@@ -5392,6 +5528,21 @@ def cmd_digest(args):
 def cmd_parse_report(args):
     text = Path(args.file).read_text(encoding="utf-8") if args.file != "-" else sys.stdin.read()
     result = parse_report(text, args.expect_task, args.expect_worker, args.allow_awaiting_manager)
+    if args.state and result["ok"]:
+        state, report = _read_json(args.state), result["report"]
+        _require_v3(state, args.state)
+        worker = next((w for w in state["workers"] if w.get("id") == report["worker_id"]), None)
+        task = next((t for t in state["tasks"] if worker and t.get("id") == worker.get("task_id")), None)
+        sections = brief_note_sections(args.state, state, worker["id"]) if task else {}
+        if task and task.get("uid") and not sections:
+            raise StateError(f"the note {task['uid']} of {task['id']} is not in the vault or has no sections; its done "
+                             "criteria cannot be checked")
+        checked = task and criteria_check(sections.get(DONE_WHEN_SECTION), report, task, worker, state["workers"],
+                                 parse_subtasks(sections.get(ST_SECTION, "")))
+        if checked:
+            if checked["failures"]:
+                checked["format"] = CRITERIA_RULE
+            result["criteria"] = checked
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["ok"] else 1
 
@@ -5926,13 +6077,34 @@ gave you no `ST-NNNN`.
 """
 
 
+# Added to WORKER_RULES for a task with done criteria, and sent with a failed check of them, so that a worker started
+# before this rule learns it too.
+CRITERIA_RULE = """\
+- `criteria` (required in every `done`): one entry for each of the task's done criteria, `[{"text": "...", "result": \
+"met", "evidence": "..."}]`. A `done` that lacks a criterion or its evidence, or has a `not_met`, comes back to you.
+  - `text`: the criterion copied in full, without its list mark. Each list item is an entry, a nested one \
+too, and so is every other line of text there.
+  - `result`: `met`; `not_met`; or `user_check` for a criterion you cannot meet or check yourself, such as a merge, a \
+push you have no permission for, or a look at the real screen. Never use `user_check` for what you can do or check. When \
+the user agreed in this session to stop with a criterion unmet, report it as `user_check` and say so in `evidence`.
+  - `evidence`: what you checked and what it showed (the command and its result, a commit, `file:line`, a URL), and for \
+`user_check` what the user has to check or do. Write it in the language of `summary`, and claim no check you did not make.
+  - Give the whole list, updated, in every later `done` too. For a criterion that earlier work met, check that it still \
+holds. Leave out only one that your brief gives to another worker or that a subtask after yours settles, unless the \
+supervisor asks you for it. Only the turn of a push message from the supervisor needs no `criteria`.
+  - When you cannot meet a criterion without a decision of the user, end the turn with `needs_input` instead of `done`.
+"""
+
+
 def worker_rules(state, state_path, ident, prefix=""):
     """The standing rules of worker `ident`, which `launch-plan --rules` puts after its prompt."""
     kind, session, cwd, _ = _herdr_target(state, ident)
     if kind != "worker":
         raise StateError(f"{ident} is no worker: a manager has no standing rules (references/manager-prompt.md)")
-    lang = note_lang(_request_text(brief_note_sections(state_path, state, ident).get("概要")))
-    text = WORKER_RULES
+    sections = brief_note_sections(state_path, state, ident)
+    lang = note_lang(_request_text(sections.get("概要")))
+    checked = done_criteria(sections.get(DONE_WHEN_SECTION)) and not _push_only(session)
+    text = WORKER_RULES + (CRITERIA_RULE if checked else "")
     for name, value in (("worker.id", ident), ("task.id", session.get("task_id")), ("worker.cwd", cwd),
                         ("supervisor_terminal", prefix + "sv"), ("task.lang_name", {"ja": "Japanese", "en": "English"}[lang]),
                         ("figures_dir", figures_dir(os.path.dirname(os.path.abspath(state_path)), ident))):
@@ -8162,6 +8334,7 @@ def build_parser():
     p.add_argument("--expect-task")
     p.add_argument("--expect-worker")
     p.add_argument("--allow-awaiting-manager", action="store_true", help="accept awaiting_manager (project task workers only)")
+    p.add_argument("--state", help="also check `criteria` of a done against the done criteria of the worker's task note")
     p.set_defaults(func=cmd_parse_report)
 
     p = sub.add_parser("parse-project-report", help="extract the last project-report block of a project manager")

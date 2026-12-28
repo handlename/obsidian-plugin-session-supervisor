@@ -23,6 +23,7 @@ The checklist that SKILL.md's Verification section points to: what must hold for
 - Every agent action got a `reply` when it was numbered or added, and a `ua_answer` reply saying what was done (or why not) when its work was verified; no agent action's heading or body was changed.
 - The only user actions about delegation were "w-xxxx is not progressing" and the replacement limit of 6.8 (push decisions, terminations, "Open repo", pending approvals, report-blocker guidance, and failed verifications are not about delegation).
 - No replacement or follow-up worker got a failed-verification user action.
+- Every `done` was parsed with `parse-report --state`, its `criteria.failures` were handled as failed checks, and every completion report of a task with `## 完了条件` gives the result and evidence per criterion, with what the supervisor did not check marked as the worker's report.
 - Every failed verification of a live worker whose `continues` was below 3 went back to it with the Verification failed message instead of becoming a user action.
 - Every user action added in this session asked for a decision or consent of the user, or for an action no session may take (section 5); nothing a worker, an observer, or the project manager could resolve was put to the user, and no user action only reported something (a report went into the thread of its action, or into `log`).
 - Every report blocker became a guidance user action "Answer w-xxxx (...)", and nothing about a blocker was sent to a worker.
