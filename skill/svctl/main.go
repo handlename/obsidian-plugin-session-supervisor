@@ -11,6 +11,7 @@ import (
 	"github.com/handlename/obsidian-plugin-session-supervisor/skill/svctl/internal/args"
 	"github.com/handlename/obsidian-plugin-session-supervisor/skill/svctl/internal/guard"
 	"github.com/handlename/obsidian-plugin-session-supervisor/skill/svctl/internal/py"
+	"github.com/handlename/obsidian-plugin-session-supervisor/skill/svctl/internal/supervisor"
 )
 
 // sourceHash names the source this binary was built from. scripts/build-svctl.mjs sets it.
@@ -30,28 +31,23 @@ func run(argv []string) int {
 		return usage("a command is required")
 	}
 	switch command, rest := argv[0], argv[1:]; command {
-	case "version":
-		if len(rest) > 0 {
-			return usage("version takes no arguments")
-		}
-		fmt.Println(sourceHash)
-		return 0
 	case "guard":
 		return runGuard(rest)
 	case "acp":
 		return acp.Run(rest, os.Stdin)
 	default:
-		return usage("unknown command " + py.Repr(command))
+		supervisor.SourceHash = sourceHash
+		return supervisor.Main(argv)
 	}
 }
 
 func usage(problem string) int {
-	fmt.Fprintf(os.Stderr, "usage: svctl version|guard|acp ...\nsvctl: error: %s\n", problem)
+	fmt.Fprintf(os.Stderr, "usage: svctl <command> [options]\nsvctl: error: %s\n", problem)
 	return 2
 }
 
 func runGuard(argv []string) (code int) {
-	values, err := args.Parse(argv, []args.Option{
+	values, err := args.ParseOptions(argv, []args.Option{
 		{Name: "--dir", Required: true},
 		{Name: "--role", Choices: []string{guard.Manager, guard.Chat}},
 	})
@@ -78,7 +74,7 @@ func runGuard(argv []string) (code int) {
 	if err != nil {
 		return warn(err)
 	}
-	message, err := guard.Decide(payload, values["dir"], os.Getenv, values["role"])
+	message, err := guard.Decide(payload, values.S("dir"), os.Getenv, values.S("role"))
 	if err != nil {
 		return warn(err)
 	}

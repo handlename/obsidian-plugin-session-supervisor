@@ -11,9 +11,6 @@ func IsSpace(r rune) bool { return unicode.IsSpace(r) || r >= 0x1C && r <= 0x1F 
 // IsWord reports whether `\w` matches r.
 func IsWord(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) }
 
-// IsDecimal reports whether `\d` matches r: any decimal digit, not only 0-9.
-func IsDecimal(r rune) bool { return unicode.IsDigit(r) }
-
 // The characters that str.isdigit accepts and `\d` does not: superscripts, circled digits, and the like.
 var otherDigits = [][2]rune{
 	{0xB2, 0xB3}, {0xB9, 0xB9}, {0x1369, 0x1371}, {0x19DA, 0x19DA}, {0x2070, 0x2070}, {0x2074, 0x2079},

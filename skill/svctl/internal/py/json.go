@@ -44,6 +44,9 @@ func Decode(text string) (any, error) {
 	if !utf8.ValidString(text) {
 		return nil, errors.New("not UTF-8")
 	}
+	if strings.HasPrefix(text, "\uFEFF") {
+		return nil, (&decoder{s: text}).fail("Unexpected UTF-8 BOM (decode using utf-8-sig)", 0)
+	}
 	d := &decoder{s: text}
 	d.space()
 	v, err := d.value(0)
@@ -52,7 +55,7 @@ func Decode(text string) (any, error) {
 	}
 	d.space()
 	if d.i != len(d.s) {
-		return nil, d.fail("extra data")
+		return nil, d.fail("Extra data", d.i)
 	}
 	return v, nil
 }
@@ -65,7 +68,16 @@ type decoder struct {
 	i int
 }
 
-func (d *decoder) fail(msg string) error { return fmt.Errorf("invalid JSON: %s at byte %d", msg, d.i) }
+// JSONError is a json.JSONDecodeError with the message of Python 3.13 and later.
+type JSONError struct{ Message string }
+
+func (e *JSONError) Error() string { return e.Message }
+
+func (d *decoder) fail(msg string, at int) error {
+	before := d.s[:min(at, len(d.s))]
+	return &JSONError{fmt.Sprintf("%s: line %d column %d (char %d)", msg, strings.Count(before, "\n")+1,
+		utf8.RuneCountInString(before[strings.LastIndexByte(before, '\n')+1:])+1, utf8.RuneCountInString(before))}
+}
 
 func (d *decoder) space() {
 	for d.i < len(d.s) && strings.IndexByte(" \t\n\r", d.s[d.i]) >= 0 {
@@ -82,7 +94,7 @@ func (d *decoder) peek() byte {
 
 func (d *decoder) value(depth int) (any, error) {
 	if depth > maxDepth {
-		return nil, d.fail("nested too deeply")
+		return nil, d.fail("Nested too deeply", d.i)
 	}
 	switch c := d.peek(); {
 	case c == '"':
@@ -104,7 +116,7 @@ func (d *decoder) value(depth int) (any, error) {
 			return v, nil
 		}
 	}
-	return nil, d.fail("expecting value")
+	return nil, d.fail("Expecting value", d.i)
 }
 
 func (d *decoder) digits() int {
@@ -123,7 +135,7 @@ func (d *decoder) number() (any, error) {
 	if d.peek() == '0' {
 		d.i++
 	} else if d.digits() == 0 {
-		return nil, d.fail("expecting value")
+		return nil, d.fail("Expecting value", start)
 	}
 	if mark := d.i; d.peek() == '.' {
 		d.i++
@@ -153,7 +165,7 @@ func (d *decoder) number() (any, error) {
 	}
 	f, err := strconv.ParseFloat(text, 64)
 	if err != nil && !errors.Is(err, strconv.ErrRange) {
-		return nil, d.fail("bad number")
+		return nil, d.fail("Expecting value", d.i)
 	}
 	return f, nil
 }
@@ -171,11 +183,12 @@ func (d *decoder) hex4() (rune, bool) {
 }
 
 func (d *decoder) str() (string, error) {
+	start := d.i
 	d.i++
 	var b strings.Builder
 	for {
 		if d.i >= len(d.s) {
-			return "", d.fail("unterminated string")
+			return "", d.fail("Unterminated string starting at", start)
 		}
 		c := d.s[d.i]
 		switch {
@@ -183,28 +196,29 @@ func (d *decoder) str() (string, error) {
 			d.i++
 			return b.String(), nil
 		case c < 0x20:
-			return "", d.fail("control character in a string")
+			return "", d.fail("Invalid control character at", d.i)
 		case c != '\\':
 			b.WriteByte(c)
 			d.i++
 		default:
+			escape := d.i
 			d.i++
 			if d.i >= len(d.s) {
-				return "", d.fail("unterminated string")
+				return "", d.fail("Unterminated string starting at", start)
 			}
 			e := d.s[d.i]
 			d.i++
 			if e != 'u' {
 				at := strings.IndexByte(`"\/bfnrt`, e)
 				if at < 0 {
-					return "", d.fail("bad escape")
+					return "", d.fail(`Invalid \escape`, escape)
 				}
 				b.WriteByte("\"\\/\b\f\n\r\t"[at])
 				continue
 			}
 			r, ok := d.hex4()
 			if !ok {
-				return "", d.fail("bad \\u escape")
+				return "", d.fail(`Invalid \uXXXX escape`, escape+1)
 			}
 			if r >= 0xD800 && r < 0xDC00 && strings.HasPrefix(d.s[d.i:], `\u`) {
 				mark := d.i
@@ -247,12 +261,16 @@ func (d *decoder) array(depth int) (any, error) {
 		d.space()
 		switch d.peek() {
 		case ',':
+			comma := d.i
 			d.i++
+			if d.space(); d.peek() == ']' {
+				return nil, d.fail("Illegal trailing comma before end of array", comma)
+			}
 		case ']':
 			d.i++
 			return out, nil
 		default:
-			return nil, d.fail("expecting ',' or ']'")
+			return nil, d.fail("Expecting ',' delimiter", d.i)
 		}
 	}
 }
@@ -268,7 +286,7 @@ func (d *decoder) object(depth int) (any, error) {
 	for {
 		d.space()
 		if d.peek() != '"' {
-			return nil, d.fail("expecting a key")
+			return nil, d.fail("Expecting property name enclosed in double quotes", d.i)
 		}
 		key, err := d.str()
 		if err != nil {
@@ -276,7 +294,7 @@ func (d *decoder) object(depth int) (any, error) {
 		}
 		d.space()
 		if d.peek() != ':' {
-			return nil, d.fail("expecting ':'")
+			return nil, d.fail("Expecting ':' delimiter", d.i)
 		}
 		d.i++
 		d.space()
@@ -288,12 +306,16 @@ func (d *decoder) object(depth int) (any, error) {
 		d.space()
 		switch d.peek() {
 		case ',':
+			comma := d.i
 			d.i++
+			if d.space(); d.peek() == '}' {
+				return nil, d.fail("Illegal trailing comma before end of object", comma)
+			}
 		case '}':
 			d.i++
 			return out, nil
 		default:
-			return nil, d.fail("expecting ',' or '}'")
+			return nil, d.fail("Expecting ',' delimiter", d.i)
 		}
 	}
 }

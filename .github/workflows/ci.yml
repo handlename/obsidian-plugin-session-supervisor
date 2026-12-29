@@ -38,11 +38,12 @@ jobs:
                   test -z "$(gofmt -l . | tee /dev/stderr)"
                   go vet ./...
                   go vet -tags guardcrash .
+                  go vet -tags compare ./...
                   go test ./...
                   for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
                       GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -o /dev/null .
                   done
-                  go build -o "$RUNNER_TEMP/svctl-compare" ./cmd/compare
+                  go build -tags compare -o "$RUNNER_TEMP/svctl-compare" ./cmd/compare
             - run: python3 -m pip install pytest
             # The guard always allows writes under /tmp, so the guard tests need temp dirs elsewhere (macOS's default).
             # --svctl-compare also runs the ported functions in Go and fails on a different result (ADR 44).

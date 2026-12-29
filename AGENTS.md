@@ -13,7 +13,7 @@ An Obsidian plugin (`src/`, TypeScript, bundled to `main.js` by esbuild) that em
 - Never commit `main.js`, `src/skill-files.gen.json`, `build/`, or `skill/svctl.json`; `scripts/embed-skill.mjs` and `scripts/build-svctl.mjs`, which the npm scripts run, generate the last three.
 - `src/moves.json` and `src/moves.ts` must agree with `skill/scripts/state_tool.py`. Both sides are tested against `skill/tests/fixtures`; regenerate the fixtures with `SV_REGEN_FIXTURES=1 python3 -m pytest skill/tests -q -k Fixture`.
 - `state_tool.py` uses only the Python standard library.
-- `skill/svctl` is the Go version of the skill's scripts, in progress (ADR 44); the Python version still runs. Change a ported part (`guard`, `acp_in_dir.py`, `## Locations`) in both, with a test on each side, and compare them: `go build -o <file> ./cmd/compare` in `skill/svctl`, then `python3 -m pytest skill/tests -q --svctl-compare <file>`.
+- `skill/svctl` is the Go version of the skill's scripts (ADR 44); the Python version still runs. Make every change of `state_tool.py`, `sv.sh`, or `acp_in_dir.py` in both, with a test on each side, and compare them: `go build -tags compare -o <file> ./cmd/compare` in `skill/svctl`, then `python3 -m pytest skill/tests -q --svctl-compare <file>`.
 - Keep `skill/SKILL.md` within 60,000 characters (a test checks it). Put details in `skill/references/`.
 - Do not change the plugin `id` or a command ID.
 - The plugin also loads on mobile: load Node and Electron modules only on code paths of the desktop app.
