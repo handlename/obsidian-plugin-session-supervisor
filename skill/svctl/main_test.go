@@ -59,13 +59,21 @@ func TestCommandLine(t *testing.T) {
 		{"guard --dir " + dir + " --role worker", push, 2, "", "invalid choice"},
 		{"guard", push, 2, "", "required: --dir"},
 		{"acp", "", 2, "", "usage: svctl acp"},
-		{"digest", "", 2, "", "unknown command 'digest'"},
+		{"nonesuch", "", 2, "", "invalid choice: 'nonesuch'"},
+		{"digest", "", 2, "", "required: --state"},
 		{"", "", 2, "", "a command is required"},
 	} {
 		code, stdout, stderr := runCommand(t, exec.Command(svctl, strings.Fields(c.argv)...), c.stdin)
 		if code != c.code || stdout != c.stdout || !strings.Contains(stderr, c.stderr) || (c.stderr == "") != (stderr == "") {
 			t.Errorf("svctl %s: %d, %q, %q", c.argv, code, stdout, stderr)
 		}
+	}
+	target := filepath.Join(dir, "new")
+	if code, _, stderr := runCommand(t, exec.Command(svctl, "setup", "--dir", target), ""); code != 1 || !strings.Contains(stderr, "run setup with state_tool.py") {
+		t.Errorf("setup: %d, %q", code, stderr)
+	}
+	if _, err := os.Stat(target); err == nil {
+		t.Error("setup without a skill folder wrote something")
 	}
 	if code, _, _ := runCommand(t, hook(svctl, dir), push); code != 2 {
 		t.Errorf("the hook lets git push through: exit code %d", code)

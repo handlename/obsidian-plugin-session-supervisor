@@ -63,6 +63,7 @@ test("tests and test-only builds are no part of the version", () => {
 	const { hash } = build().expected;
 	write("skill/svctl/main_test.go", "package main\n");
 	write("skill/svctl/crash_guardcrash.go", "package main\n");
+	write("skill/svctl/compare_main.go", "package main\n");
 	mkdirSync(join(dir, "skill/svctl/cmd"));
 	write("skill/svctl/cmd/main.go", "package main\n");
 	expect(build().expected.hash).toBe(hash);

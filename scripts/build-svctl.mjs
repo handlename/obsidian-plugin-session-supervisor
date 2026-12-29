@@ -14,7 +14,8 @@ import { join, relative, resolve } from "node:path";
 const SOURCE = "skill/svctl";
 // The tests, the build that tests a crash, and the comparison with the Python version are no part of the command;
 // neither are hidden files.
-const NOT_SHIPPED = /((^|\/)\.|^cmd\/|_test\.go$|_guardcrash\.go$)/;
+const NOT_SHIPPED =
+	/((^|\/)\.|^cmd\/|_test\.go$|_guardcrash\.go$|(^|\/)compare_\w+\.go$)/;
 
 const paths = readdirSync(SOURCE, { recursive: true, withFileTypes: true })
 	.filter((e) => e.isFile())

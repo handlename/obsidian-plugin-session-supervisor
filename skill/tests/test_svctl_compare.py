@@ -4,16 +4,20 @@ import json
 import os
 import posixpath
 import random
+import re
 import shlex
+import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 import pytest
 
 import acp_in_dir
 import state_tool as st
-from svctl_compare import PORTED
+import svctl_compare
+from svctl_compare import SCRIPT
 from test_state_tool import BASH_ALLOW, BASH_BLOCK, FIXTURES, check_fixture
 
 SVCTL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "svctl")
@@ -181,27 +185,26 @@ def test_python_helpers(go):
         assert go("normpath", text) == posixpath.normpath(text)
         damaged = json.dumps(value)
         at = rng.randrange(len(damaged))
-        damaged = damaged[:at] + rng.choice(["", ",", "}", "0", "\\", '"', "NaN", "\t"]) + damaged[at + 1:]
+        damaged = damaged[:at] + rng.choice(["", ",", ",]", ", }", "}", "0", "\\", '"', "NaN", "\t"]) + damaged[at + 1:]
         try:
-            json.loads(damaged)
-            fails = False
-        except ValueError:
-            fails = True
-        assert go("loads_is_err", damaged) == fails, damaged
+            loaded = json.loads(damaged)
+            want = [loaded, repr(loaded), bool(loaded)]
+        except ValueError as e:
+            want = str(e)
+        if not re.search("[\ud800-\udfff]", json.dumps(want, ensure_ascii=False)):  # Python prints a lone surrogate, which no output of the tool holds
+            assert go("loads", damaged) == json.loads(json.dumps(want)), damaged
 
 
 def test_calls_of_the_tests_are_compared(request, tmp_path):
-    """The wrappers of svctl_compare are in place for every function they name."""
+    """The wrappers of svctl_compare are in place, and they see a difference."""
     port = request.config.svctl
     if not port:
         pytest.skip("needs --svctl-compare")
-    calls = {"guard_decision": ({}, str(tmp_path), {}), "path_violation": ("/x", "/", str(tmp_path), "/c", []), "parse_locations": ("",),
-             "_strip_ignored": ([],), "_shell_tokens": ("a",), "_real": ("/",), "_under": ("/a", "/")}
-    assert set(calls) == set(PORTED)
-    for name, args in calls.items():
-        before = port.calls[name]
-        getattr(st, name)(*args)
-        assert port.calls[name] == before + 1, name
+    for name in port.functions:
+        assert getattr(st, name) is port.wrapped[name], name
+    before = port.calls["_real"]
+    st._real("/")
+    assert port.calls["_real"] == before + 1
 
 
 def test_guard_as_a_command(go, tmp_path):
@@ -257,3 +260,142 @@ def test_guard_verdict_fixture(tmp_path):
         payload = {"tool_name": "Bash", "tool_input": {"command": command}}
         verdicts.append({"command": command, "role": role or "", "name_prefix": prefix, "message": st.guard_decision(payload, str(tmp_path), {}, role) or ""})
     check_fixture(unittest.TestCase(), FIXTURES / "guard_bash.json", json.dumps(verdicts, ensure_ascii=False, indent=1) + "\n")
+
+
+def go_command(request):
+    """Returns run(argv), which starts the command line of the Go version and gives a process."""
+    port = request.config.svctl
+    if not port:
+        pytest.skip("needs --svctl-compare")
+
+    def start(argv):
+        process = subprocess.Popen([port.binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        request = {"argv": argv, "now": time.time(), "tape": None, "skill": str(SCRIPT.parent.parent), "stdin": ""}
+        process.stdin.write(json.dumps(["main", request]) + "\n")
+        process.stdin.close()
+        return process
+    return start
+
+
+def test_a_state_written_by_go_goes_on_in_python(request, tmp_path):
+    """Going back to the Python version needs no migration: the versions take turns on one state and its notes, and end
+    with what the Python version alone writes."""
+    from test_state_tool import VaultEnv, find
+
+    go, case = go_command(request), unittest.TestCase()
+    uid, results = "20261110_090000", []
+    for versions in ("python", "go"), ("python", "python"):
+        env = VaultEnv(case, dir=tmp_path / "-".join(versions))
+        env.dir.mkdir()
+        env.add_task("T-0001", "w-0001", uid)
+        env.save()
+        for turn in range(6):
+            state = env.load()
+            find(state["tasks"], "T-0001")["title"] = f"title {turn}"
+            ops = {uid: [{"op": "log", "text": f"turn {turn}"}, {"op": "ua_add", "ua": {"kind": "ask", "description": f"質問 {turn}"}}]}
+            (env.dir / "state.next.json").write_text(st.serialize(env.herdr(state)), encoding="utf-8")
+            (env.dir / "ops.json").write_text(json.dumps(ops, ensure_ascii=False), encoding="utf-8")
+            argv = ["commit", "--state", str(env.state_path), "--candidate", str(env.dir / "state.next.json"), "--notes", str(env.dir / "ops.json")]
+            if versions[turn % 2] == "go":
+                process = go(argv)
+                done = json.loads(process.stdout.read())
+                process.wait()
+            else:
+                done = svctl_compare.real_run([sys.executable, str(SCRIPT), *argv], capture_output=True, text=True)
+                done = {"code": done.returncode, "stderr": done.stderr}
+            assert done["code"] == 0, done["stderr"]
+        assert env.load()["rev"] == 6
+        scan = svctl_compare.real_run([sys.executable, str(SCRIPT), "notes-scan", "--state", str(env.state_path)], capture_output=True, text=True)
+        assert json.loads(scan.stdout)["events"] == [], scan.stdout
+        moment = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d)?([+-]\d\d:\d\d)?|[0-9a-f]{12,64}")
+        results.append([moment.sub("*", text.replace(str(env.dir), "")) for text in (env.state_path.read_text(encoding="utf-8"), env.text(uid))])
+    assert results[0] == results[1]
+
+
+def test_commits_of_both_versions_exclude_each_other(request, tmp_path):
+    """Of several commits that start from the same rev, one wins, whichever version runs them."""
+    from test_state_tool import VaultEnv
+
+    go = go_command(request)
+    env = VaultEnv(unittest.TestCase(), dir=tmp_path)
+    env.add_task("T-0001", "w-0001", "20261110_090000")
+    env.save()
+    for turn in range(8):
+        shutil.copyfile(env.state_path, tmp_path / "state.next.json")
+        argv = ["commit", "--state", str(env.state_path), "--candidate", str(tmp_path / "state.next.json")]
+        running = [go(argv) for _ in range(4)]
+        python = [subprocess.Popen([sys.executable, str(SCRIPT), *argv], stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+        codes = [json.loads(p.stdout.read())["code"] for p in running] + [p.wait() for p in python]
+        for p in running + python:
+            p.wait()
+            for stream in (p.stdout, p.stderr):
+                stream and stream.close()
+        assert sorted(codes) == [0, 1, 1, 1, 1, 1]
+        assert env.load()["rev"] == turn + 1
+
+
+def test_comparison_of_a_copy(request, tmp_path):
+    """compare_state_copy.py prints no content, leaves the directory as it is, and deletes its copy."""
+    from test_state_tool import VaultEnv
+
+    port = request.config.svctl
+    if not port:
+        pytest.skip("needs --svctl-compare")
+    env = VaultEnv(unittest.TestCase(), dir=tmp_path / "sup")
+    env.dir.mkdir()
+    env.add_task("T-0001", "w-0001", "20261110_090000")
+    env.save()
+    (env.dir / "CLAUDE.md").write_text("## Locations\n", encoding="utf-8")
+    (tmp_path / "tmp").mkdir()
+    before = svctl_compare.snapshot([env.dir])
+    done = subprocess.run([sys.executable, str(SCRIPT.parent.parent / "tests" / "compare_state_copy.py"), "--dir", str(env.dir),
+                           "--svctl-compare", port.binary], capture_output=True, text=True, env=dict(os.environ, TMPDIR=str(tmp_path / "tmp")))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "different: 0" in done.stdout and "refused" in done.stdout
+    assert "20261110" not in done.stdout and "T-0001" not in done.stdout
+    assert svctl_compare.snapshot([env.dir]) == before
+    assert not list((tmp_path / "tmp").iterdir())
+
+
+def test_a_journal_entry_whose_props_are_written_is_reflected():
+    text = st.new_note_text("20261110_090000", "t", "task", "in progress", "user", "2026-11-10T09:00:00+09:00", "do it")
+    entry = {"after_sha": "a", "before_sha": "b", "at": "2026-11-10T09:00:00+09:00", "new_ids": [],
+             "ops": [{"op": "log", "text": "not there yet"}],
+             "before": {"status": "in progress", "assignee": "agent"}, "after": {"status": "in progress", "assignee": "user"}}
+    assert st.journal_reflected(text, entry, 3)
+    assert not st.journal_reflected(text, {**entry, "before": entry["after"]}, 3)
+    assert not st.journal_reflected(text, {**entry, "after": {"status": "waiting", "assignee": "user"}}, 3)
+
+
+def test_commands_that_no_other_test_runs(request, tmp_path, monkeypatch):
+    """same_as_go compares each command line; this checks only that they do something."""
+    from test_state_tool import VaultEnv
+
+    env = VaultEnv(unittest.TestCase(), dir=tmp_path / "sup")
+    env.dir.mkdir()
+    env.add_task("T-0001", "w-0001", "20261110_090000")
+    env.save()
+    rules = f"## Locations\n- advisor: {tmp_path / 'advisor'}\n\n## Merge-ready\n### org/repo\n- review: approved\n"
+    (tmp_path / "advisor").mkdir()
+    (env.dir / "CLAUDE.md").write_text(rules, encoding="utf-8")
+    (env.dir / "text.md").write_text(st.new_note_text("{{uid}}", "t", "task", "backlog", "user", "2026-11-10T09:00:00+09:00", "x"), encoding="utf-8")
+    (tmp_path / "bin").mkdir()
+    for name in ("hc", "gh", "git", "claude", "herdr-app"):
+        (tmp_path / "bin" / name).write_text("#!/bin/sh\necho '{\"terminals\": []}'\n", encoding="utf-8")
+        (tmp_path / "bin" / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    state, claude_md = ["--state", str(env.state_path)], ["--claude-md", str(env.dir / "CLAUDE.md")]
+    codes = {}
+    for argv in (["advisor-brief", "--dir", str(env.dir)], ["chat-inbox", *state], ["check-template", "--kind", "task", "--file", str(env.dir / "text.md")],
+                 ["check-template", "--kind", "project", "--file", str(env.dir / "text.md")],
+                 ["cloud-send", *state, "--worker", "w-0001", "--message-file", str(env.dir / "text.md")],
+                 ["serial-check", *state, "--task", "T-0001"], ["serial-check", *state, "--task", "T-0001", "--cwd", "/repo/a"],
+                 ["serial-check", *state, "--task", "T-0009"], ["validate-merge-ready", *claude_md], ["vanished-managers", *state],
+                 ["observe", *state, "--purpose", "base", "--id", "w-0001", "--target", f"repo={env.dir}"],
+                 ["watch-vault", *state, "--once"], ["watch-vault", *state, "--once", "--notify", "sv"],
+                 ["worker-runtime", *state, *claude_md, "--task", "T-0001"], ["worker-runtime", *state, *claude_md, "--task", "T-0009"]):
+        codes.setdefault(argv[0], set()).add(st.main(argv))
+    assert {name for name, seen in codes.items() if 0 not in seen} == {"cloud-send"}  # the worker is no cloud session
+    if port := request.config.svctl:
+        assert not {f"command {name}" for name in codes} - set(port.calls)
