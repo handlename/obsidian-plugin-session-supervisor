@@ -12,18 +12,18 @@ Run at the start of every supervisor session and after every recovery (section 7
 5. Compare the installed copy with the bundled copy:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" version
-   python3 "<skill-dir>/scripts/state_tool.py" version
+   "<dir>/.supervisor/svctl" version
+   cat "<skill-dir>/svctl.json"
    ```
 
-   If the two outputs differ, re-run setup ([setup.md](setup.md)), then restart `sv-watch` so it runs the new copy. Also read `<dir>/.claude/settings.json`: if no PreToolUse entry has a command that contains both `state_tool.py` and ` guard --dir`, ask the user once whether they removed it on purpose; re-run setup only if they did not, and otherwise leave it removed for this supervisor directory. Ask the user to restart `sv` (`<dir>/sv.sh restart`, or to review hooks in `/hooks`) only when setup printed `created:` or `updated:` for `settings.json` or `core-rules.md`, because hooks, settings, and the system prompt are loaded at session start; a run that printed only `exists:` needs no restart. Likewise ask the user to restart `sv-chat` (if it runs; `<dir>/sv.sh chat`) when setup printed `created:` or `updated:` for a file under `<dir>/chat`.
+   If `svctl` is missing or prints another version than `hash`, re-run setup ([setup.md](setup.md), Running setup; it may download `svctl`), then restart `sv-watch` so it runs the new copy. Also read `<dir>/.claude/settings.json`: if no PreToolUse entry has a command that contains ` guard --dir` and `svctl` or `state_tool.py`, ask the user once whether they removed it on purpose; re-run setup only if they did not, and otherwise leave it removed for this supervisor directory. Ask the user to restart `sv` (`<dir>/sv.sh restart`, or to review hooks in `/hooks`) only when setup printed `created:` or `updated:` for `settings.json` or `core-rules.md`, because hooks, settings, and the system prompt are loaded at session start; a run that printed only `exists:` needs no restart. Likewise ask the user to restart `sv-chat` (if it runs; `<dir>/sv.sh chat`) when setup printed `created:` or `updated:` for a file under `<dir>/chat`.
 
-   For each project without `close`, read `<project dir>/.claude/settings.json`: if no PreToolUse entry has a command that contains `state_tool.py`, ` guard --dir`, and `--role manager`, re-run `prepare-dir --project <name of the project dir>` (6.10; idempotent, it prints `updated:`). A running manager loads hooks only at its start, so the restored guard applies from its next replacement.
+   For each project without `close`, read `<project dir>/.claude/settings.json`: if no PreToolUse entry has a command that contains ` guard --dir`, `--role manager`, and `svctl` or `state_tool.py`, re-run `prepare-dir --project <name of the project dir>` (6.10; idempotent, it prints `updated:`). A running manager loads hooks only at its start, so the restored guard applies from its next replacement.
 6. Check your own model from your environment information. If it does not name opus, tell the user once per supervisor session: "This supervisor is not running on opus; restart `sv` with `<dir>/sv.sh restart`", and continue.
 7. Check the follow-up rules. This runs after step 5 so that a stale installed copy has already been replaced by one that knows the subcommand. It only reads `<dir>/CLAUDE.md` and runs no `gh`:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" validate-follow-ups --claude-md "<dir>/CLAUDE.md"
+   "<dir>/.supervisor/svctl" validate-follow-ups --claude-md "<dir>/CLAUDE.md"
    ```
 
    `ok: N rules` means the rules are usable (`ok: 0 rules` when there is no `## Follow-ups`). On exit 1, tell the user the `error: CLAUDE.md:<line>: ...` lines once and continue: with an invalid section no follow-up is created, and everything else works as usual.
@@ -31,7 +31,7 @@ Run at the start of every supervisor session and after every recovery (section 7
    Check `## Merge-ready` the same way with `validate-merge-ready` (`ok: N repositories`). With an invalid section `sv-watch` judges every PR by the defaults (queues-batches-prs.md 6.18).
 
 8. When a live task has a `pr` artifact (queues-batches-prs.md 6.17-6.19), check that `gh api user --jq .login` prints the user's login: `sv-watch` needs it to tell the user's comments apart. When it fails, tell the user once that `gh` is not authenticated and that PRs are not tracked until it is.
-9. When `python3 "<dir>/.supervisor/state_tool.py" locations --dir "<dir>" --key advisor` prints a path, check `hc get <name_prefix>sv-advisor --json`. When it is missing or finished, tell the user once per supervisor session to start it with `<dir>/sv.sh advisor` (`sv` never starts it). Manager briefs name the advisor all the same ([manager-prompt.md](manager-prompt.md)); a manager's `hc send` to it fails until it runs.
+9. When `"<dir>/.supervisor/svctl" locations --dir "<dir>" --key advisor` prints a path, check `hc get <name_prefix>sv-advisor --json`. When it is missing or finished, tell the user once per supervisor session to start it with `<dir>/sv.sh advisor` (`sv` never starts it). Manager briefs name the advisor all the same ([manager-prompt.md](manager-prompt.md)); a manager's `hc send` to it fails until it runs.
 
 ## Facts
 

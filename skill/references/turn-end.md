@@ -13,7 +13,7 @@ Called only with workers that reconciliation (6.4) found changed; on a signal (a
 1. Read the worker's latest message (section 2; for a cloud worker, its newest mailbox document, [cloud-workers.md](cloud-workers.md), Mailbox poll) into `<dir>/.supervisor/last-message.txt`. If its `message_ref` equals `last_report.message_ref`, the turn is already processed; stop. Otherwise parse it:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" parse-report --file "<dir>/.supervisor/last-message.txt" --expect-task T-0003 --expect-worker w-0004 --state "<dir>/state.json"
+   "<dir>/.supervisor/svctl" parse-report --file "<dir>/.supervisor/last-message.txt" --expect-task T-0003 --expect-worker w-0004 --state "<dir>/state.json"
    ```
 
    With `--state`, a `done` of a task with `## 完了条件` also gets `criteria` in the output: the worker's report per done criterion, checked against the note (step 5, Done criteria).
@@ -76,7 +76,7 @@ Called only with workers that reconciliation (6.4) found changed; on a signal (a
    - **Terminate**: only when the user confirms the task (6.13 `confirm`, or "完了でいい" and the like in this chat), on cancel (6.6), on replacement (6.8, 6.9), or for a worker that is already observed `terminated` or `missing`. In one candidate remove the worker from `kept`, set `intended_state: terminated`, and add a `log` op saying that termination relies on the recorded `termination_consent`; run the state-change set. Then terminate it: `hc kill <terminal>`, `hc rm <terminal>`, and for git
 
      ```bash
-     python3 "<dir>/.supervisor/state_tool.py" remove-worktree --claude-md "<dir>/CLAUDE.md" --path "<worktree_path>"
+     "<dir>/.supervisor/svctl" remove-worktree --claude-md "<dir>/CLAUDE.md" --path "<worktree_path>"
      ```
 
      The `exited` note that `hc` sends for this kill starts one more turn; it changes nothing (6.4).

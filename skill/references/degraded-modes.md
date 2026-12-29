@@ -5,7 +5,7 @@ The full table of SKILL.md section 8 (Degraded modes): what to do when a command
 | Situation | Fallback |
 | :--- | :--- |
 | `hc` unavailable (`hc get <name_prefix>sv --json` fails, or `hc run` errors) | Start nothing. Tell the user once with the error, and ask them to start herdr-core (Herdr.app) or run `hc server start`. Queued workers start in the next turn after it is back. Never fall back to starting `claude` another way. |
-| `parse-report` does not know `--state` | The `state_tool.py` copy is older than this text: update it (capability-check.md step 5) and run it again |
+| `parse-report` does not know `--state` | The `svctl` copy is older than this text: update it (capability-check.md step 5) and run it again |
 | `parse-report --state` prints `the note ... is not in the vault` | Leave the report unprocessed, tell the user once that the note is missing, and run it again when the note is back |
 | `launch-plan` exits 1 | `max_workers` reached: wait (6.2 step 4). `... lacks these lines of ...`: the brief left out done criteria of the task note; add the named lines under "Done when:" of the prompt file and run it again. `... lacks these lines of ## 関連ノート ...` (or `## 関連資料`): add them to the related context block of the prompt file and run it again. Any other `error:` (no uuid `session_id`, missing `cwd`, empty prompt): fix the candidate and run it again; never run or edit its argv yourself. |
 | `prepare-worktree` exits 1 | Do not start that worker. Tell the user its `error:` lines (for example an existing path that is not a worktree of the repository on that branch). |

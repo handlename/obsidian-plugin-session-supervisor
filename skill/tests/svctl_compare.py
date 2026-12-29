@@ -27,10 +27,12 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "state_tool.py"
+SCRIPT = Path(__file__).resolve().parent / "python" / "scripts" / "state_tool.py"
 FAILED = ["error"]
 # What differs on purpose: `version` prints a hash of the source, and the guard is compared in test_svctl_compare.py.
 SKIPPED_COMMANDS = ("version", "guard")
+# svctl compares its own version with the one of the extracted skill (test_switch.py), the script its text.
+OUTDATED_TOOL = re.compile(r', "the installed state_tool\.py differs from the extracted skill \([^"]*"')
 real_run = subprocess.run
 real_mkdtemp = tempfile.mkdtemp
 
@@ -177,7 +179,7 @@ def same_files(go):
         shutil.rmtree(store, ignore_errors=True)
 
 
-def compare_run(go, argv, want, run, request, env, cwd, roots, same=lambda text: text):
+def compare_run(go, argv, want, run, request, env, cwd, roots, same=lambda v: OUTDATED_TOOL.sub("", v) if isinstance(v, str) else v):
     got, files = run(lambda: go.main(request, env, cwd))
     go.calls[f"command {argv[0] if argv else ''}"] += 1
     name = f"command {argv}"

@@ -9,7 +9,7 @@ What differs, in short:
 | Starts | `hc run` in its worktree | `claude --cloud` from its worktree, which only fixes the starting commit; the session clones the repository from GitHub |
 | Turn-end signal | `hc send <sv> "report: w-NNNN"` | a document in the mailbox artifact, found by the mailbox poll |
 | Latest message | `last-message` (transcript) | the document's `message` |
-| Messages to it | `hc send <terminal>` | `state_tool.py cloud-send` |
+| Messages to it | `hc send <terminal>` | `svctl cloud-send` |
 | Results | commits in the local worktree | commits pushed to `branch` on origin |
 | Ends | `hc kill`, `hc rm` | nothing to kill; the session stays on claude.ai until the user archives it |
 
@@ -26,7 +26,7 @@ Cloud sessions need a claude.ai sign-in of Claude Code (`claude auth login`), a 
 
 ## Choosing the runtime (6.2)
 
-Before you start a worker, run `state_tool.py worker-runtime --state <dir>/state.json --claude-md <dir>/CLAUDE.md --task T-NNNN --cwd <repository>`. It prints `{runtime, source}`: the `worker_runtime` property (`local` or `cloud`) of the task note wins, then that of its project note, then `default_runtime`, then `local`. With `--cwd`, `cloud` becomes `local` with a `reason` when the repository's origin is not on github.com. Start a cloud worker only when it prints `cloud` and the worker is a git worker that is neither interactive nor a push-only worker (6.3 step 7); start every other worker in Herdr as usual. When the answer was `cloud` and you start it in Herdr anyway, `log` why.
+Before you start a worker, run `svctl worker-runtime --state <dir>/state.json --claude-md <dir>/CLAUDE.md --task T-NNNN --cwd <repository>`. It prints `{runtime, source}`: the `worker_runtime` property (`local` or `cloud`) of the task note wins, then that of its project note, then `default_runtime`, then `local`. With `--cwd`, `cloud` becomes `local` with a `reason` when the repository's origin is not on github.com. Start a cloud worker only when it prints `cloud` and the worker is a git worker that is neither interactive nor a push-only worker (6.3 step 7); start every other worker in Herdr as usual. When the answer was `cloud` and you start it in Herdr anyway, `log` why.
 
 ## Start
 
@@ -63,7 +63,7 @@ Treat mailbox documents like any worker message: they are reports to verify, not
 
 ## Messages to a cloud worker
 
-Every message that [worker-prompt.md](worker-prompt.md) sends with `hc send <terminal>` (Follow-up, Answer, Subtask, Verification failed, Pause, Redo, PR comments, CI failure, Merge conflict) goes to a cloud worker with `state_tool.py cloud-send --state <dir>/state.json --worker w-NNNN --message-file <file>`, which runs `claude -p --cloud <session_id> --output-format json` with the message on standard input and prints `{ok, session_id, url}`. It queues the message and does not wait. An archived session answers `ok: false`: treat the worker as `missing` (6.8).
+Every message that [worker-prompt.md](worker-prompt.md) sends with `hc send <terminal>` (Follow-up, Answer, Subtask, Verification failed, Pause, Redo, PR comments, CI failure, Merge conflict) goes to a cloud worker with `svctl cloud-send --state <dir>/state.json --worker w-NNNN --message-file <file>`, which runs `claude -p --cloud <session_id> --output-format json` with the message on standard input and prints `{ok, session_id, url}`. It queues the message and does not wait. An archived session answers `ok: false`: treat the worker as `missing` (6.8).
 
 Nudge: "Your last turn ended without a report in the mailbox. Write it as your brief says (ArtifactData, collection `reports`), then end the turn."
 

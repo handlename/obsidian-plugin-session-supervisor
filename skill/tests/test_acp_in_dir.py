@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "acp_in_dir.py"
+SCRIPT = Path(__file__).resolve().parent / "python" / "scripts" / "acp_in_dir.py"
 # An agent that prints its own directory and then every line it receives.
 ECHO = "import os, sys; print(os.getcwd(), flush=True); [print(l, end='', flush=True) for l in sys.stdin]"
 

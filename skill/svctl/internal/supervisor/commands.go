@@ -11,6 +11,7 @@ var commands = map[string][]args.Option{
 	"setup": {
 		{Name: "--dir", Required: true},
 		{Name: "--vault"},
+		{Name: "--skill"},
 	},
 	"version": {},
 	"commit": {

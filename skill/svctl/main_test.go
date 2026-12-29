@@ -69,7 +69,7 @@ func TestCommandLine(t *testing.T) {
 		}
 	}
 	target := filepath.Join(dir, "new")
-	if code, _, stderr := runCommand(t, exec.Command(svctl, "setup", "--dir", target), ""); code != 1 || !strings.Contains(stderr, "run setup with state_tool.py") {
+	if code, _, stderr := runCommand(t, exec.Command(svctl, "setup", "--dir", target), ""); code != 1 || !strings.Contains(stderr, "run setup with scripts/setup.sh") {
 		t.Errorf("setup: %d, %q", code, stderr)
 	}
 	if _, err := os.Stat(target); err == nil {

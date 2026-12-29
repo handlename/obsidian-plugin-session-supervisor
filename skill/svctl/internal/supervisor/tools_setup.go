@@ -1,12 +1,14 @@
 package supervisor
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/handlename/obsidian-plugin-session-supervisor/skill/svctl/internal/args"
 	"github.com/handlename/obsidian-plugin-session-supervisor/skill/svctl/internal/locations"
@@ -45,8 +47,11 @@ func insideGit(path string) bool {
 }
 
 func cmdSetup(a args.Values) (int, error) {
+	if skill := a.S("skill"); skill != "" {
+		SkillDir = py.AbsPath(py.ExpandUser(skill))
+	}
 	if SkillDir == "" {
-		return 0, fail("svctl does not know the folder of the skill to install from yet; run setup with state_tool.py")
+		return 0, fail("--skill is missing; run setup with scripts/setup.sh of the skill")
 	}
 	target := py.AbsPath(py.ExpandUser(a.S("dir")))
 	if insideGit(target) {
@@ -92,15 +97,30 @@ func cmdSetup(a args.Values) (int, error) {
 		return 0, err
 	}
 
+	// Read again when it is written, but an error in it must come before the first change.
+	if _, err := readSettings(py.Join(target, chatDir+"/.claude/settings.json"), []string{"PreToolUse"}, "setup"); err != nil {
+		return 0, err
+	}
+
 	if err := makeDirs(py.Join(target, ".supervisor")); err != nil {
 		return 0, err
 	}
 	script, statePath := py.Join(target, ".supervisor/"+stateTool), py.Join(target, "state.json")
+	var report []reported
+	if a.S("skill") != "" {
+		// Before the script that passes calls on to it. A failure up to here leaves the installed version in use.
+		dest := py.Join(target, ".supervisor/svctl")
+		status, err := installSelf(dest, target)
+		if err != nil {
+			return 0, err
+		}
+		report = append(report, reported{status, dest})
+	}
 	status, err := installFile(py.Join(SkillDir, "scripts/"+stateTool), script)
 	if err != nil {
 		return 0, err
 	}
-	report := []reported{{status, script}}
+	report = append(report, reported{status, script})
 	wanted := []hook{
 		{"SessionStart", "startup|resume|clear|compact", "python3 " + py.Quote(script) + " digest --state " + py.Quote(statePath)},
 		{"PreToolUse", guardMatcher, guardHookCommand(script, target, "")},
@@ -149,6 +169,62 @@ func cmdSetup(a args.Values) (int, error) {
 		fmt.Fprintf(Stdout, "%s: %s\n", r.status, r.path)
 	}
 	return 0, nil
+}
+
+// installSelf makes dest a copy of the running svctl and says what it did, as installFile does. The copy replaces the
+// installed one only after it ran there and its guard, called like the hook calls it, blocked and passed what it should.
+func installSelf(dest, dir string) (status string, err error) {
+	data, err := os.ReadFile(Self)
+	if err != nil {
+		return "", err
+	}
+	status = "created"
+	if info, err := os.Stat(dest); err == nil {
+		status = "updated"
+		if old, err := os.ReadFile(dest); err == nil && bytes.Equal(old, data) && info.Mode()&0o100 != 0 {
+			return "exists", nil
+		}
+	}
+	file, err := os.CreateTemp(py.Dir(dest), ".svctl-*")
+	if err != nil {
+		return "", err
+	}
+	tmp := file.Name()
+	defer os.Remove(tmp)
+	_, err = file.Write(data)
+	if err = errors.Join(err, file.Chmod(0o755), file.Close()); err != nil {
+		return "", err
+	}
+	if err := tryBinary(tmp, dir); err != nil {
+		return "", fail("the new svctl does not work, and nothing was installed: %v", err)
+	}
+	// A running svctl keeps its file.
+	return status, os.Rename(tmp, dest)
+}
+
+func tryBinary(binary, dir string) error {
+	done, err := Run(Command{Argv: []string{binary, "version"}, NoInput: true, Timeout: time.Minute})
+	if err != nil {
+		return err
+	}
+	if got := strings.TrimSpace(done.Stdout); done.Code != 0 || got != SourceHash {
+		return fmt.Errorf("version printed %q instead of %q", got, SourceHash)
+	}
+	hook := py.Quote(binary) + guardHookEnd(dir, "")
+	for _, try := range []struct {
+		command string
+		want    int
+	}{{"git push", 2}, {"git log", 0}} {
+		call := py.Encode(py.Obj("tool_name", "Bash", "tool_input", py.Obj("command", try.command), "cwd", dir), py.Default)
+		done, err := Run(Command{Argv: []string{"/bin/sh", "-c", hook}, Input: &call, Timeout: time.Minute})
+		if err != nil {
+			return err
+		}
+		if done.Code != try.want {
+			return fmt.Errorf("its guard ended with %d instead of %d for `%s`: %s", done.Code, try.want, try.command, done.Stderr)
+		}
+	}
+	return nil
 }
 
 func readIfExists(path string) (text string, exists bool, err error) {
@@ -286,11 +362,16 @@ func setupLauncher(dir string) ([]reported, error) {
 }
 
 func guardHookCommand(script, dir, role string) string {
+	return "python3 " + py.Quote(script) + guardHookEnd(dir, role)
+}
+
+// guardHookEnd is the hook after the tool.
+func guardHookEnd(dir, role string) string {
 	// The guard exits 3 on a block; anything else (missing script, stale copy, crash) must not block the call.
 	if role != "" {
 		role = " --role " + role
 	}
-	return "python3 " + py.Quote(script) + " guard --dir " + py.Quote(dir) + role + "; [ $? -eq 3 ] && exit 2; exit 0"
+	return " guard --dir " + py.Quote(dir) + role + "; [ $? -eq 3 ] && exit 2; exit 0"
 }
 
 func readSettings(path string, events []string, rerun string) (*Obj, error) {

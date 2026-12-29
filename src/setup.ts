@@ -54,19 +54,19 @@ export class SetupSettingTab extends PluginSettingTab {
 		this.showRoots(containerEl);
 	}
 
-	/** The supervisor directory (state_tool.py setup with this vault as vault) and its sessions (sv.sh); desktop only. */
+	/** The supervisor directory (setup.sh with this vault as vault) and its sessions (sv.sh); desktop only. */
 	private supervisorSetup(el: HTMLElement): void {
 		const adapter = this.app.vault.adapter;
 		if (!Platform.isDesktopApp || !(adapter instanceof FileSystemAdapter))
 			return;
-		const skill = `${this.host.manifest.dir}/skill/scripts/state_tool.py`;
+		const skill = `${this.host.manifest.dir}/skill/scripts/setup.sh`;
 		const dir = () => this.host.settings.supervisorDir.trim();
 		let output: HTMLElement | undefined;
 		new Setting(el).setName("Supervisor directory").setHeading();
 		new Setting(el)
 			.setName("Directory")
 			.setDesc(
-				"Run setup places CLAUDE.md, sv.sh, and the hooks in this directory, with this vault as vault, and creates the root folder and dashboard of its ## Locations. Run it first, and again after editing ## Locations or updating the plugin: it only adds what is missing, updates a dashboard you have not edited, and keeps your values.",
+				"Run setup downloads svctl, the tool of the skill, from the release of this plugin version when it is missing or outdated, places it, CLAUDE.md, sv.sh, and the hooks in this directory, with this vault as vault, and creates the root folder and dashboard of its ## Locations. Run it first, and again after editing ## Locations or updating the plugin: it only adds what is missing, updates a dashboard you have not edited, and keeps your values.",
 			)
 			.addText((t) =>
 				t
@@ -96,6 +96,8 @@ export class SetupSettingTab extends PluginSettingTab {
 						return;
 					}
 					b.setDisabled(true);
+					output.removeClass("mod-warning");
+					output.setText("Running setup…");
 					const result = await runSetup(
 						adapter.getFullPath(skill),
 						dir(),

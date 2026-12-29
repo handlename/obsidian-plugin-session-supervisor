@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
-sys.path[:0] = [str(TESTS), str(TESTS.parent / "scripts")]
+sys.path[:0] = [str(TESTS), str(TESTS / "python" / "scripts")]
 
 # The commands look for transcripts there: never in the user's own.
 os.environ["CLAUDE_CONFIG_DIR"] = str(TESTS / "no-claude-config")

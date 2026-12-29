@@ -1,5 +1,5 @@
 /**
- * Saved in data.json. state_tool.py attach reads `attachments` and `explainers` (PLUGIN_DATA) before `attachments`
+ * Saved in data.json. svctl attach reads `attachments` and `explainers` (PLUGIN_DATA) before `attachments`
  * of the supervisor's CLAUDE.md, so change both together.
  */
 export interface SupervisorSettings {
@@ -7,7 +7,7 @@ export interface SupervisorSettings {
 	attachments: Record<string, string>;
 	/** The vault folder of the explainer pages (.html, .md) workers write, by root. */
 	explainers: Record<string, string>;
-	/** The supervisor directory that the settings tab runs state_tool.py setup for. */
+	/** The supervisor directory that the settings tab runs setup for. */
 	supervisorDir: string;
 }
 
@@ -28,7 +28,7 @@ const loadFolders = (raw: unknown) => {
 	return folders;
 };
 
-/** The settings of data.json, with the entries state_tool.py would refuse left out. */
+/** The settings of data.json, with the entries svctl would refuse left out. */
 export function loadSettings(data: unknown): SupervisorSettings {
 	const d = data as Partial<Record<keyof SupervisorSettings, unknown>> | null;
 	return {
@@ -41,7 +41,7 @@ export function loadSettings(data: unknown): SupervisorSettings {
 	};
 }
 
-/** Whether value is a path relative to the vault without "..", as state_tool.py _vault_relative checks. */
+/** Whether value is a path relative to the vault without "..", as svctl _vault_relative checks. */
 export const isVaultRelative = (value: string) =>
 	value !== "" &&
 	!/^[/~]/.test(value) &&

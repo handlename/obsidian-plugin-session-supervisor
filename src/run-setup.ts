@@ -22,12 +22,6 @@ export function setupResult(
 ): SetupResult {
 	const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
 	if (!error) return { ok: true, output };
-	if (error.code === "ENOENT")
-		return {
-			ok: false,
-			output:
-				"python3 was not found on the PATH of your login shell. Add its directory to PATH in your login shell's profile (for example ~/.zprofile).",
-		};
 	return { ok: false, output: output || error.message };
 }
 
@@ -41,7 +35,7 @@ const childProcess = () =>
 
 /**
  * Runs file with args and the PATH of the user's login shell: an Obsidian started from the Dock has a minimal PATH,
- * which would miss python3, hc, and herdr-app, and would end up in `worker_path` of CLAUDE.md and in the sessions
+ * which would miss go, hc, and herdr-app, and would end up in `worker_path` of CLAUDE.md and in the sessions
  * sv.sh starts.
  */
 async function runWithLoginPath(
@@ -68,12 +62,15 @@ async function runWithLoginPath(
 	);
 }
 
-/** Runs `state_tool.py setup --dir <dir> --vault <vault>`. */
+/**
+ * Runs `setup.sh --dir <dir> --vault <vault>`. /bin/bash runs it, because extraction leaves no executable bit. The time
+ * covers its download of svctl (at most 4 minutes a try) and a build after it.
+ */
 export const runSetup = (script: string, dir: string, vault: string) =>
 	runWithLoginPath(
-		"python3",
-		[script, "setup", "--dir", dir, "--vault", vault],
-		60000,
+		"/bin/bash",
+		[script, "--dir", dir, "--vault", vault],
+		900000,
 	);
 
 export type SvCommand = "start" | "restart" | "stop" | "chat" | "advisor";
@@ -149,7 +146,9 @@ export async function runSv(
 
 /** The result of sv.sh, with a hint when it could not find hc or herdr-app. */
 export function svResult(result: SetupResult): SetupResult {
-	const missing = result.output.match(/\b(hc|herdr-app): command not found/);
+	const missing = result.output.match(
+		/No such file or directory: '(hc|herdr-app)'/,
+	);
 	if (result.ok || !missing) return result;
 	return {
 		ok: false,

@@ -19,8 +19,9 @@ func set(words string) map[string]bool {
 }
 
 var (
-	shells       = set("sh bash zsh")
-	stateTools   = set("state_tool.py svctl")
+	shells = set("sh bash zsh")
+	// setup.sh starts svctl setup, so the chat session may not run it either.
+	stateTools   = set("state_tool.py svctl setup.sh")
 	valueOptions = map[string][]string{
 		"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace"},
 		"jj":  {"-R", "--repository", "--at-op", "--at-operation", "--color", "--config", "--config-file"},
@@ -379,7 +380,7 @@ func hcViolation(sub string, args []string, role string, t Terminals) string {
 	case hcDeny[sub]:
 		return sub + " (the supervisor never types into, attaches to or manages terminals directly)"
 	case role == "chat" && !chatHCAllow[sub]:
-		return sub + " (the chat session only reads terminals; requests go to sv through state_tool chat-send)"
+		return sub + " (the chat session only reads terminals; requests go to sv through svctl chat-send)"
 	case sub == "run" && !hcRunHasLabel(args):
 		return "run without --label sv=... (start sessions only with the argv from launch-plan)"
 	case t.unknown && (sub == "kill" || sub == "rm" || sub == "send"):

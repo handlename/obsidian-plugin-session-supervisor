@@ -326,3 +326,39 @@ func TestCheckTemplate(t *testing.T) {
 		expect(t, code, c.want, "check-template", "--kind", "task", "--file", file)
 	}
 }
+
+// A new binary replaces the installed one only when its version and its guard work.
+func TestSetupInstallsOnlyAWorkingBinary(t *testing.T) {
+	root, dir := setupDir(t)
+	skill, _ := filepath.Abs("../../..")
+	installed, self := filepath.Join(dir, ".supervisor/svctl"), filepath.Join(root, "new")
+	saved := Self
+	Self = self
+	defer func() { Self = saved }()
+	script := func(version, guard string) string {
+		return "#!/bin/sh\nif [ \"$1\" = version ]; then echo " + version + "; exit; fi\n" + guard + "\n"
+	}
+	const works = `case $(/bin/cat) in *push*) exit 3;; esac`
+	for _, c := range []struct{ text, want string }{
+		{script(SourceHash, works), "created: " + installed},
+		{script(SourceHash, works), "exists: " + installed},
+		{script("other", works), `version printed "other"`},
+		{script(SourceHash, "exit 0"), "its guard ended with 0 instead of 2 for `git push`"},
+		{script(SourceHash, "exit 3"), "its guard ended with 2 instead of 0 for `git log`"},
+		{script(SourceHash, works+" # new"), "updated: " + installed},
+	} {
+		before, _ := os.ReadFile(installed)
+		os.WriteFile(self, []byte(c.text), 0o600)
+		code, out := cli(t, "setup", "--dir", dir, "--skill", skill)
+		after, _ := os.ReadFile(installed)
+		if !strings.Contains(out, c.want) {
+			t.Errorf("%s: got %d %s", c.want, code, out)
+		}
+		if changed := string(after) != string(before); (code != 0 && changed) || (code == 0 && string(after) != c.text) {
+			t.Errorf("%s: exit code %d, changed %v", c.want, code, changed)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".supervisor/.*")); len(left) != 0 {
+		t.Errorf("left behind: %q", left)
+	}
+}

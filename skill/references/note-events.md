@@ -27,7 +27,7 @@ The full text of SKILL.md 6.13 (Note events) and 6.14 (Chat requests). Section n
 
 A change that needs nothing (an answer, a new `### @agent`, or any other edit of `## アクション` alone, a paused note moved between user values, an edit of a task note's text) prints no event, except a checked `完了にする` (the `ua_done` event above) and a new `### @agent` on a running task (the `request` event above); answers and requests are read at the next `resume`, `reopen`, or `pickup`. A new subtask line prints no event either; it is read at those events or at the next verified `done` report (6.3 step 6, Subtasks).
 
-A note `state_tool` wrote whose stub has left the 20-stub window (it has an action, log, or artifact block id, or a `completed_at`, but no task, project, or stub links its uid) prints nothing, except when the user sets it to `backlog` / `agent`: then a `reopen` event with `former: true`, `live: false`, the unnumbered `### @agent` requests in `actions`, and `last_artifact_number`. Handle it as 6.7 (c) for a stub that is gone: a new T-id with the same `uid`, `note_seen` = the ack, `art_from` = `last_artifact_number` + 1 and `last_artifact_number` from the event (so the old rows stay out of the new task), and those requests as the request (`ua_adopt` each). When there is none, follow the `reopen` row above (`ua_add` an `ask answer` "Write the additional request").
+A note `svctl` wrote whose stub has left the 20-stub window (it has an action, log, or artifact block id, or a `completed_at`, but no task, project, or stub links its uid) prints nothing, except when the user sets it to `backlog` / `agent`: then a `reopen` event with `former: true`, `live: false`, the unnumbered `### @agent` requests in `actions`, and `last_artifact_number`. Handle it as 6.7 (c) for a stub that is gone: a new T-id with the same `uid`, `note_seen` = the ack, `art_from` = `last_artifact_number` + 1 and `last_artifact_number` from the event (so the old rows stay out of the new task), and those requests as the request (`ua_adopt` each). When there is none, follow the `reopen` row above (`ua_add` an `ask answer` "Write the additional request").
 
 `clear_invalid: true` on an event means the user fixed the values: remove `user_hold` in the same candidate. Quarantine answers, at `resume`: when the rows are back (the next scan reports `artifacts_edit`) the quarantine ends there; 「行を戻した」 with rows still missing gets the user action again with the current needs; 「削除」 records, in one candidate, `no_result` (`summary` 「成果物の記録をユーザーが削除(UA-NNNN)」) for each terminated worker that depended on the rows, acks the push decision as "no push" and the follow-ups, and removes `artifacts_quarantine`.
 
@@ -40,7 +40,7 @@ Only the user confirms that a task is complete. A member of a batch (6.16) whose
 1. On a `<hc from="... <name_prefix>sv-chat">chat: C-NNNN</hc>` signal, and in every reconciliation (6.4) and recovery (section 7), list the requests not answered yet, oldest first:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" chat-inbox --state "<dir>/state.json"
+   "<dir>/.supervisor/svctl" chat-inbox --state "<dir>/state.json"
    ```
 
    It prints `{"entries": [{id, at, text, context}], "warnings": [...]}` and writes nothing. Tell the user `warnings` once.
@@ -48,7 +48,7 @@ Only the user confirms that a task is complete. A member of a batch (6.16) whose
 3. Answer every entry once, in the turn that handled it, after its state-change set (or right away when nothing changes):
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" chat-reply --state "<dir>/state.json" --id C-NNNN --text "<answer>"
+   "<dir>/.supervisor/svctl" chat-reply --state "<dir>/state.json" --id C-NNNN --text "<answer>"
    ```
 
    The answer is what you would have told the user in this chat, in the user's language: what was done (task and worker ids, the chosen directory), why nothing was done ("Cannot resolve the target of this request: ..."), or the question you need answered. Ask questions there, never in `sv`: the user answers through `sv-chat`, which sends a new request naming the earlier id in its `context`. Use `--text-file` for a long answer (write the file under `<dir>/.supervisor/`). An entry stays in `chat-inbox` until answered; `chat-reply` refuses a second answer.

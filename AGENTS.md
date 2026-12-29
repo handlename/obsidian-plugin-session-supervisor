@@ -1,6 +1,6 @@
 # Session Supervisor
 
-An Obsidian plugin (`src/`, TypeScript, bundled to `main.js` by esbuild) that embeds the session-supervisor skill (`skill/`, Python and Markdown) and extracts it on the desktop. `skills/session-supervisor/SKILL.md` is a thin skill that points to the extracted one.
+An Obsidian plugin (`src/`, TypeScript, bundled to `main.js` by esbuild) that embeds the session-supervisor skill (`skill/`, Go and Markdown) and extracts it on the desktop. `skills/session-supervisor/SKILL.md` is a thin skill that points to the extracted one.
 
 ## Commands
 
@@ -11,13 +11,15 @@ An Obsidian plugin (`src/`, TypeScript, bundled to `main.js` by esbuild) that em
 ## Rules
 
 - Never commit `main.js`, `src/skill-files.gen.json`, `build/`, or `skill/svctl.json`; `scripts/embed-skill.mjs` and `scripts/build-svctl.mjs`, which the npm scripts run, generate the last three.
-- `src/moves.json` and `src/moves.ts` must agree with `skill/scripts/state_tool.py`. Both sides are tested against `skill/tests/fixtures`; regenerate the fixtures with `SV_REGEN_FIXTURES=1 python3 -m pytest skill/tests -q -k Fixture`.
-- `state_tool.py` uses only the Python standard library.
-- `skill/svctl` is the Go version of the skill's scripts (ADR 44); the Python version still runs. Make every change of `state_tool.py`, `sv.sh`, or `acp_in_dir.py` in both, with a test on each side, and compare them: `go build -tags compare -o <file> ./cmd/compare` in `skill/svctl`, then `python3 -m pytest skill/tests -q --svctl-compare <file>`.
+- `src/moves.json` and `src/moves.ts` must agree with `skill/svctl`. Both sides are tested against `skill/tests/fixtures`; regenerate the fixtures with `SV_REGEN_FIXTURES=1 python3 -m pytest skill/tests -q -k Fixture`.
+- `skill/svctl` is the tool of the skill (ADR 44). It uses only the Go standard library and what is vendored, so that `setup.sh` can build it without a network. Test a change in Go.
+- `skill/tests/python` is the former Python version. Nothing ships it; it stays for a comparison until it is removed (ADR 44). A difference that a change of `svctl` makes on purpose needs no change there. To compare: `go build -tags compare -o <file> ./cmd/compare` in `skill/svctl`, then `python3 -m pytest skill/tests -q --svctl-compare <file>`.
+- `skill/scripts/state_tool.py`, `skill/scripts/acp_in_dir.py`, and `skill/assets/sv.sh` only call `svctl`, for the hooks, sessions, and agents that name these paths. Keep them.
+- `skill/scripts/setup.sh` and `scripts/svctl-source.mjs` must leave out the same files of `skill/svctl` (a test compares their hashes).
 - Keep `skill/SKILL.md` within 60,000 characters (a test checks it). Put details in `skill/references/`.
 - Do not change the plugin `id` or a command ID.
 - The plugin also loads on mobile: load Node and Electron modules only on code paths of the desktop app.
-- The plugin makes no network requests. Register its listeners with the `register*` helpers, so that it unloads cleanly.
+- The plugin makes no network requests. Only `setup.sh` makes one, when the user or the supervisor runs it: it downloads `svctl` from the release of the plugin's own version and checks its SHA-256. Add no other request. Register its listeners with the `register*` helpers, so that it unloads cleanly.
 - tagpr makes versions, `CHANGELOG.md`, and releases; do not edit them by hand. When `minAppVersion` in `manifest.json` changes, add the version to `versions.json`.
 
 ## Decisions

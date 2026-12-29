@@ -31,8 +31,7 @@ var (
 	Now              = time.Now
 	Sleep            = time.Sleep
 	Run              = runCommand
-	// SkillDir is the folder of the installed skill that `setup` installs from; "" when unknown, as in svctl until `setup`
-	// is told it.
+	// SkillDir is the folder of the skill that `setup` installs from without --skill; only the tests and cmd/compare set it.
 	SkillDir string
 	// SourceHash is what `version` prints.
 	SourceHash = "unknown"

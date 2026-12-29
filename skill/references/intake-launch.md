@@ -16,7 +16,7 @@ The full text of SKILL.md 6.1 (Task intake), 6.2 (Launch), 6.2.1 (Worker model),
 1. Decide each target directory yourself and tell the user the chosen directory in one line; never ask them to confirm it. Get the expanded roots first (read-only):
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" prepare-dir --claude-md "<dir>/CLAUDE.md" --show
+   "<dir>/.supervisor/svctl" prepare-dir --claude-md "<dir>/CLAUDE.md" --show
    ```
 
    It prints `clone_root: <abs>` and `work_root: <abs>` (`(default)` when the key is missing). A task with `derived_from` first tries the `cwd` of the original task's workers (6.7, "Derived from an investigation"). Then take the first rule that applies:
@@ -30,8 +30,8 @@ The full text of SKILL.md 6.1 (Task intake), 6.2 (Launch), 6.2.1 (Worker model),
    Clone or create with `prepare-dir`, the only write outside `<dir>` (section 1). Run `--clone` with a Bash timeout of 360000 ms, longer than its internal 300 seconds, so that the script cleans up a failed clone itself. It prints `exists:` when the destination is already a clone of the same origin. On exit 1, report its `error:` lines and see Degraded modes.
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" prepare-dir --claude-md "<dir>/CLAUDE.md" --clone "https://github.com/org/repo-a"
-   python3 "<dir>/.supervisor/state_tool.py" prepare-dir --claude-md "<dir>/CLAUDE.md" --work "T-0007-release-notes"
+   "<dir>/.supervisor/svctl" prepare-dir --claude-md "<dir>/CLAUDE.md" --clone "https://github.com/org/repo-a"
+   "<dir>/.supervisor/svctl" prepare-dir --claude-md "<dir>/CLAUDE.md" --work "T-0007-release-notes"
    ```
 
 2. The request is in the note (the `依頼の原文` callout of `create` for a chat task; the user's own `## 概要` for a picked-up note). When a picked-up request names no directory you can resolve (rule 5), do not drop it and do not ask in this chat: in the same commit, add a task without workers (the note becomes in progress / user) and an `ask answer` user action asking where to work, then tell the user in one line that the question is in the note. Run step 1 again with the answer once the note is back to `agent`.
@@ -66,13 +66,13 @@ Start in any turn: the user's chat, a signal, or a `sv-watch` message. Start onl
 1. Non-git: check the directory first. It is busy when an occupying worker's `cwd` is the same directory, an ancestor, or a descendant. If it prints busy, do not start; the task derives as `waiting`.
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" check-cwd --state "<dir>/state.json" --cwd "<cwd>"
+   "<dir>/.supervisor/svctl" check-cwd --state "<dir>/state.json" --cwd "<cwd>"
    ```
 
 2. Git: create the worktree. `--base` is `source_branch` when SKILL.md or its references pass one (a queued task by the `base` of `serial-check` (6.15), the user named a branch, a push-only worker (6.3 step 7) with the pushed branch, or the remote default branch when its commit is only on origin, a follow-up worker (6.7) by its start table, a replacement worker (6.8) as 6.8 decides); otherwise the remote default branch (`origin/<name>`) from `observe` (6.0, purpose `base`, target the repository). `--branch` is `claude/<slug>-<6 random hex digits>`, with a slug from the task:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" prepare-worktree --claude-md "<dir>/CLAUDE.md" --repo "<repo root>" --branch "claude/t0003-uploader-retry-4f2a9c" --base "origin/main"
+   "<dir>/.supervisor/svctl" prepare-worktree --claude-md "<dir>/CLAUDE.md" --repo "<repo root>" --branch "claude/t0003-uploader-retry-4f2a9c" --base "origin/main"
    ```
 
    It prints `{status, path, repo, branch, base, head, mise_trusted, mise_untrusted}`. On exit 1, report its `error:` lines and do not start. It runs `mise trust` on each mise config file at the worktree root (for example a `.mise.local.toml` that a post-checkout hook copied from the main clone), because mise trusts per path and a worker cannot commit when a hook runs a tool through an untrusted config. A non-empty `mise_untrusted` (mise not on PATH, or `mise trust` failed) does not stop the start: mention its `warning:` lines in the task's log.
@@ -80,7 +80,7 @@ Start in any turn: the user's chat, a signal, or a `sv-watch` message. Start onl
 4. Build `prompt` and `background` from [worker-prompt.md](worker-prompt.md) (`{supervisor_terminal}` is `<name_prefix>sv`, `{worker.terminal}` is `<name_prefix><worker id>`, and `{manager.terminal}` is the manager's `terminal` in `digest`), join them into one prompt file `<dir>/.supervisor/prompt-<id>.md` (the `prompt`, a blank line, then the `background`), and start it. For a worker of a project task, fill the project, proposal, and redo fields as well. A worker of a task with `investigation` gets the `{investigation only: ...}` rules, except a push-only worker. A worker of a task with `derived_from` gets the `{derived from an investigation only: ...}` block. A worker with `interactive` gets the `{interactive only: ...}` parts. For a task whose note has a non-empty `## 完了条件`, read it with `note-show --uid <task uid>` while writing this brief (also for a follow-up, replacement, or push-only worker, and when you adapt an earlier prompt file) and copy its body under "Done when:"; `launch-plan` reads the note itself and refuses a prompt file that lacks any of its non-blank lines. In the same way, copy the bodies of `## 関連ノート` and `## 関連資料` of the task note into the related context block (`{task.related}`, with the paths of `related` of `note-show`), and of the project note into a manager's brief (`{project.related}`, 6.10): they are context the user gave, and `launch-plan` refuses a brief that lacks any of their non-blank lines.
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" launch-plan --state "<dir>/state.json" --claude-md "<dir>/CLAUDE.md" --worker w-0004 --prompt-file "<dir>/.supervisor/prompt-w-0004.md" --rules --run
+   "<dir>/.supervisor/svctl" launch-plan --state "<dir>/state.json" --claude-md "<dir>/CLAUDE.md" --worker w-0004 --prompt-file "<dir>/.supervisor/prompt-w-0004.md" --rules --run
    ```
 
    `--rules` adds the standing rules of every worker and the report format after the prompt (worker-prompt.md, Standing rules); a manager is started without it. `--run` runs the `hc run` argv itself and exits with its status, so the prompt never becomes Bash text for the guard to scan (without `--run` it only prints the argv, for inspection). For a worker it also creates the worker's figures folder `<dir>/.supervisor/figures/<worker id>/` and passes it with `claude --add-dir`, so the worker writes its figures there without a permission prompt (section 4, Figures). Never build or type `hc run` yourself. Exit 1 with `max_workers ... reached`: set the task's `next_action` to `start w-xxxx after a worker finishes` (state-change set) and start it in the reconciliation after the next termination (6.4, last paragraph).

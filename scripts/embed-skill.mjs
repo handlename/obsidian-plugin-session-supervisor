@@ -1,16 +1,27 @@
 // Generates src/skill-files.gen.json ({files: {path: text}, hash}) from skill/, which esbuild bundles into main.js.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { join, relative } from "node:path";
+import { sourcePaths } from "./svctl-source.mjs";
 
 const SKILL = "skill";
 const INCLUDE = [
 	"SKILL.md",
 	"references",
 	"scripts/acp_in_dir.py",
+	"scripts/setup.sh",
 	"scripts/state_tool.py",
 	"assets/chat-CLAUDE.md",
 	"assets/sv.sh",
+	...sourcePaths().map((p) => `svctl/${p}`),
+	// Written by build-svctl.mjs, which every build of the plugin runs first; `npm test` needs none.
+	...(existsSync(join(SKILL, "svctl.json")) ? ["svctl.json"] : []),
 ];
 
 function walk(path) {

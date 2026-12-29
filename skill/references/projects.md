@@ -9,14 +9,14 @@ The full text of SKILL.md 6.10 (Projects), 6.11 (Manager turn-end handling), and
 1. Take `P-NNNN` = `supervisor.last_project_number` + 1 and a short lowercase slug, and create the project directory:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" prepare-dir --claude-md "<dir>/CLAUDE.md" --project "P-0001-uploader-reliability"
+   "<dir>/.supervisor/svctl" prepare-dir --claude-md "<dir>/CLAUDE.md" --project "P-0001-uploader-reliability"
    ```
 
 2. In one candidate, raise `last_project_number` and add the project: `id`, `name`, `context_doc_url`, `dir`, `created_at`, `last_review_number: 0`, `user_actions: []`, and `manager` with `intended_state: queued`, `observed_state: none`, `runtime: "herdr"`, `handle` `p-NNNN` (lowercase, the form `hc` terminal names allow), `title` `P-NNNN <name>` (the project id and its name, e.g. `P-0001 Work MCP`), `previous_session_ids: []`, `replacements: 0`. Run the state-change set.
 3. In the same turn, start the manager like a worker (6.2 steps 3-5, without a worktree): in one candidate set `session_id` = a new uuid4, `model: opus`, `started_by: "sv"`, and `intended_state: running`, and run the state-change set; write `prompt` and `background` from [manager-prompt.md](manager-prompt.md) (with the `roster` output) into `<dir>/.supervisor/prompt-p-NNNN.md`; run `launch-plan --worker p-NNNN --run` (its `cwd` is the project `dir`); then record `observed_state` and `observed_at` from `hc get <name_prefix>p-NNNN --json`. Fill `{supervisor_terminal}` with `<name_prefix>sv` and `{manager.terminal}` with `<name_prefix>p-NNNN`; workers' terminals are in the roster. The roster for the brief (and for every Roster update) comes from:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" roster --state "<dir>/state.json" --project P-0001
+   "<dir>/.supervisor/svctl" roster --state "<dir>/state.json" --project P-0001
    ```
 
 **Project knowledge**: `## 知見` of the project note holds what the project's tasks taught that later tasks need: the user's decisions, conventions, constraints, pitfalls, and how a change is applied, one line per entry, not progress or results (those are in `## ログ` and `## 成果物`). The manager proposes entries in the `knowledge` of its `project-report` (an approved review or a finished task is the usual moment), and the supervisor writes them with `kn_set` (6.11 step 3), so the supervisor stays the only writer of notes. An entry is `- <text> ^sv-kn-<key>`: the manager returns the same `key` to replace an entry and an empty `text` to remove it. The user corrects an entry by editing its text (keeping the `^sv-kn-<key>`), removes it by deleting the line, and adds their own lines without a block id; the manager reads the section before proposing, so a correction is kept and a removed entry is not added again. The section reaches the manager in its brief (`{project.knowledge}` and the note path, [manager-prompt.md](manager-prompt.md)) and every later worker of the project in its brief ([worker-prompt.md](worker-prompt.md)), both read with `note-show` of the project note (`sections["知見"]`) at brief time.
@@ -37,14 +37,14 @@ Called from 6.4 (`handle_turn`) for a project's current manager; never for a ses
 2. Parse it:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" parse-project-report --file "<dir>/.supervisor/last-message.txt" --expect-project P-0001
+   "<dir>/.supervisor/svctl" parse-project-report --file "<dir>/.supervisor/last-message.txt" --expect-project P-0001
    ```
 
    On failure, record `manager.last_report = {message_ref, status: "unparsed", error, at}`. If the previous status was not `unparsed`, send the manager the Resubmit message once; if it was, summarize the message for the user in this turn's reply. Stop here.
 3. Call `hc get` for every worker named by a verdict in `reviews`, then map the report to actions, passing each worker whose `status.state` is `working`:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" plan-actions --state "<dir>/state.json" --project P-0001 --file "<dir>/.supervisor/last-message.txt" --running w-0009
+   "<dir>/.supervisor/svctl" plan-actions --state "<dir>/state.json" --project P-0001 --file "<dir>/.supervisor/last-message.txt" --running w-0009
    ```
 
    Carry out each action it prints:

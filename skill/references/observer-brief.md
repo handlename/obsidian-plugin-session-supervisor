@@ -1,14 +1,14 @@
 # Observer Brief
 
-The supervisor never types git / gh commands and never reads target files itself (SKILL.md 6.0). `state_tool.py observe` collects the fixed facts: every purpose below except `question`. A `question` goes to a subagent with the brief below. Both write their facts to a result file; the supervisor reads it and applies the rules of the calling procedure. A result holds facts, never verdicts.
+The supervisor never types git / gh commands and never reads target files itself (SKILL.md 6.0). `svctl observe` collects the fixed facts: every purpose below except `question`. A `question` goes to a subagent with the brief below. Both write their facts to a result file; the supervisor reads it and applies the rules of the calling procedure. A result holds facts, never verdicts.
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" observe --state "<dir>/state.json" --purpose verify-git --id w-0004 --target worktree=/abs/worktree --target branch=claude/fix-readme-1a2b3c --target base_branch=origin/main
+"<dir>/.supervisor/svctl" observe --state "<dir>/state.json" --purpose verify-git --id w-0004 --target worktree=/abs/worktree --target branch=claude/fix-readme-1a2b3c --target base_branch=origin/main
 ```
 
 Give each target field of the purpose as `--target <name>=<value>`; leave out a field that may be empty. `dirs`, `names`, and `files` are JSON arrays (`--target 'files=["/abs/dir/result.md"]'`), and every path is absolute. The command prints the result file, so it needs no second read.
 
-When the installed `state_tool.py` is older than this text and has no `observe`, do step 5 of the Capability check ([capability-check.md](capability-check.md)), which installs the new one. Never type the commands yourself instead.
+When the installed `svctl` is older than this text and has no `observe`, do step 5 of the Capability check ([capability-check.md](capability-check.md)), which installs the new one. Never type the commands yourself instead.
 
 ## Brief (`question`)
 

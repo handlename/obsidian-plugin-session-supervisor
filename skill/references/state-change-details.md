@@ -20,7 +20,7 @@ Write only what you verified; a worker's claim you did not check is labeled as t
 In every candidate that records a newly verified `pr` artifact (6.3 step 6, 6.3 step 7 "Verification", and 6.4 for an external archive or a missing worker that reappeared), run this once, after all Edits and right before step 3 of section 4:
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" follow-ups --state "<dir>/state.json" --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json"
+"<dir>/.supervisor/svctl" follow-ups --state "<dir>/state.json" --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json"
 ```
 
 With `--notes` the follow-up user actions are added to the ops file as `ua_add` ops (the file is rewritten with the user action ids and artifact numbers filled), and new `pr` rows are found in the notes with the ops applied.
@@ -37,7 +37,7 @@ With `--notes` the follow-up user actions are added to the ops file as `ua_add` 
 Figures: a worker may report images in `figures` (absolute paths in its figures folder `<dir>/.supervisor/figures/<worker id>/`, which `launch-plan` creates and passes with `--add-dir`, 6.2 step 4; [worker-prompt.md](worker-prompt.md)), with any status. When you record that report, copy them into the vault and embed them in the text you write for it, in the same candidate:
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" attach --state "<dir>/state.json" --uid "<task uid>" --worker w-0004 --file "<dir>/.supervisor/figures/w-0004/flow.svg"
+"<dir>/.supervisor/svctl" attach --state "<dir>/state.json" --uid "<task uid>" --worker w-0004 --file "<dir>/.supervisor/figures/w-0004/flow.svg"
 ```
 
 - Workers are told to report only SVG converted from text (Mermaid, Graphviz, D2, ...; [worker-prompt.md](worker-prompt.md)) to keep the vault small; `attach` still accepts the other formats, so a worker's raster image is not refused, but tell that worker to send SVG next time.

@@ -210,7 +210,7 @@ func templateErrors(text, kind string) []string {
 		errs = append(errs, "the body must have a '## 概要' section")
 	}
 	if kind == "project" && !strings.Contains(body, projectTasksSection()) {
-		errs = append(errs, "a project template must have the '## タスク' kanban of its tasks exactly as in the notes state_tool creates")
+		errs = append(errs, "a project template must have the '## タスク' kanban of its tasks exactly as in the notes svctl creates")
 	}
 	// Notes made from the template and by commit keep their sections in the same order.
 	var want, found []string

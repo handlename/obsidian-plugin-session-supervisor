@@ -348,7 +348,7 @@ def test_comparison_of_a_copy(request, tmp_path):
     (env.dir / "CLAUDE.md").write_text("## Locations\n", encoding="utf-8")
     (tmp_path / "tmp").mkdir()
     before = svctl_compare.snapshot([env.dir])
-    done = subprocess.run([sys.executable, str(SCRIPT.parent.parent / "tests" / "compare_state_copy.py"), "--dir", str(env.dir),
+    done = subprocess.run([sys.executable, str(SCRIPT.parent.parent.parent / "compare_state_copy.py"), "--dir", str(env.dir),
                            "--svctl-compare", port.binary], capture_output=True, text=True, env=dict(os.environ, TMPDIR=str(tmp_path / "tmp")))
     assert done.returncode == 0, done.stdout + done.stderr
     assert "different: 0" in done.stdout and "refused" in done.stdout

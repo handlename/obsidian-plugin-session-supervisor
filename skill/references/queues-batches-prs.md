@@ -10,7 +10,7 @@ Tasks that change the same small code base in many places conflict when their wo
 2. **Start**: before starting a worker of a task with `after`, run
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" serial-check --state "<dir>/state.json" --task T-0184 --cwd "<repo root of the worker>"
+   "<dir>/.supervisor/svctl" serial-check --state "<dir>/state.json" --task T-0184 --cwd "<repo root of the worker>"
    ```
 
    It prints `{task, ready, waiting_for, base}`. With `ready: false`, do not start it (`launch-plan` refuses it too); the task stays `waiting` for `waiting_for`. With `ready: true`, start it with 6.2: a git worker gets `source_branch` = `base` when it is not null (the branch of the nearest finished predecessor in that repository, so the work builds on the previous result), and the remote default branch otherwise; its `base_branch` is that `--base`, so `commit_count` counts only its own commits. Tell the worker in its brief that the worktree starts at the result of T-xxxx ([worker-prompt.md](worker-prompt.md)).
@@ -58,7 +58,7 @@ Every `pr` row of a live task's `## 成果物` shows its PR's status (Draft / Op
 2. **Record**: for a `pr-status:` message, copy the state to a candidate and run, with the message as it came:
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" pr-status --state "<dir>/state.json" --notes "<dir>/state.next.notes.json" "<the pr-status: line>"
+   "<dir>/.supervisor/svctl" pr-status --state "<dir>/state.json" --notes "<dir>/state.next.notes.json" "<the pr-status: line>"
    ```
 
    It appends to the ops file the `art_set` of the PR's row (`fields.status`, shown after the link, and `fields.title`, shown in the link after `org/repo#N`), a `summary` naming every PR of the task with its status, and, when every PR of the task that is not merged or closed is ready, the user action `auto=pr_ready` 「PR がマージ可能です: <labels>」 (once); when that no longer holds it acks it instead. Then commit (section 4). A message whose task is no longer live, or whose url is no row of the task, exits 1: drop it. The open `pr_ready` action makes the task `needs_user`, also while a worker runs; it is resolved only by a later `pr-status`, never by hand.

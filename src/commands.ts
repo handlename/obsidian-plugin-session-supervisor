@@ -72,7 +72,7 @@ const REASON_SECTIONS: Record<string, string> = {
 };
 
 /**
- * Changes status/assignee of the active supervised note to a value notes-scan classifies (state_tool.py user_transition).
+ * Changes status/assignee of the active supervised note to a value notes-scan classifies (svctl user_transition).
  * A move to archived or pending first asks a reason, starting from the one the note has, and writes it into
  * `## 取り消し理由` or `## 保留理由`; a move to waiting asks what the task waits for and writes it into `waiting_for`.
  * Dismissing the dialog changes nothing, and neither does a note that changed under it so that the chosen move no
