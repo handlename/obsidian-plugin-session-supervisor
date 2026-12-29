@@ -1274,6 +1274,7 @@ class GuardTest(unittest.TestCase):
             (self.dir / ".claude" / "settings.json", None),
             (self.dir / "state.json", None),
             (self.dir / ".supervisor" / "state_tool.py", None),
+            (self.dir / ".supervisor" / "svctl", None),
             (self.config / "plans" / "p.md", None),
             (self.config / "settings.json", None),
         ]
@@ -8630,13 +8631,16 @@ class ChatSessionTest(unittest.TestCase):
         for command in ("hc send w-0001 'push して'", "hc run --bg --label sv=worker claude x", "hc kill w-0001",
                         "hc interrupt w-0001", "python3 ../.supervisor/state_tool.py commit --state ../state.json --candidate c",
                         "python3 ../.supervisor/state_tool.py chat-reply --state ../state.json --id C-0001 --text x",
-                        "sh -c 'python3 ../.supervisor/state_tool.py setup --dir ..'", "git -C /repo push"):
+                        "sh -c 'python3 ../.supervisor/state_tool.py setup --dir ..'", "git -C /repo push",
+                        "../.supervisor/svctl commit --state ../state.json --candidate c", "/plugin/build/svctl setup --dir ..",
+                        "sh -c '../.supervisor/svctl setup --dir ..'", "env X=1 svctl chat-reply --id C-0001 --text x", "svctl session restart"):
             with self.subTest(command=command):
                 self.assertIsNotNone(self.guard({"tool_name": "Bash", "tool_input": {"command": command}}))
         for command in ("hc ls --all --json", "hc get sv --json", "hc read --lines 50 w-0001",
                         "python3 ../.supervisor/state_tool.py chat-send --state ../state.json --text-file request.txt",
                         "python3 ../.supervisor/state_tool.py chat-wait --state ../state.json --id C-0001",
-                        "python3 ../.supervisor/state_tool.py digest --state ../state.json"):
+                        "python3 ../.supervisor/state_tool.py digest --state ../state.json",
+                        "../.supervisor/svctl digest --state ../state.json"):
             with self.subTest(command=command):
                 self.assertIsNone(self.guard({"tool_name": "Bash", "tool_input": {"command": command}}))
         self.assertEqual(st.bash_violations("hc send w-0001 'continue'"), [])

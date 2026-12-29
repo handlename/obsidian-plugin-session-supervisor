@@ -21,16 +21,35 @@ jobs:
             - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
               with:
                   python-version: "3.x"
+            - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+              with:
+                  go-version-file: skill/svctl/go.mod
+                  cache: false
             - run: npm ci
             - run: npm run lint
             - run: npm test
             - run: npm run build
+            # As for pytest below, temp dirs must lie outside /tmp.
+            - name: Check svctl
+              working-directory: skill/svctl
+              env:
+                  TMPDIR: ${{ runner.temp }}
+              run: |
+                  test -z "$(gofmt -l . | tee /dev/stderr)"
+                  go vet ./...
+                  go vet -tags guardcrash .
+                  go test ./...
+                  for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
+                      GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -o /dev/null .
+                  done
+                  go build -o "$RUNNER_TEMP/svctl-compare" ./cmd/compare
             - run: python3 -m pip install pytest
             # The guard always allows writes under /tmp, so the guard tests need temp dirs elsewhere (macOS's default).
+            # --svctl-compare also runs the ported functions in Go and fails on a different result (ADR 44).
             - name: Run pytest
               env:
                   TMPDIR: ${{ runner.temp }}
-              run: python3 -m pytest skill/tests -q
+              run: python3 -m pytest skill/tests -q --svctl-compare "$RUNNER_TEMP/svctl-compare"
             - name: Regenerated fixtures match the committed ones
               env:
                   TMPDIR: ${{ runner.temp }}

@@ -5,10 +5,11 @@
 	"main": "main.js",
 	"type": "module",
 	"scripts": {
-		"predev": "node scripts/embed-skill.mjs",
+		"predev": "npm run build:svctl && node scripts/embed-skill.mjs",
 		"dev": "node esbuild.config.mjs",
-		"prebuild": "node scripts/embed-skill.mjs",
+		"prebuild": "npm run build:svctl && node scripts/embed-skill.mjs",
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+		"build:svctl": "node scripts/build-svctl.mjs",
 		"lint": "biome check .",
 		"pretest": "node scripts/embed-skill.mjs",
 		"test": "vitest run"

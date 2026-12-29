@@ -1,0 +1,1184 @@
+[
+ {
+  "command": "git commit -m x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git commit (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git -C /repo push origin b",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "cd /repo && git push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "FOO=1 git add .",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git add (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "/usr/bin/git reset --hard",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git reset (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "echo a#b; git push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git status\ngit push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git status &&\n git push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git status;\ngit push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git status\n\ngit push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git -C /repo \\\n push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "echo ok\ngit push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git worktree add ../w",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git worktree add (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git tag v1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git tag (creates or deletes a tag). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git branch -D b",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git branch (creates, renames or deletes a branch). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git symbolic-ref -d HEAD",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git symbolic-ref (changes a ref). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git symbolic-ref HEAD refs/heads/x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git symbolic-ref (changes a ref). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git config set user.name x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git config (writes configuration). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git config --unset user.name",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git config (writes configuration). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git config user.name x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git config (writes configuration). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git diff --output=/tmp/x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git diff --output (writes a file). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git log --output /tmp/x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git log --output (writes a file). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git reflog expire --all",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git reflog expire (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git fetch",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git fetch (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "jj commit -m x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: jj commit (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "jj describe -m x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: jj describe (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "jj -R ~/supervisor git push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: jj git (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh pr create --title t --body b",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh pr create (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh pr merge 1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh pr merge (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh issue create",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh issue create (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api -X POST repos/o/r/issues",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api -X POST (non-GET request). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api repos/o/r/issues -f title=x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api (fields without -X GET make gh send POST). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "bash -c 'git push'",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "bash -lc 'git push'",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "sh -ec 'git commit -m x'",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git commit (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "echo $(git push)",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "echo \"$(git push)\"",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: command substitution (split the command; command substitution around git/jj/gh/hc is not inspected). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "echo `git commit`",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: command substitution (split the command; command substitution around git/jj/gh/hc is not inspected). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "echo \"unbalanced git push",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: unparsable command (could not parse; quote the command correctly or split it). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git tag -d v1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git tag (creates or deletes a tag). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git tag -a v1 --contains x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git tag (creates or deletes a tag). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git branch --format=x newb",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git branch (creates, renames or deletes a branch). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git branch --format x newb",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git branch (creates, renames or deletes a branch). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "jj ci -m x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: jj ci (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "jj b set main",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: jj b set (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "jj operation restore x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: jj operation restore (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh pr -R o/r merge 5",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh pr merge (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh pr --repo o/r merge 5",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh pr merge (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh pr --repo=o/r merge 5",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh pr merge (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh pr new",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh pr new (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh issue -R o/r comment 1 --body x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh issue comment (mutating command). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api -XDELETE repos/o/r/issues/1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api -X DELETE (non-GET request). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api -X=DELETE repos/o/r/issues/1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api -X DELETE (non-GET request). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api -iXDELETE repos/o/r/issues/1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api -X DELETE (non-GET request). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api -iX DELETE repos/o/r/issues/1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api -X DELETE (non-GET request). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api --method=DELETE repos/o/r/issues/1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api -X DELETE (non-GET request). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api -X GET -X DELETE repos/o/r/issues/1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api -X DELETE (non-GET request). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api repos/o/r/issues -ftitle=x",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api (fields without -X GET make gh send POST). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "gh api repos/o/r/issues -Fn=1",
+  "role": "",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: gh api (fields without -X GET make gh send POST). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "git -C /repo status --porcelain",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git status\ngit log -1",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git -C /repo \\\n status --porcelain",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git rev-parse @{u}",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git log --format=%H -1",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git diff --output-indicator-new=+ HEAD",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git rev-list --count main..HEAD",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git ls-remote origin refs/heads/b",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git remote -v 2>&1",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git remote get-url origin",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git branch --list b",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git stash show",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git config get user.email",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git config user.email",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git config --get user.email",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git log --grep=push",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "gh pr view 1 --json state | grep MERGED",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "gh api repos/o/r/pulls/1",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "gh api -X GET search/issues -f q=x",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "jj st",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "jj -R ~/supervisor log",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "echo \"git push\"",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git ci -m x",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "echo \"unbalanced",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git tag",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git tag -l 'v*'",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git tag --contains abc",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git branch --format '%(refname)'",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git branch --sort committerdate --format '%(refname)' --list 'a*'",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "jj b list",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "jj operation log",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "gh pr -R o/r view 5",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "gh pr --repo o/r list",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "gh api --method=GET search/issues -f q=x",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "gh api -XGET search/issues -fq=x",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "gh api -i repos/o/r/pulls/1",
+  "role": "",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "python3 ../.supervisor/state_tool.py commit --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: state_tool.py commit (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "python3 ../.supervisor/state_tool.py chat-reply --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: state_tool.py chat-reply (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "python3 ../.supervisor/state_tool.py setup --dir ..",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: state_tool.py setup (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "python3 ../.supervisor/state_tool.py session restart",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: state_tool.py session (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "python3 ../.supervisor/state_tool.py acp . sh",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: state_tool.py acp (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "python3 ../.supervisor/state_tool.py chat-send --text-file request.txt",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "python3 ../.supervisor/state_tool.py chat-wait --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "python3 ../.supervisor/state_tool.py digest --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "python3 ../.supervisor/state_tool.py ",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: state_tool.py  (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "../.supervisor/svctl commit --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl commit (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "../.supervisor/svctl chat-reply --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl chat-reply (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "../.supervisor/svctl setup --dir ..",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl setup (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "../.supervisor/svctl session restart",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl session (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "../.supervisor/svctl acp . sh",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl acp (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "../.supervisor/svctl chat-send --text-file request.txt",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "../.supervisor/svctl chat-wait --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "../.supervisor/svctl digest --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "../.supervisor/svctl ",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl  (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "/p/build/svctl commit --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl commit (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "/p/build/svctl chat-reply --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl chat-reply (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "/p/build/svctl setup --dir ..",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl setup (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "/p/build/svctl session restart",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl session (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "/p/build/svctl acp . sh",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl acp (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "/p/build/svctl chat-send --text-file request.txt",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "/p/build/svctl chat-wait --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "/p/build/svctl digest --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "/p/build/svctl ",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl  (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "svctl commit --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl commit (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "svctl chat-reply --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl chat-reply (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "svctl setup --dir ..",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl setup (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "svctl session restart",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl session (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "svctl acp . sh",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl acp (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "svctl chat-send --text-file request.txt",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "svctl chat-wait --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "svctl digest --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "svctl ",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl  (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "env X=1 svctl commit --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl commit (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "env X=1 svctl chat-reply --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl chat-reply (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "env X=1 svctl setup --dir ..",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl setup (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "env X=1 svctl session restart",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl session (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "env X=1 svctl acp . sh",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl acp (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "env X=1 svctl chat-send --text-file request.txt",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "env X=1 svctl chat-wait --id C-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "env X=1 svctl digest --state ../state.json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "env X=1 svctl ",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl  (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "sh -c '../.supervisor/svctl setup --dir ..'",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl setup (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "bash -lc \"env A=1 /p/build/svctl commit\"",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl commit (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "sh -c 'svctl digest'",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "cd .. && .supervisor/svctl commit",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: svctl commit (the chat session runs only chat-send, chat-wait, digest, note-show, version). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "hc send w-0001 x",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: hc send (the chat session only reads terminals; requests go to sv through state_tool chat-send). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "hc run --bg --label sv=worker claude x",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: hc run (the chat session only reads terminals; requests go to sv through state_tool chat-send). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "hc kill w-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: hc kill (the chat session only reads terminals; requests go to sv through state_tool chat-send). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "hc interrupt w-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: hc interrupt (the chat session only reads terminals; requests go to sv through state_tool chat-send). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "hc ls --all --json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "hc get sv --json",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "hc read --lines 50 w-0001",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "git -C /repo push",
+  "role": "chat",
+  "name_prefix": "",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send."
+ },
+ {
+  "command": "git status",
+  "role": "chat",
+  "name_prefix": "",
+  "message": ""
+ },
+ {
+  "command": "hc send work-sv 'report: p-0001'",
+  "role": "manager",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "hc kill work-w-0001",
+  "role": "manager",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc kill work-w-0001 (only terminals named w-NNNN, p-NNNN or sv-watch). The project manager only reads: answer or forward through send_message, or return a plan in your project-report."
+ },
+ {
+  "command": "git push",
+  "role": "manager",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: git push (mutating command). The project manager only reads: answer or forward through send_message, or return a plan in your project-report."
+ },
+ {
+  "command": "svctl commit",
+  "role": "manager",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "jj new",
+  "role": "manager",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: jj new (mutating command). The project manager only reads: answer or forward through send_message, or return a plan in your project-report."
+ },
+ {
+  "command": "hc send work-w-0001 'continue'",
+  "role": "",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "hc kill work-w-0001",
+  "role": "",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "hc rm work-p-0002",
+  "role": "",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "hc kill work-sv-watch",
+  "role": "",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "hc send t12 'x'",
+  "role": "",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "hc send work-sv 'x'",
+  "role": "",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "bash -c 'hc send work-p-0001 x'",
+  "role": "",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "hc get w-0001 --json",
+  "role": "",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "hc send w-0001 'x'",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc send w-0001 (only this supervisor's terminals work-sv, work-sv-watch, work-sv-chat, work-w-NNNN, work-p-NNNN, or an address tN). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc kill w-0001",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc kill w-0001 (only terminals named work-w-NNNN, work-p-NNNN or work-sv-watch). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc send other-sv 'x'",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc send other-sv (only this supervisor's terminals work-sv, work-sv-watch, work-sv-chat, work-w-NNNN, work-p-NNNN, or an address tN). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc send sv 'x'",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc send sv (only this supervisor's terminals work-sv, work-sv-watch, work-sv-chat, work-w-NNNN, work-p-NNNN, or an address tN). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc rm p-0002",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc rm p-0002 (only terminals named work-w-NNNN, work-p-NNNN or work-sv-watch). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc rm work-m-p-0002",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc rm work-m-p-0002 (only terminals named work-w-NNNN, work-p-NNNN or work-sv-watch). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc kill t12",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc kill t12 (only terminals named work-w-NNNN, work-p-NNNN or work-sv-watch). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc kill work-sv",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc kill work-sv (only terminals named work-w-NNNN, work-p-NNNN or work-sv-watch). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc send work-w-0001x 'x'",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc send work-w-0001x (only this supervisor's terminals work-sv, work-sv-watch, work-sv-chat, work-w-NNNN, work-p-NNNN, or an address tN). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "sh -c 'hc send w-0001 x'",
+  "role": "",
+  "name_prefix": "work-",
+  "message": "[session-supervisor guard] blocked: hc send w-0001 (only this supervisor's terminals work-sv, work-sv-watch, work-sv-chat, work-w-NNNN, work-p-NNNN, or an address tN). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc ls --all",
+  "role": "",
+  "name_prefix": "work-",
+  "message": ""
+ },
+ {
+  "command": "hc send work-w-0001 'continue'",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc send (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc kill work-w-0001",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc kill (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc rm work-p-0002",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc rm (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc kill work-sv-watch",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc kill (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc send t12 'x'",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc send (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc send work-sv 'x'",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc send (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "bash -c 'hc send work-p-0001 x'",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc send (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc get w-0001 --json",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": ""
+ },
+ {
+  "command": "hc send w-0001 'x'",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc send (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc kill w-0001",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc kill (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc send other-sv 'x'",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc send (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc send sv 'x'",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc send (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc rm p-0002",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc rm (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc rm work-m-p-0002",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc rm (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc kill t12",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc kill (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc kill work-sv",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc kill (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc send work-w-0001x 'x'",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc send (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "sh -c 'hc send w-0001 x'",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": "[session-supervisor guard] blocked: hc send (the ## Locations of CLAUDE.md is unreadable, so its name_prefix is unknown; fix it first). The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe."
+ },
+ {
+  "command": "hc ls --all",
+  "role": "",
+  "name_prefix": "Bad",
+  "message": ""
+ }
+]

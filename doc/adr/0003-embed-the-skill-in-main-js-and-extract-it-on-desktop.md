@@ -6,6 +6,8 @@ Date: 2026-11-21
 
 Accepted
 
+Amended by [44. Rewrite the scripts of the skill in Go as one command](0044-rewrite-the-scripts-of-the-skill-in-go-as-one-command.md)
+
 ## Context
 
 BRAT and Obsidian Sync distribute only main.js, manifest.json, and styles.css, so the skill files need another way to reach each desktop.
