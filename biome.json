@@ -7,7 +7,8 @@
 			"scripts/*.mjs",
 			"*.mjs",
 			"*.json",
-			"!src/skill-files.gen.json"
+			"!src/skill-files.gen.json",
+			"!skill/svctl.json"
 		]
 	},
 	"linter": {

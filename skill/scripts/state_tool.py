@@ -245,7 +245,7 @@ PROJECT_NAME_RE = re.compile(r"^P-\d{4,}-[a-z0-9-]{1,40}$")
 GUARD_MATCHER = "Edit|MultiEdit|Write|NotebookEdit|Bash"
 GUARD_INPUT_KEYS = {"Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path", "Bash": "command"}
 CORE_RULES = ".supervisor/core-rules.md"
-GUARD_PROTECTED = (".claude", "state.json", ".supervisor/state_tool.py", CORE_RULES, "sv.sh")
+GUARD_PROTECTED = (".claude", "state.json", ".supervisor/state_tool.py", ".supervisor/svctl", CORE_RULES, "sv.sh")
 GUARD_SEPARATOR_CHARS = frozenset(";&|()\n")
 GUARD_SHELLS = ("sh", "bash", "zsh")
 GUARD_WORD_RE = re.compile(r"(?<![\w./-])(git|jj|gh|hc)(?![\w.-])")
@@ -258,6 +258,8 @@ HC_SEND_NAMES = r"sv|sv-watch|sv-chat|w-\d+|p-\d+"
 MANAGED_NAME_RE = re.compile(f"^(?:{HC_SEND_NAMES})$")
 # The chat session (role chat) only reads hc and state; its requests reach sv through state_tool chat-send.
 CHAT_HC_ALLOW = frozenset({"ls", "get", "read", "events", "wait"})
+# The names this tool runs under: svctl is its Go version (ADR 44).
+STATE_TOOLS = ("state_tool.py", "svctl")
 CHAT_TOOL_ALLOW = frozenset({"chat-send", "chat-wait", "digest", "note-show", "version"})
 CHAT_DIR = "chat"
 CHAT_INBOX = ".supervisor/chat"
@@ -571,10 +573,10 @@ def _split_subcommand(tool, args):
 def _tool_violations(words, role=None, prefix=None):
     for i, tok in enumerate(words):
         tool = os.path.basename(tok)
-        if role == "chat" and tool == "state_tool.py":
+        if role == "chat" and tool in STATE_TOOLS:
             sub = words[i + 1] if i + 1 < len(words) else None
             if sub not in CHAT_TOOL_ALLOW:
-                return [f"state_tool.py {sub or ''} (the chat session runs only {', '.join(sorted(CHAT_TOOL_ALLOW))})"]
+                return [f"{tool} {sub or ''} (the chat session runs only {', '.join(sorted(CHAT_TOOL_ALLOW))})"]
         if tool in GUARD_CHECKS:
             sub, args = _split_subcommand(tool, words[i + 1:])
             check = GUARD_CHECKS[tool]

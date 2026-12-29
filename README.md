@@ -84,7 +84,7 @@ Caveats:
 
 ## Development
 
-To use a checkout directly, link it as the plugin folder and build it; reload the plugin after each build:
+To use a checkout directly, link it as the plugin folder and build it; reload the plugin after each build. Building needs Node.js and [Go](https://go.dev/dl/) (the version in [skill/svctl/go.mod](skill/svctl/go.mod) or later):
 
 ```bash
 ln -s "$PWD" <vault>/.obsidian/plugins/session-supervisor
@@ -98,6 +98,9 @@ npm ci
 npm run build
 npm test
 python3 -m pytest skill/tests -q
+(cd skill/svctl && go test ./...)
 ```
+
+`npm run build` also builds `build/svctl`, the Go version of the skill's scripts, for your machine. It is in progress ([ADR 44](doc/adr/0044-rewrite-the-scripts-of-the-skill-in-go-as-one-command.md)): the supervisor still runs the Python version.
 
 The skill itself is documented in [skill/README.md](skill/README.md). Domain terminology is defined in [doc/GLOSSARY.md](doc/GLOSSARY.md), and architectural decisions are recorded in [doc/adr](doc/adr).
