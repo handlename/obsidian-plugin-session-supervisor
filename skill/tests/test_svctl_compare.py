@@ -17,7 +17,6 @@ from svctl_compare import PORTED
 from test_state_tool import BASH_ALLOW, BASH_BLOCK, FIXTURES, check_fixture
 
 SVCTL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "svctl")
-UTF8 = "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8"
 COMMANDS = 20000
 PATHS = 750  # for each of the tested `## Locations`
 # The parts of a generated command: tools, everything the guard's tables name, shell syntax, and what tends to break a tokenizer.
@@ -206,7 +205,8 @@ def test_calls_of_the_tests_are_compared(request, tmp_path):
 
 
 def test_guard_as_a_command(go, tmp_path):
-    """What the hook runs: raw bytes on stdin, the locale, and the exit code."""
+    """What the hook runs: raw bytes on stdin and the exit code. How Python reads bytes that are not UTF-8 depends on
+    the locale: it replaces them in C and C.UTF-8, and fails in others, such as en_US.UTF-8."""
     svctl = tmp_path / "svctl"
     subprocess.run(["go", "build", "-o", svctl, "."], cwd=SVCTL, check=True)
     push = b'{"tool_name":"Bash","tool_input":{"command":"git push"%s}%s}'
@@ -217,14 +217,14 @@ def test_guard_as_a_command(go, tmp_path):
               b'{"tool_name":"Bash","tool_input":{"command":"git push; echo ' + b"hc " * 2000 + b'"}}',
               *(write % v for v in (b"null", b'""', b"0", b"false", b"[]", b"{}", b"5", b'"/tmp"'))]
     # Python cannot read these payloads and lets the call through; Go judges it.
-    stricter = {"C": set(), "UTF-8": {inputs[1]}}
-    for locale in stricter:
-        stricter[locale].add(write % b"5")
-        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LC_ALL": "C" if locale == "C" else UTF8}
+    stricter = {"surrogateescape": set(), "strict": {inputs[1]}}
+    for errors in stricter:
+        stricter[errors].add(write % b"5")
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PYTHONIOENCODING": f"utf-8:{errors}"}
         for data in inputs:
             codes = [subprocess.run([*command, "guard", "--dir", str(tmp_path)], input=data, capture_output=True, env=env).returncode
                      for command in ([sys.executable, st.__file__], [str(svctl)])]
-            assert codes == ([0, 3] if data in stricter[locale] else [codes[0]] * 2), (locale, data[:200])
+            assert codes == ([0, 3] if data in stricter[errors] else [codes[0]] * 2), (errors, data[:200])
             go.calls["guard command"] += 1
 
 

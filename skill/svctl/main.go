@@ -73,7 +73,7 @@ func runGuard(argv []string) (code int) {
 	if err != nil {
 		return warn(err)
 	}
-	// Bytes that are not UTF-8 must not let a call through. Python replaces them too, except in a UTF-8 locale.
+	// Bytes that are not UTF-8 must not let a call through. Python replaces them too, except in locales such as en_US.UTF-8.
 	payload, err := py.Decode(strings.ToValidUTF8(string(input), "\uFFFD"))
 	if err != nil {
 		return warn(err)
