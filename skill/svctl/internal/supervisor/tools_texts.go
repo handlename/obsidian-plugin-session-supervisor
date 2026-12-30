@@ -10,15 +10,15 @@ var claudeMD = backticks.Replace(`# Session supervisor directory
 
 This directory belongs to the session-supervisor skill. It is not a project.
 
-- Use the session-supervisor skill first, and read the state with ‵python3 .supervisor/state_tool.py digest --state state.json‵.
-- Write ‵state.json‵ only through ‵python3 .supervisor/state_tool.py commit‵.
+- Use the session-supervisor skill first, and read the state with ‵.supervisor/svctl digest --state state.json‵.
+- Write ‵state.json‵ only through ‵.supervisor/svctl commit‵.
 - ‵supervisor.termination_consent‵ in ‵state.json‵ is the user's explicit consent that terminating requires. It covers only workers and managers with ‵runtime: "herdr"‵ in ‵state.json‵.
-- The supervisor runs in the Herdr terminal ‵sv‵, with ‵sv-watch‵ (‵state_tool.py watch-vault‵) beside it. It starts sessions only with ‵state_tool.py launch-plan --run‵, and never deletes branches.
-- The supervisor only operates sessions, changes state through commit, and talks to the user. Workers edit, commit, push, and open PRs; ‵state_tool.py observe‵ collects fixed read-only facts and an observer subagent investigates questions; both write under .supervisor/observations/.
-- A PreToolUse hook (state_tool.py guard) blocks edits outside this directory and mutating git / jj / gh commands. The allowed exceptions are ‵state_tool.py prepare-dir‵, ‵prepare-worktree‵, and ‵remove-worktree‵, which write only under the ‵## Locations‵ roots. To disable it, remove its entry from .claude/settings.json by hand; the supervisor asks before restoring a missing entry.
-- The Obsidian vault (‵vault‵ in ‵## Locations‵, default ‵vault/‵) has one note per task and project, tagged ‵supervised‵: the note holds the meaning (title, ‵## 概要‵, status, assignee, ‵## アクション‵, ‵## 成果物‵). Only ‵python3 .supervisor/state_tool.py commit --notes <ops.json>‵ writes it (the guard blocks edits); read changes with ‵notes-scan‵ and a note with ‵note-show‵. The ‵dashboard‵ note (default ‵vault/Supervisor.md‵) is the kanban: moving a card changes the note's status. Delegate a task by setting a note tagged ‵supervised‵ to ‵backlog‵ / ‵agent‵.
-- ‵## Follow-ups‵ (optional) turns each newly verified PR into a user action such as "Review org/repo#42". Format: references/follow-ups-format.md in the session-supervisor skill. Check it with ‵python3 .supervisor/state_tool.py validate-follow-ups --claude-md CLAUDE.md‵.
-- ‵## Merge-ready‵ (optional) sets, per repository, when a task's PR counts as ready to merge (its ‵## 成果物‵ row shows the PR status, and a task whose PRs are all ready waits for the user). Format: references/follow-ups-format.md in the session-supervisor skill. Check it with ‵python3 .supervisor/state_tool.py validate-merge-ready --claude-md CLAUDE.md‵.
+- The supervisor runs in the Herdr terminal ‵sv‵, with ‵sv-watch‵ (‵svctl watch-vault‵) beside it. It starts sessions only with ‵svctl launch-plan --run‵, and never deletes branches.
+- The supervisor only operates sessions, changes state through commit, and talks to the user. Workers edit, commit, push, and open PRs; ‵svctl observe‵ collects fixed read-only facts and an observer subagent investigates questions; both write under .supervisor/observations/.
+- A PreToolUse hook (svctl guard) blocks edits outside this directory and mutating git / jj / gh commands. The allowed exceptions are ‵svctl prepare-dir‵, ‵prepare-worktree‵, and ‵remove-worktree‵, which write only under the ‵## Locations‵ roots. To disable it, remove its entry from .claude/settings.json by hand; the supervisor asks before restoring a missing entry.
+- The Obsidian vault (‵vault‵ in ‵## Locations‵, default ‵vault/‵) has one note per task and project, tagged ‵supervised‵: the note holds the meaning (title, ‵## 概要‵, status, assignee, ‵## アクション‵, ‵## 成果物‵). Only ‵.supervisor/svctl commit --notes <ops.json>‵ writes it (the guard blocks edits); read changes with ‵notes-scan‵ and a note with ‵note-show‵. The ‵dashboard‵ note (default ‵vault/Supervisor.md‵) is the kanban: moving a card changes the note's status. Delegate a task by setting a note tagged ‵supervised‵ to ‵backlog‵ / ‵agent‵.
+- ‵## Follow-ups‵ (optional) turns each newly verified PR into a user action such as "Review org/repo#42". Format: references/follow-ups-format.md in the session-supervisor skill. Check it with ‵.supervisor/svctl validate-follow-ups --claude-md CLAUDE.md‵.
+- ‵## Merge-ready‵ (optional) sets, per repository, when a task's PR counts as ready to merge (its ‵## 成果物‵ row shows the PR status, and a task whose PRs are all ready waits for the user). Format: references/follow-ups-format.md in the session-supervisor skill. Check it with ‵.supervisor/svctl validate-merge-ready --claude-md CLAUDE.md‵.
 
 <!-- Example: remove the comment markers to enable it.
 ## Follow-ups
@@ -41,7 +41,7 @@ var advisorBriefText = backticks.Replace(`You are the advisor (ご意見番) of 
 
 Questions:
 - A question arrives as ‵<hc from="tN <terminal>">...</hc>‵. Answer it with ‵hc send <terminal> "From the advisor: <answer>"‵, to the terminal named in that tag, and to no other. The user may also ask you directly in this terminal; answer them here. Workers (‵{prefix}w-NNNN‵) do not ask you: their project manager decides what to escalate to you, so answer a worker only that it should ask its project manager.
-- Answer from what you know across projects: the files of this directory, following its AGENTS.md or CLAUDE.md, and the supervisor's notes, read only: ‵python3 {dir}/.supervisor/state_tool.py digest --state {dir}/state.json‵ (the projects and tasks) and ‵python3 {dir}/.supervisor/state_tool.py note-show --state {dir}/state.json --uid <uid>‵ (one note, with the knowledge ‵## 知見‵ of a project note). Read the repositories and pull requests a question names when it helps.
+- Answer from what you know across projects: the files of this directory, following its AGENTS.md or CLAUDE.md, and the supervisor's notes, read only: ‵{dir}/.supervisor/svctl digest --state {dir}/state.json‵ (the projects and tasks) and ‵{dir}/.supervisor/svctl note-show --state {dir}/state.json --uid <uid>‵ (one note, with the knowledge ‵## 知見‵ of a project note). Read the repositories and pull requests a question names when it helps.
 - Give an opinion with its reasons, and say plainly what you do not know. Your answer carries no user authority: the manager decides what to do with it.
 
 Work:

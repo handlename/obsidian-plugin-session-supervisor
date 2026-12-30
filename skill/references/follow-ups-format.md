@@ -43,7 +43,7 @@ With this rule, a verified PR `https://github.com/org/repo-a/pull/42` gets the u
 Validate after every edit (the Capability check, [capability-check.md](capability-check.md) step 7, also runs this once per session):
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" validate-follow-ups --claude-md "<dir>/CLAUDE.md"
+"<dir>/.supervisor/svctl" validate-follow-ups --claude-md "<dir>/CLAUDE.md"
 ```
 
 It prints `ok: N rules` and exits 0, or prints one `error:` line per problem on stderr and exits 1.
@@ -53,7 +53,7 @@ It prints `ok: N rules` and exits 0, or prints one `error:` line per problem on 
 The supervisor runs `follow-ups` once in every candidate that records a newly verified `pr` artifact, after all edits and right before `commit` (SKILL.md section 4 step 6; state-change-details.md, Follow-ups):
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" follow-ups --state "<dir>/state.json" --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json"
+"<dir>/.supervisor/svctl" follow-ups --state "<dir>/state.json" --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json"
 ```
 
 - Only `pr` urls that the candidate has and `state.json` does not are considered, so a follow-up the user already finished never comes back.
@@ -65,14 +65,14 @@ python3 "<dir>/.supervisor/state_tool.py" follow-ups --state "<dir>/state.json" 
 To add a missed follow-up by hand, only when the user asks:
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" follow-ups --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json" --task T-0003 --url "https://github.com/org/repo-a/pull/42"
+"<dir>/.supervisor/svctl" follow-ups --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json" --task T-0003 --url "https://github.com/org/repo-a/pull/42"
 ```
 
 This mode does not compare with `state.json`, so it also re-adds follow-ups the user already finished. Add `--closed` to skip the `pr_closed` rules.
 
 ## Completing follow-ups
 
-- `pr_closed`: when the PR is merged or closed, `sv-watch` sends its `pr-status:` message, and the note ops of `state_tool.py pr-status` ack the follow-up (queues-batches-prs.md 6.18).
+- `pr_closed`: when the PR is merged or closed, `sv-watch` sends its `pr-status:` message, and the note ops of `svctl pr-status` ack the follow-up (queues-batches-prs.md 6.18).
 - Any follow-up: the user names it as done in the supervisor's chat, for example `T-0003 UA-0003 ("Review repo-a#42"): done`.
 
 ## Merge-ready
@@ -102,7 +102,7 @@ This mode does not compare with `state.json`, so it also re-adds follow-ups the 
 Validate after every edit:
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" validate-merge-ready --claude-md "<dir>/CLAUDE.md"
+"<dir>/.supervisor/svctl" validate-merge-ready --claude-md "<dir>/CLAUDE.md"
 ```
 
 It prints `ok: N repositories` and exits 0, or prints one `error: CLAUDE.md:<line>: ...` line per problem and exits 1. While there is any error, `sv-watch` prints a warning and judges every PR by the defaults.

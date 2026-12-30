@@ -29,11 +29,15 @@ The plugin:
 
 ## Set up a supervisor directory from Obsidian
 
-In **Settings → Session Supervisor → Supervisor directory**, enter the directory (default `~/supervisor`) and select **Run setup**. It runs `python3 <skill-dir>/scripts/state_tool.py setup --dir <dir> --vault <this vault>` and shows what `setup` printed (`created:`, `exists:`, `updated:`, `kept:`) or its error below the field.
+In **Settings → Session Supervisor → Supervisor directory**, enter the directory (default `~/supervisor`) and select **Run setup**. It runs `bash <skill-dir>/scripts/setup.sh --dir <dir> --vault <this vault>` and shows what `setup` printed (`created:`, `exists:`, `updated:`, `kept:`) or its error below the field.
 
 - The vault is written as `vault` in `## Locations` of `<dir>/CLAUDE.md` only when that key is missing. An existing value is kept and reported as `kept: vault ...`; change it in `CLAUDE.md` by hand.
-- When `<dir>/CLAUDE.md` already exists, `setup` adds only what is missing and keeps your edits, so run it again after editing `## Locations`, or after a plugin update changed the skill.
-- `python3` is looked up on the `PATH` of your login shell (`$SHELL -l`), because an Obsidian started from the Dock has a minimal `PATH`. The same `PATH` decides `worker_path` (skill/references/setup.md, Herdr). When `python3` is not found, add its directory to `PATH` in your login shell's profile (for example `~/.zprofile`).
+- When `<dir>/CLAUDE.md` already exists, `setup` adds only what is missing and keeps your edits, so run it again after editing `## Locations`, and after every plugin update.
+- `setup` puts `svctl`, the tool of the skill, into `<dir>/.supervisor/`. When the one there is missing or belongs to another plugin version, `setup` downloads it from the [release](https://github.com/handlename/obsidian-plugin-session-supervisor/releases) of the installed plugin version and checks it against the SHA-256 in `main.js`. This download, from GitHub and only when you or the supervisor run `setup`, is the only network request; the plugin itself makes none. There are files for macOS and Linux on arm64 and amd64. Without one, or offline, `setup` builds `svctl` from the source in the plugin when [Go](https://go.dev/dl/) is installed. When neither works, it changes nothing and says so.
+- `setup` runs with the `PATH` of your login shell (`$SHELL -l`), because an Obsidian started from the Dock has a minimal `PATH`. The same `PATH` decides `worker_path` (skill/references/setup.md, Herdr).
+- After an update, restart the sessions with `sv.sh restart` and `sv.sh chat`.
+- When the supervisor says that `svctl` did not work, its guard stops every command and edit until you select **Run setup** again.
+- To go back to a version before `svctl`, install it with BRAT, select **Run setup**, run `<dir>/.supervisor/svctl restore-hooks --dir <dir>` in a terminal, restart the sessions, and only then delete `<dir>/.supervisor/svctl`: the hooks of `svctl` stop everything without it. [skill/references/setup.md](skill/references/setup.md), Where svctl comes from, names the rest.
 
 The vault interview of the skill (dashboard, templates, note props) still runs in the first supervisor session.
 
@@ -43,17 +47,19 @@ The vault interview of the skill (dashboard, templates, note props) still runs i
 
 Prerequisites: Agent Client with its **Claude Code** agent set up (the `claude-agent-acp` command, installed with `npm install -g @agentclientprotocol/claude-agent-acp`), and a supervisor directory `<dir>` set up by the skill.
 
-Register `sv-chat` as a custom agent once. Agent Client starts every new chat in the vault; the bundled `acp_in_dir.py` runs the agent in `<dir>/chat` instead.
+Register `sv-chat` as a custom agent once. Agent Client starts every new chat in the vault; `svctl acp` runs the agent in `<dir>/chat` instead.
 
-1. In **Settings → Agent Client → Custom agents**, select **Add custom agent** and enter the following, with absolute paths (a `~` in the script's path is not expanded):
+1. In **Settings → Agent Client → Custom agents**, select **Add custom agent** and enter the following, with absolute paths (a `~` in **Path** is not expanded):
 
    | Field | Value |
    | :--- | :--- |
    | **Agent ID** | `sv-chat` (for a second supervisor another one, for example `work-sv-chat`) |
    | **Display name** | `sv-chat` |
-   | **Path** | `python3` |
-   | **Arguments** (one per line) | `<vault>/.obsidian/plugins/session-supervisor/skill/scripts/acp_in_dir.py`<br>`<dir>/chat`<br>the **Path** of your **Claude Code** agent, for example `claude-agent-acp` |
+   | **Path** | `<dir>/.supervisor/svctl` |
+   | **Arguments** (one per line) | `acp`<br>`<dir>/chat`<br>the **Path** of your **Claude Code** agent, for example `claude-agent-acp` |
    | **Environment variables** | the same as those of your **Claude Code** agent, if any |
+
+   An agent registered with `python3` and `acp_in_dir.py`, as earlier versions said, keeps working once `setup` ran.
 
 2. Reload Obsidian, so that Agent Client adds the command of the new agent.
 
@@ -101,6 +107,6 @@ python3 -m pytest skill/tests -q
 (cd skill/svctl && go test ./...)
 ```
 
-`npm run build` also builds `build/svctl`, the Go version of the skill's scripts, for your machine. It is in progress ([ADR 44](doc/adr/0044-rewrite-the-scripts-of-the-skill-in-go-as-one-command.md)): the supervisor still runs the Python version.
+`npm run build` also builds `svctl` ([ADR 44](doc/adr/0044-rewrite-the-scripts-of-the-skill-in-go-as-one-command.md)) for your machine into `build/`, and `npm run build:svctl` does only that. **Run setup** then takes this build and downloads nothing, so a change can be tried without a release: build, run setup, and restart the sessions with `sv.sh restart`.
 
 The skill itself is documented in [skill/README.md](skill/README.md). Domain terminology is defined in [doc/GLOSSARY.md](doc/GLOSSARY.md), and architectural decisions are recorded in [doc/adr](doc/adr).

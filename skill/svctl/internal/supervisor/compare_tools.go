@@ -26,7 +26,6 @@ func init() {
 		"dashboard_note":        func(a []any) any { return dashboardText(text(a[0]), text(a[1]), text(a[2])) },
 		"outdated_kanbans":      func(a []any) any { return orNone(outdatedKanbans(text(a[0]))) },
 		"migrated_project_note": func(a []any) any { return migratedProjectNote(text(a[0])) },
-		"guard_hook_command":    func(a []any) any { return guardHookCommand(text(a[0]), text(a[1]), text(a[2])) },
 		"_read_settings": func(a []any) any {
 			settings, err := readSettings(text(a[0]), py.Strings(a[1]), text(a[2]))
 			return result(settings, err)

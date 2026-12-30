@@ -47,8 +47,9 @@ func installFile(src, dest string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	status := "created"
-	if py.Exists(dest) {
+	status, mode := "created", os.FileMode(0o644)
+	if info, err := os.Stat(dest); err == nil {
+		mode = info.Mode().Perm()
 		old, err := os.ReadFile(dest)
 		if err != nil {
 			return "", err
@@ -58,7 +59,12 @@ func installFile(src, dest string) (string, error) {
 		}
 		status = "updated"
 	}
-	return status, os.WriteFile(dest, data, 0o666)
+	// A hook may read the file at any moment, so it is replaced in one step.
+	tmp, err := writeTmp(py.Dir(dest), string(data))
+	if err != nil {
+		return "", err
+	}
+	return status, errors.Join(os.Chmod(tmp, mode), os.Rename(tmp, dest))
 }
 
 // splitExt is os.path.splitext of a file name.

@@ -24,7 +24,7 @@ describe("run-setup", () => {
 		expect(expandHome("~other/x", "/h")).toBe("~other/x");
 	});
 
-	it("shows the output, the error output, or a hint when python3 is missing", () => {
+	it("shows the output, the error output, or the message of the failure", () => {
 		expect(setupResult(null, "created: /d/CLAUDE.md\n", "")).toEqual({
 			ok: true,
 			output: "created: /d/CLAUDE.md",
@@ -38,16 +38,12 @@ describe("run-setup", () => {
 			ok: false,
 			output: "Command failed",
 		});
-		const missing = { code: "ENOENT", message: "spawn" } as ExecFileException;
-		expect(setupResult(missing, "", "").output).toMatch(
-			/python3 was not found/,
-		);
 	});
 
 	it("adds a hint when sv.sh could not find hc or herdr-app", () => {
 		const failed = {
 			ok: false,
-			output: "sv.sh: line 9: hc: command not found",
+			output: "error: [Errno 2] No such file or directory: 'hc'",
 		};
 		expect(svResult(failed).output).toMatch(
 			/hc was not found on the PATH sv.sh ran with/,

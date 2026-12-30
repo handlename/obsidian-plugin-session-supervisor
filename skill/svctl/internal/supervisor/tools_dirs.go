@@ -235,8 +235,7 @@ func prepareProjectDir(name, root, dir string) (int, error) {
 	if err := prepareDir(dest); err != nil {
 		return 0, err
 	}
-	command := guardHookCommand(py.Join(dir, ".supervisor/"+stateTool), dest, "manager")
-	status, err := installHooks(settingsPath, settings, []hook{{"PreToolUse", guardMatcher, command}}, py.NewObject())
+	status, err := installHooks(settingsPath, settings, []hook{guardHook(dir, dest, "manager")}, py.NewObject())
 	if err != nil {
 		return 0, err
 	}

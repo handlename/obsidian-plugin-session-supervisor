@@ -26,7 +26,7 @@ export interface ActionItem {
 	done: boolean;
 }
 
-/** lines with those of fenced code blocks blanked out, by the rule of state_tool's `_strip_ignored`. */
+/** lines with those of fenced code blocks blanked out, by the rule of svctl's `_strip_ignored`. */
 export function withoutFences(lines: string[]): string[] {
 	let fence: string | null = null;
 	return lines.map((line) => {

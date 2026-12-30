@@ -1,7 +1,6 @@
 package supervisor
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -244,16 +243,11 @@ func cmdTurnStart(a args.Values) (code int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	extracted := purePath(py.Join(py.Join(vault, py.Dir(pluginData)), "skill/scripts/state_tool.py"))
-	// Only a tool that setup installed can be older than the extracted skill.
-	if SkillDir != "" && py.IsFile(extracted) {
-		theirs, err := os.ReadFile(extracted)
-		if err != nil {
-			return 0, err
-		}
-		ours, err := os.ReadFile(py.Join(SkillDir, "scripts/state_tool.py"))
-		if err == nil && !bytes.Equal(theirs, ours) {
-			warnings = append(warnings, "the installed state_tool.py differs from the extracted skill ("+extracted+"): do step 5 of the Capability check")
+	extracted := purePath(py.Join(py.Join(vault, py.Dir(pluginData)), "skill/svctl.json"))
+	if text, err := os.ReadFile(extracted); err == nil {
+		expected, _ := py.Decode(string(text))
+		if o, ok := expected.(*Obj); ok && o.S("hash") != SourceHash {
+			warnings = append(warnings, "the installed svctl is not the version of the extracted skill ("+extracted+"): do step 5 of the Capability check")
 		}
 	}
 	if len(warnings) > 0 {

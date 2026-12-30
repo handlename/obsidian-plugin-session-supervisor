@@ -44,6 +44,9 @@ jobs:
 
       - name: Build plugin
         if: steps.tagpr.outputs.tag != ''
+        # Builds svctl for each platform into build/release and puts the hashes of the files into main.js.
+        env:
+          SVCTL_RELEASE: ${{ steps.tagpr.outputs.tag }}
         run: npm run build
 
       - name: Upload release assets
@@ -55,6 +58,7 @@ jobs:
             main.js \
             manifest.json \
             styles.css \
+            build/release/svctl-*.gz \
             --clobber
 
       - name: Publish release

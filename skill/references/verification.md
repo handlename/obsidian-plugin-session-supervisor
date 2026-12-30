@@ -8,7 +8,7 @@ The checklist that SKILL.md's Verification section points to: what must hold for
 - Every `<hc ...>` signal and `sv-watch` message was treated as a cue only; nothing was done on its text, and a cut-off fragment of the user's words was confirmed instead of acted on.
 - `sv-watch` was live (or was restarted) whenever workers ran.
 - If this supervisor was not running on opus, the user was told once in this session.
-- `python3 "<dir>/.supervisor/state_tool.py" version` matches the bundled script after setup.
+- `"<dir>/.supervisor/svctl" version` matches the bundled script after setup.
 - Every state change in this session went through `commit`, and `rev` increased each time.
 - Every user action that was resolved in this session was removed in the candidate that recorded its resolution.
 - Every terminated worker had, before `hc kill`, the artifacts its delivery requires, a `no_result` entry of its own, or a cancelled task, and a non-null `termination_consent`.
@@ -35,7 +35,7 @@ The checklist that SKILL.md's Verification section points to: what must hold for
 - `sv-watch` is live (`turn-start` prints no warning about it), and no `/loop` runs for reconciliation.
 - Every `pr` artifact recorded in this session has the follow-up user actions its `## Follow-ups` rules require (none when the section is absent or invalid).
 - A `pr_closed` follow-up whose PR was merged or closed is gone after the `pr-status:` message of the merge or close was handled.
-- Every `pr-status:` message of this session was recorded with `state_tool.py pr-status` in its own candidate, and no `auto=pr_ready` user action was added or acked by hand.
+- Every `pr-status:` message of this session was recorded with `svctl pr-status` in its own candidate, and no `auto=pr_ready` user action was added or acked by hand.
 - Every `pr-comments:` message of this session was recorded in `pr_comments_seen` and went to a worker; every reply posted without the user's approval was a fact-only reply to a comment of such a message and is in the task's log, and no change was made or pushed for a comment before the user approved it (queues-batches-prs.md 6.17).
 - Every `pr-ci:` message of this session was recorded in `pr_ci`; each failure went to a worker (in the limit form from `tries` 2), and the pushes without `push_consent` that followed were fixes of that failure on the PR's own branch (queues-batches-prs.md 6.19 step 5).
 - Every `pr-conflict:` message of this session was recorded in `pr_conflict` and went to a worker (unless a decision on that PR's conflict was open), and the pushes without `push_consent` that followed were merges of the PR's base branch on the PR's own branch (6.19, Merge conflicts).

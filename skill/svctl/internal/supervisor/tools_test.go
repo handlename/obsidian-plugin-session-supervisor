@@ -326,3 +326,63 @@ func TestCheckTemplate(t *testing.T) {
 		expect(t, code, c.want, "check-template", "--kind", "task", "--file", file)
 	}
 }
+
+// A new binary replaces the installed one only when its version and its guard work.
+func TestSetupInstallsOnlyAWorkingBinary(t *testing.T) {
+	root, dir := setupDir(t)
+	skill, _ := filepath.Abs("../../..")
+	installed, self := filepath.Join(dir, ".supervisor/svctl"), filepath.Join(root, "new")
+	saved := Self
+	Self = self
+	defer func() { Self = saved }()
+	script := func(version, guard string) string {
+		return "#!/bin/sh\nif [ \"$1\" = version ]; then echo " + version + "; exit; fi\n" + guard + "\n"
+	}
+	const works = `case $(/bin/cat) in *push*) exit 3;; esac; exit 10`
+	for _, c := range []struct{ text, want string }{
+		{script(SourceHash, works), "created: " + installed},
+		{script(SourceHash, works), "exists: " + installed},
+		{script("other", works), `version printed "other"`},
+		{script(SourceHash, "exit 10"), "its guard ended with 0 instead of 2 for `git push`"},
+		{script(SourceHash, "exit 0"), "its guard ended with 2 instead of 0 for `git log`"},
+		{script(SourceHash, "exit 3"), "its guard ended with 2 instead of 0 for `git log`"},
+		{script(SourceHash, "# new\n"+works), "updated: " + installed},
+	} {
+		before, _ := os.ReadFile(installed)
+		os.WriteFile(self, []byte(c.text), 0o600)
+		code, out := cli(t, "setup", "--dir", dir, "--skill", skill)
+		after, _ := os.ReadFile(installed)
+		if !strings.Contains(out, c.want) {
+			t.Errorf("%s: got %d %s", c.want, code, out)
+		}
+		if changed := string(after) != string(before); (code != 0 && changed) || (code == 0 && string(after) != c.text) {
+			t.Errorf("%s: exit code %d, changed %v", c.want, code, changed)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".supervisor/.*")); len(left) != 0 {
+		t.Errorf("left behind: %q", left)
+	}
+}
+
+func TestInstallHooksReplacesOnlyTheEarlierCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	wanted := []hook{{"PreToolUse", "m", "new", "old"}}
+	for _, c := range []struct{ entries, want, status string }{
+		{`[]`, `[{"matcher": "m", "hooks": [{"type": "command", "command": "new"}]}]`, "updated"},
+		{`[{"matcher": "x", "hooks": [{"command": "mine"}, {"command": "old", "timeout": 5}]}, {"hooks": []}, {"matcher": "y"}]`,
+			`[{"matcher": "x", "hooks": [{"command": "mine"}, {"command": "new", "timeout": 5}]}, {"hooks": []}, {"matcher": "y"}]`, "updated"},
+		{`[{"hooks": [{"command": "old"}]}, {"hooks": [{"command": "mine"}, {"command": "old"}]}, {"hooks": [{"command": "new"}]}]`,
+			`[{"hooks": [{"command": "mine"}]}, {"hooks": [{"command": "new"}]}]`, "updated"},
+		{`[{"hooks": [{"command": "old "}, {"command": "new"}]}]`, `[{"hooks": [{"command": "old "}, {"command": "new"}]}]`, "exists"},
+	} {
+		os.WriteFile(path, []byte(`{"hooks": {"PreToolUse": `+c.entries+`}}`), 0o600)
+		settings, err := readSettings(path, []string{"PreToolUse"}, "setup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, err := installHooks(path, settings, wanted, py.NewObject())
+		if got := py.Encode(settings.O("hooks").V("PreToolUse"), py.Default); err != nil || status != c.status || got != c.want {
+			t.Errorf("%s: %s, %v\n got %s\nwant %s", c.entries, status, err, got, c.want)
+		}
+	}
+}

@@ -17,9 +17,12 @@ import (
 // sourceHash names the source this binary was built from. scripts/build-svctl.mjs sets it.
 var sourceHash = "unknown"
 
-// guardBlocked is the only exit code of `guard` that the hook turns into a block. It is neither 1 nor 2, which the Go
-// runtime and usage errors use.
-const guardBlocked = 3
+// The exit codes of `guard`. Neither is 1 or 2, which the Go runtime and usage errors use. With --hook an allowed call is
+// guardAllowed and not 0, because a shell runs an empty svctl as an empty script, which ends with 0.
+const (
+	guardBlocked = 3
+	guardAllowed = 10
+)
 
 // beforeGuard is replaced in the build that tests a crash of the guard (tag guardcrash).
 var beforeGuard = func() {}
@@ -50,37 +53,41 @@ func runGuard(argv []string) (code int) {
 	values, err := args.ParseOptions(argv, []args.Option{
 		{Name: "--dir", Required: true},
 		{Name: "--role", Choices: []string{guard.Manager, guard.Chat}},
+		{Name: "--hook", Kind: args.Flag},
 	})
 	if err != nil {
 		return usage("guard: " + err.Error())
 	}
-	// A broken guard must never block the session.
-	warn := func(problem any) int {
-		fmt.Fprintf(os.Stderr, "[session-supervisor guard] warning: %v\n", problem)
-		return 0
+	// A call that cannot be judged is not let through (ADR 45).
+	unjudged := func(problem any) int {
+		fmt.Fprintf(os.Stderr, "[session-supervisor guard] blocked: this call could not be checked: %v\n", problem)
+		return guardBlocked
 	}
 	defer func() {
 		if problem := recover(); problem != nil {
-			code = warn(problem)
+			code = unjudged(problem)
 		}
 	}()
 	beforeGuard()
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
-		return warn(err)
+		return unjudged(err)
 	}
 	// Bytes that are not UTF-8 must not let a call through. Python replaces them too, except in locales such as en_US.UTF-8.
 	payload, err := py.Decode(strings.ToValidUTF8(string(input), "\uFFFD"))
 	if err != nil {
-		return warn(err)
+		return unjudged(err)
 	}
 	message, err := guard.Decide(payload, values.S("dir"), os.Getenv, values.S("role"))
 	if err != nil {
-		return warn(err)
+		return unjudged(err)
 	}
 	if message != "" {
 		fmt.Fprintln(os.Stderr, message)
 		return guardBlocked
+	}
+	if values.Flag("hook") {
+		return guardAllowed
 	}
 	return 0
 }

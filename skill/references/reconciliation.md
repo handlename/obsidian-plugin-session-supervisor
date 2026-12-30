@@ -9,7 +9,7 @@ When: at the start of every supervisor turn (the user's chat, a signal, a `sv-wa
 First, in every one of these turns, run `turn-start`. It reads everything this procedure needs and writes nothing. When a session's signal started the turn, add `--wait <id>` (`w-NNNN` or `p-NNNN`, repeatable): it first waits until that session stops working, because the signal is sent just before the final message.
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" turn-start --state "<dir>/state.json" [--wait w-NNNN]
+"<dir>/.supervisor/svctl" turn-start --state "<dir>/state.json" [--wait w-NNNN]
 ```
 
 It prints one JSON object with only the keys that hold something; `{}` means that there is nothing to handle here.
@@ -22,9 +22,9 @@ It prints one JSON object with only the keys that hold something; `{}` means tha
 | `managers` | Per project, the decisions of `manager-reconcile` (Project managers, below), left out when they only repeat the recorded state |
 | `waits` | The output of `stale-waits` (Stale waits, below) |
 | `queued` | The queued managers (`{project}`) and workers (`{id, task_id}`) of the last paragraph, without those on hold. `serial` is the `serial-check` result of a task with `after`; `cwd_busy: true` means that another worker holds the directory |
-| `warnings` | `sv-watch` is not running: start it again (Capability check step 4). The installed `state_tool.py` differs from the extracted skill: do step 5 of the Capability check. The sessions could not be listed: section 8 |
+| `warnings` | `sv-watch` is not running: start it again (Capability check step 4). The installed `svctl` differs from the extracted skill: do step 5 of the Capability check. The sessions could not be listed: section 8 |
 
-The single commands print the same in full, for a closer look. A `state_tool.py` copy older than this text has no `turn-start`: do step 5 of the Capability check ([capability-check.md](capability-check.md)), which installs the new one, or run the single commands (`notes-scan`, `chat-inbox`, `observe-hc`, `manager-reconcile`, `stale-waits`, `serial-check`).
+The single commands print the same in full, for a closer look. A `svctl` copy older than this text has no `turn-start`: do step 5 of the Capability check ([capability-check.md](capability-check.md)), which installs the new one, or run the single commands (`notes-scan`, `chat-inbox`, `observe-hc`, `manager-reconcile`, `stale-waits`, `serial-check`).
 
 A `sv-watch` `pr-comments: T-xxxx ...` message is handled by 6.17 step 4 after this reconciliation, a `pr-status: T-xxxx ...` message by 6.18 step 2, and a `pr-ci: T-xxxx ...` or `pr-conflict: T-xxxx ...` message by 6.19.
 

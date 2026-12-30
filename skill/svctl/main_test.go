@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/handlename/obsidian-plugin-session-supervisor/skill/svctl/internal/py"
 )
 
 func build(t *testing.T, args ...string) string {
@@ -37,12 +35,6 @@ const (
 	status = `{"tool_name":"Bash","tool_input":{"command":"git status"}}`
 )
 
-// hook is the command that setup installs, with svctl in the place of `python3 state_tool.py`: only a block of the
-// guard may stop a tool call.
-func hook(svctl, dir string) *exec.Cmd {
-	return exec.Command("sh", "-c", py.Quote(svctl)+" guard --dir "+py.Quote(dir)+"; [ $? -eq 3 ] && exit 2; exit 0")
-}
-
 func TestCommandLine(t *testing.T) {
 	svctl, dir := build(t, "-ldflags", "-X main.sourceHash=0123456789ab", "."), t.TempDir()
 	for _, c := range []struct {
@@ -54,8 +46,11 @@ func TestCommandLine(t *testing.T) {
 		{"version", "", 0, "0123456789ab\n", ""},
 		{"guard --dir " + dir, push, 3, "", "[session-supervisor guard] blocked: git push"},
 		{"guard --dir " + dir, status, 0, "", ""},
-		{"guard --dir " + dir, "{not json", 0, "", "[session-supervisor guard] warning:"},
-		{"guard --dir " + dir, "[]", 0, "", "[session-supervisor guard] warning:"},
+		{"guard --dir " + dir, "{not json", 3, "", "[session-supervisor guard] blocked: this call could not be checked: "},
+		{"guard --dir " + dir, "[]", 3, "", "[session-supervisor guard] blocked: this call could not be checked: the payload is not an object"},
+		{"guard --hook --dir " + dir, push, 3, "", "[session-supervisor guard] blocked: git push"},
+		{"guard --hook --dir " + dir, status, 10, "", ""},
+		{"guard --hook --dir " + dir, "", 3, "", "could not be checked"},
 		{"guard --dir " + dir + " --role worker", push, 2, "", "invalid choice"},
 		{"guard", push, 2, "", "required: --dir"},
 		{"acp", "", 2, "", "usage: svctl acp"},
@@ -69,42 +64,44 @@ func TestCommandLine(t *testing.T) {
 		}
 	}
 	target := filepath.Join(dir, "new")
-	if code, _, stderr := runCommand(t, exec.Command(svctl, "setup", "--dir", target), ""); code != 1 || !strings.Contains(stderr, "run setup with state_tool.py") {
+	if code, _, stderr := runCommand(t, exec.Command(svctl, "setup", "--dir", target), ""); code != 1 || !strings.Contains(stderr, "run setup with scripts/setup.sh") {
 		t.Errorf("setup: %d, %q", code, stderr)
 	}
 	if _, err := os.Stat(target); err == nil {
 		t.Error("setup without a skill folder wrote something")
 	}
-	if code, _, _ := runCommand(t, hook(svctl, dir), push); code != 2 {
-		t.Errorf("the hook lets git push through: exit code %d", code)
+}
+
+// The hook lets a call through on 10 alone (skill/tests/test_switch.py runs it).
+func TestCrashingGuard(t *testing.T) {
+	crashing, dir := build(t, "-tags", "guardcrash", "."), t.TempDir()
+	guard := func() *exec.Cmd { return exec.Command(crashing, "guard", "--hook", "--dir", dir) }
+	if code, _, stderr := runCommand(t, guard(), status); code != 3 || !strings.Contains(stderr, "could not be checked: crash in the guard") {
+		t.Errorf("a recovered panic: %d, %q", code, stderr)
 	}
-	if code, _, _ := runCommand(t, hook(svctl, dir), status); code != 0 {
-		t.Errorf("the hook blocks git status: exit code %d", code)
+	t.Setenv("SVCTL_CRASH", "fatal")
+	if code, _, stderr := runCommand(t, guard(), status); code != 2 || !strings.Contains(stderr, "panic: crash outside") {
+		t.Errorf("a fatal panic: %d, %q", code, stderr)
 	}
 }
 
-// A guard that cannot judge lets the call through, as the Python version does.
-func TestBrokenGuardDoesNotBlock(t *testing.T) {
-	crashing, dir := build(t, "-tags", "guardcrash", "."), t.TempDir()
-	if code, _, stderr := runCommand(t, exec.Command(crashing, "guard", "--dir", dir), push); code != 0 || !strings.Contains(stderr, "warning: crash in the guard") {
-		t.Errorf("a recovered panic: %d, %q", code, stderr)
-	}
-	t.Run("fatal", func(t *testing.T) {
-		t.Setenv("SVCTL_CRASH", "fatal")
-		if code, _, stderr := runCommand(t, exec.Command(crashing, "guard", "--dir", dir), push); code != 2 || !strings.Contains(stderr, "panic: crash outside") {
-			t.Errorf("a fatal panic: %d, %q", code, stderr)
-		}
-		if code, _, _ := runCommand(t, hook(crashing, dir), push); code != 0 {
-			t.Errorf("the hook of a crashed guard exits with %d", code)
-		}
-	})
-	notExecutable := filepath.Join(dir, "svctl")
-	if err := os.WriteFile(notExecutable, []byte("x"), 0o644); err != nil {
+func TestUnreadableClaudeMD(t *testing.T) {
+	svctl, dir := build(t, "."), t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("## Locations\n\xff\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{notExecutable, dir + "/missing"} {
-		if code, _, _ := runCommand(t, hook(path, dir), push); code != 0 {
-			t.Errorf("the hook of %s exits with %d", path, code)
+	want := "CLAUDE.md is not UTF-8. The user has to repair " + filepath.Join(dir, "CLAUDE.md")
+	write := `{"tool_name":"Write","tool_input":{"file_path":"` + dir + `/x"},"cwd":"` + dir + `"}`
+	for _, c := range []struct {
+		role, stdin string
+		code        int
+	}{{"", status, 3}, {"", write, 3}, {"chat", write, 3}, {"manager", write, 3}, {"chat", status, 10}, {"manager", status, 10}} {
+		argv := []string{"guard", "--hook", "--dir", dir}
+		if c.role != "" {
+			argv = append(argv, "--role", c.role)
+		}
+		if code, _, stderr := runCommand(t, exec.Command(svctl, argv...), c.stdin); code != c.code || (code == 3) != strings.Contains(stderr, want) {
+			t.Errorf("%v: %d, %q", c, code, stderr)
 		}
 	}
 }

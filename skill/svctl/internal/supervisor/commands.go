@@ -11,6 +11,10 @@ var commands = map[string][]args.Option{
 	"setup": {
 		{Name: "--dir", Required: true},
 		{Name: "--vault"},
+		{Name: "--skill"},
+	},
+	"restore-hooks": {
+		{Name: "--dir", Required: true},
 	},
 	"version": {},
 	"commit": {
@@ -222,6 +226,7 @@ func init() {
 	run = map[string]func(args.Values) (int, error){
 		"session":              cmdSession,
 		"setup":                cmdSetup,
+		"restore-hooks":        cmdRestoreHooks,
 		"version":              cmdVersion,
 		"commit":               cmdCommit,
 		"notes-scan":           cmdNotesScan,

@@ -16,7 +16,7 @@ const (
 	followUpTextMax   = 200
 	mergeReadyHeading = "## Merge-ready"
 	locationsHeading  = "## Locations"
-	locationsNote     = "`python3 .supervisor/state_tool.py prepare-dir` and `prepare-worktree` are the only commands that write outside " +
+	locationsNote     = "`.supervisor/svctl prepare-dir` and `prepare-worktree` are the only commands that write outside " +
 		"this directory: they clone repositories into `clone_root/<host>/<owner>/<repo>`, create work directories " +
 		"and project directories (with a guard hook) under `work_root`, and add worker worktrees under " +
 		"`worktree_root/<repo>/<slug>`. A missing key uses its default."

@@ -4,6 +4,7 @@ package guard
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -21,9 +22,9 @@ var (
 	inputKeys = map[string]string{"Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path", "Bash": "command"}
 	protected = []string{".claude", "state.json", ".supervisor/state_tool.py", ".supervisor/svctl", ".supervisor/core-rules.md", "sv.sh"}
 	tails     = map[string]string{
-		"":      "The supervisor does not change repositories: send it to a worker session, or read fixed facts with state_tool.py observe.",
+		"":      "The supervisor does not change repositories: send it to a worker session, or read fixed facts with svctl observe.",
 		Manager: "The project manager only reads: answer or forward through send_message, or return a plan in your project-report.",
-		Chat:    "The chat session changes nothing itself: hand the user's request to sv with state_tool.py chat-send.",
+		Chat:    "The chat session changes nothing itself: hand the user's request to sv with svctl chat-send.",
 	}
 )
 
@@ -56,7 +57,7 @@ func Decide(payload any, dir string, getenv func(string) string, role string) (s
 			case locations.Unusable(err):
 				t.unknown = true
 			default:
-				return "", err
+				return "", unreadable(dir, err)
 			}
 		}
 		violations = BashViolations(value, role, t)
@@ -111,7 +112,11 @@ func notesOf(dir string) (notes, reference string, err error) {
 	if locations.Unusable(err) {
 		return locations.DefaultVault(dir), "", nil
 	}
-	return "", "", err
+	return "", "", unreadable(dir, err)
+}
+
+func unreadable(dir string, err error) error {
+	return fmt.Errorf("%w. The user has to repair %s", err, py.Join(dir, "CLAUDE.md"))
 }
 
 func pathViolation(path, cwd, dir, config string, temp []string, allowReference bool, notes, reference string) string {
@@ -119,7 +124,7 @@ func pathViolation(path, cwd, dir, config string, temp []string, allowReference 
 	under := func(root string) bool { return locations.Under(full, root) }
 	switch {
 	case under(notes):
-		return full + " (vault notes are written only by state_tool commit)"
+		return full + " (vault notes are written only by svctl commit)"
 	case under(dir):
 		if slices.ContainsFunc(protected, func(rel string) bool { return under(py.Join(dir, rel)) }) {
 			return full + " (written only by setup or commit)"

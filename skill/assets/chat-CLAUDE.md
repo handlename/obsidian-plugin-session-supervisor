@@ -9,7 +9,7 @@ The user talks here in ordinary conversation about the tasks the supervisor `sv`
 ## What this session may do
 
 - Talk with the user, ask what is unclear, and answer from what it can read.
-- Read: `python3 ../.supervisor/state_tool.py digest --state ../state.json` (an overview of tasks, workers, and open user actions), `note-show --state ../state.json --uid <uid>` (one note; `--full` adds the text of done actions and the whole log), the vault notes, `hc ls`, `hc get`, and `hc read` of a worker (its `terminal` in `digest`, `w-NNNN` or `<name_prefix>w-NNNN`), and any file, read-only.
+- Read: `../.supervisor/svctl digest --state ../state.json` (an overview of tasks, workers, and open user actions), `note-show --state ../state.json --uid <uid>` (one note; `--full` adds the text of done actions and the whole log), the vault notes, `hc ls`, `hc get`, and `hc read` of a worker (its `terminal` in `digest`, `w-NNNN` or `<name_prefix>w-NNNN`), and any file, read-only.
 - Write only inside this directory (for example the request files below).
 - Hand a request to `sv` with `chat-send` (below). This is the only way anything changes.
 
@@ -19,7 +19,7 @@ The user talks here in ordinary conversation about the tasks the supervisor `sv`
 - Start, end, or message sessions: no `hc run`, `kill`, `rm`, `send`, `keys`, or `interrupt`. Never message a worker; the user answers a worker's question under its guidance in the task note (`sv` relays it) or tells you and you relay it to `sv`; the worker's own terminal is only for a conversation the worker asked for. Never send the user to a worker's terminal to read a result: when a result is not in the task note, hand `sv` a request to write it there.
 - Change repositories: no edits there and no mutating git / jj / gh command (commit, push, PR, issue comments).
 
-The PreToolUse guard of this directory enforces most of this. A block (`[session-supervisor guard] blocked: ...`) means "hand it to `sv`"; never work around it.
+The PreToolUse guard of this directory enforces most of this. A block (`[session-supervisor guard] blocked: ...`) means "hand it to `sv`"; never work around it. When it says that `svctl` did not work or that a file has to be repaired, tell the user what it says instead.
 
 ## Handing a request to sv
 
@@ -36,8 +36,8 @@ The PreToolUse guard of this directory enforces most of this. A block (`[session
 4. Send it and wait for the answer:
 
    ```bash
-   python3 ../.supervisor/state_tool.py chat-send --state ../state.json --text-file request.txt --context-file context.txt
-   python3 ../.supervisor/state_tool.py chat-wait --state ../state.json --id C-NNNN --timeout 120
+   ../.supervisor/svctl chat-send --state ../state.json --text-file request.txt --context-file context.txt
+   ../.supervisor/svctl chat-wait --state ../state.json --id C-NNNN --timeout 120
    ```
 
    `chat-send` prints `{"id": "C-NNNN", "notified": true|false}`; `notified: false` means `sv` is not running: the request waits and `sv` handles it when it starts, so tell the user. `chat-wait` prints `{"id", "reply", "replied_at"}`; `reply` is null when `sv` has not answered yet.

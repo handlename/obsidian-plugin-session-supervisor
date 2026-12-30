@@ -21,9 +21,9 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 SKILL = TESTS.parent
-SCRIPT = SKILL / "scripts" / "state_tool.py"
+SCRIPT = TESTS / "python" / "scripts" / "state_tool.py"
 FIXTURES = TESTS / "fixtures"
-sys.path.insert(0, str(SKILL / "scripts"))
+sys.path.insert(0, str(SCRIPT.parent))
 
 import state_tool as st  # noqa: E402
 
@@ -1888,7 +1888,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(entries[0]["matcher"], "Edit|MultiEdit|Write|NotebookEdit|Bash")
         self.assertEqual(entries[0]["hooks"][0]["command"],
                          f"python3 {target / '.supervisor' / 'state_tool.py'} guard --dir {target}; [ $? -eq 3 ] && exit 2; exit 0")
-        self.assertIn("state_tool.py guard", (target / "CLAUDE.md").read_text(encoding="utf-8"))
+        self.assertIn("svctl guard", (target / "CLAUDE.md").read_text(encoding="utf-8"))
 
     def test_adds_guard_to_existing_setup(self):
         target = self.root / "sup"
@@ -2015,7 +2015,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(st.parse_locations(text), ({"clone_root": "~/src", "work_root": str(self.root / "sup-work"), "worktree_root": "~/.claude-worktrees"}, []))
         self.assertIn("prepare-dir` and `prepare-worktree` are the only commands that write outside", text)
         self.assertEqual(st.parse_herdr(text), ({"max_workers": 8}, []))
-        self.assertIn("The allowed exceptions are `state_tool.py prepare-dir`, `prepare-worktree`, and `remove-worktree`", text)
+        self.assertIn("The allowed exceptions are `svctl prepare-dir`, `prepare-worktree`, and `remove-worktree`", text)
 
     def test_appends_locations_to_existing_claude_md(self):
         target = self.root / "sup"
@@ -2087,7 +2087,7 @@ class AdvisorBriefTest(unittest.TestCase):
         self.write(f"- name_prefix: work-\n- advisor: {self.adv}\n")
         brief = st.advisor_brief(str(self.sup))
         self.assertIn(f"terminal `work-sv-advisor`, started by `sv.sh` in `{self.adv}`", brief)
-        self.assertIn(f"python3 {self.sup}/.supervisor/state_tool.py digest --state {self.sup}/state.json", brief)
+        self.assertIn(f"{self.sup}/.supervisor/svctl digest --state {self.sup}/state.json", brief)
         self.assertIn("Workers (`work-w-NNNN`) do not ask you", brief)
         self.assertNotRegex(brief, r"\{[a-z_.]+\}")
 
@@ -5874,7 +5874,7 @@ def pair_values(value):
     return nv(status, assignee)
 
 
-class StatusShortcutTest(unittest.TestCase):
+class StatusShortcutFixtureTest(unittest.TestCase):
     CTX = {"untracked": {"tracked": False}, "active": dict(LIVE, active=True), "idle": LIVE, "paused": PAUSED, "stub": STUB,
            "project": dict(PROJ, active=True), "project_idle": PROJ, "project_paused": dict(PROJ, hold="pause"),
            "held": dict(LIVE, open_ua=True, confirmable=True), "waiting": dict(LIVE, open_ua=True), "not_confirmable": dict(LIVE, open_ua=True, not_confirmable=True), "project_done": dict(PROJ, active=True, open_ua=True, done_proposed=True),
@@ -5965,6 +5965,11 @@ class StatusShortcutTest(unittest.TestCase):
                 self.assertEqual((got["event"], got["row"]), (event, row))
         every = {(i, f) for i, m in enumerate(moves) for f in m["from"]}
         self.assertEqual(every - covered, set())
+
+    def test_moves_fixture(self):
+        """The cases for the Go test of the moves (TestMoves); `to` of a case comes from src/moves.json there too."""
+        rows = [{"kind": k, "label": label, "from": f, "ctx": self.CTX[c], "event": e, "row": r} for k, label, f, c, e, r in self.CASES]
+        check_fixture(self, FIXTURES / "move-events.json", "[\n" + ",\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n]\n")
 
     def test_values_are_note_values(self):
         for m in shortcut_moves():
@@ -6245,8 +6250,8 @@ class VaultGuardTest(unittest.TestCase):
             sup = os.path.realpath(tmp)
             for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")):
                 message = st.guard_decision({"tool_name": tool, "tool_input": {key: f"{sup}/vault/2026/11/x.md"}, "cwd": sup}, sup, {})
-                self.assertIn("vault notes are written only by state_tool commit", message)
-            self.assertIn("vault notes are written only by state_tool commit",
+                self.assertIn("vault notes are written only by svctl commit", message)
+            self.assertIn("vault notes are written only by svctl commit",
                           st.guard_decision({"tool_name": "Write", "tool_input": {"file_path": "vault/Supervisor.md"}, "cwd": sup}, sup, {}))
             self.assertIsNone(st.guard_decision({"tool_name": "Write", "tool_input": {"file_path": f"{sup}/notes.md"}, "cwd": sup}, sup, {}))
             self.assertIsNone(st.guard_decision({"tool_name": "Write", "tool_input": {"file_path": f"{sup}/vaults/x.md"}, "cwd": sup}, sup, {}))
@@ -8631,7 +8636,8 @@ class ChatSessionTest(unittest.TestCase):
         for command in ("hc send w-0001 'push して'", "hc run --bg --label sv=worker claude x", "hc kill w-0001",
                         "hc interrupt w-0001", "python3 ../.supervisor/state_tool.py commit --state ../state.json --candidate c",
                         "python3 ../.supervisor/state_tool.py chat-reply --state ../state.json --id C-0001 --text x",
-                        "sh -c 'python3 ../.supervisor/state_tool.py setup --dir ..'", "git -C /repo push",
+                        "sh -c 'python3 ../.supervisor/state_tool.py setup --dir ..'", "bash /s/skill/scripts/setup.sh --dir ..",
+                        "/s/skill/scripts/setup.sh", "git -C /repo push",
                         "../.supervisor/svctl commit --state ../state.json --candidate c", "/plugin/build/svctl setup --dir ..",
                         "sh -c '../.supervisor/svctl setup --dir ..'", "env X=1 svctl chat-reply --id C-0001 --text x", "svctl session restart"):
             with self.subTest(command=command):
@@ -8668,7 +8674,7 @@ class ChatSessionTest(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(SCRIPT), "setup", "--dir", str(target)], capture_output=True, text=True, env=env)
         launcher = target / "sv.sh"
         self.assertIn(f"created: {launcher}", proc.stdout)
-        self.assertEqual(launcher.read_bytes(), (SKILL / "assets" / "sv.sh").read_bytes())
+        self.assertEqual(launcher.read_bytes(), (TESTS / "python" / "assets" / "sv.sh").read_bytes())
         self.assertTrue(os.access(launcher, os.X_OK))
         write = {"tool_name": "Write", "tool_input": {"file_path": str(target / "sv.sh")}, "cwd": str(target)}
         self.assertIsNotNone(st.guard_decision(write, str(target), {}))
@@ -9016,7 +9022,7 @@ class ObsidianVaultTest(unittest.TestCase):
         memo.mkdir()
         self.claude_md(f"## Locations\n- vault: {memo}\n")
         found = st.path_violation(str(memo / "a.md"), str(self.sup), str(self.sup), str(self.root / "config"), [str(self.root)])
-        self.assertIn("vault notes are written only by state_tool commit", found)
+        self.assertIn("vault notes are written only by svctl commit", found)
 
     def test_note_props(self):
         props, errors = st.parse_note_props("## Note props\n- done: para=Archive, completed_at={now}, archived_at={now}\n"
@@ -9469,11 +9475,11 @@ class SharedVaultRootTest(unittest.TestCase):
 
     def test_guard_covers_the_root(self):
         self.claude_md(f"vault: {self.v}", "root: sv1")
-        self.assertIn("vault notes are written only by state_tool commit", self.guard(self.v / "sv1/2026/11/x.md"))
+        self.assertIn("vault notes are written only by svctl commit", self.guard(self.v / "sv1/2026/11/x.md"))
         self.assertIn("outside the supervisor directory", self.guard(self.v / "CLAUDE.md"))
         self.claude_md("root: sv1")
         self.assertIsNone(self.guard(self.sup / "vault/other.md"))
-        self.assertIn("vault notes are written only by state_tool commit", self.guard(self.sup / "vault/sv1/x.md"))
+        self.assertIn("vault notes are written only by svctl commit", self.guard(self.sup / "vault/sv1/x.md"))
 
     def test_guard_allows_only_the_reference_file(self):
         self.claude_md(f"vault: {self.v}", "root: sv1", f"reference: {self.ref}")
@@ -9482,7 +9488,7 @@ class SharedVaultRootTest(unittest.TestCase):
         for path in (self.ref.parent / "other.md", self.ref.parent / "sub/work.md", self.ref.parent, self.base / "work.md",
                      self.v / "other.md"):
             self.assertIn("outside the supervisor directory", self.guard(path), path)
-        self.assertIn("vault notes are written only by state_tool commit", self.guard(self.v / "sv1/x.md"))
+        self.assertIn("vault notes are written only by svctl commit", self.guard(self.v / "sv1/x.md"))
         link = self.base / "link.md"
         link.symlink_to(self.ref)
         self.assertIsNone(self.guard(link))
@@ -9512,7 +9518,7 @@ class SharedVaultRootTest(unittest.TestCase):
                 self.assertIn("written only by setup or commit", self.guard(protected))
         note = self.v / "sv1/x.md"
         with mock.patch.object(st, "notes_root", return_value=(str(self.v / "sv1"), "sv1", str(note))):
-            self.assertIn("vault notes are written only by state_tool commit", self.guard(note))
+            self.assertIn("vault notes are written only by svctl commit", self.guard(note))
 
     def test_digest_shows_the_reference(self):
         env = self.env()

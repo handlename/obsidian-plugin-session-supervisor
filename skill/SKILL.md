@@ -11,7 +11,7 @@ One supervisor session, Claude Code running in the Herdr terminal `sv` in a dedi
 
 1. splits the task by directory and starts one worker session per directory (git: inside a worktree under `worktree_root`; non-git: at most one running worker per directory tree), in any turn, as soon as the rules allow it,
 2. detects when a worker's turn ends (the worker's `hc send <name_prefix>sv` report signal, `hc`'s notes about blocked and exited children, and `sv-watch`, which also finds missed signals),
-3. verifies the result with `state_tool.py observe`: a committed branch (pushed / PR, by a worker, only when the user explicitly allowed it in this chat or told that worker to in its own session), or result files recorded under the directory,
+3. verifies the result with `svctl observe`: a committed branch (pushed / PR, by a worker, only when the user explicitly allowed it in this chat or told that worker to in its own session), or result files recorded under the directory,
 4. keeps the verified worker's session open for follow-ups (6.7 (a)) instead of starting a new session for each small request, and terminates the task's workers without asking once the user confirms the task complete (or cancels it), based on the user's one-time termination consent, and
 5. records every state change in `state.json` and in the task and project notes of the Obsidian vault, whose kanban note (default `Supervisor.md`) is the dashboard.
 
@@ -19,7 +19,7 @@ The supervisor decides where to delegate without asking the user: it picks the m
 
 A task may belong to a **project** (6.10): an id, a name, a context document (a GitHub issue or a Notion page), a project directory under `work_root`, and a **project manager** session that the supervisor starts there. The manager only reads (repositories, PRs, the context document) and returns decisions in a `project-report` block: verdicts on the reviews the supervisor requests after verifying a project worker's `done` (the worker is kept, and later terminated, only after an approval), redo work, new-task proposals (started only after the user approves), and questions (a question about one task goes to that task's note, so the project note holds only project-level questions and the knowledge, `## 知見`, that the tasks taught). Project workers send questions about other work of the project to the manager directly and wait with `awaiting_manager`. When `## Locations` sets `advisor`, an **advisor** session (ご意見番, `sv-advisor`, started by `sv.sh`, not tracked in `state.json`) holds knowledge across projects, and managers ask it for opinions (6.10). Tasks without a project behave as before.
 
-Determinism lives in `scripts/state_tool.py` (Python 3 stdlib): validated atomic commits, status derivation, note writing, the recovery digest, report parsing, the project roster, wait timeouts, read-only git / gh facts (`observe`), and the mapping of a manager's report to actions. The supervisor (the LLM) only operates sessions through `hc` and `state_tool.py`, delegates investigations to subagents, and makes judgments.
+Determinism lives in `svctl` (a Go command that `setup` puts at `<dir>/.supervisor/svctl`; a bare `svctl` below means this file): validated atomic commits, status derivation, note writing, the recovery digest, report parsing, the project roster, wait timeouts, read-only git / gh facts (`observe`), and the mapping of a manager's report to actions. The supervisor (the LLM) only operates sessions through `hc` and `svctl`, delegates investigations to subagents, and makes judgments.
 
 Every task and project also has a note in the Obsidian vault (`vault` in `## Locations`, default `<dir>/vault`), tagged `supervised` and joined to `state.json` by its `uid`. The note holds what the item means (title, `## 概要` with the request, `status`, `assignee`, `summary`, `## 完了条件`, `## 完了報告`, `## アクション`, `## 成果物`, `## ログ`); `state.json` (schema 3) holds runtime data only. The user delegates from Obsidian by setting a note to `backlog` / `agent` (the worker starts without a chat message), answers user actions and writes requests to the agent (`### @agent`) inside the note, and moves cards on the kanban note (`dashboard`, default `Supervisor.md`). Long instructions belong in notes or in `sv-chat`: the `sv` input box is shared with `hc`'s signals (section 2, C3). `commit` also writes each note's `task_id` / `project_id` so the kanban shows the IDs (a task card shows its project as the `parent` link), and the supervisor keeps a one-line `summary` of where each item stands on its card. The supervisor reads those changes with `notes-scan` (6.13), woken by the `sv-watch` terminal, and writes notes only through `commit --notes` (section 4).
 
@@ -78,10 +78,10 @@ The procedures use these commands; the words in the left column are the verbs us
 | Capability | How | Used for |
 | :--- | :--- | :--- |
 | Start a session | 6.2: `prepare-worktree` (git), then a candidate with `runtime`, `handle`, and a uuid4 `session_id`, then `launch-plan --run` | Launching workers and managers |
-| List sessions | `python3 "<dir>/.supervisor/state_tool.py" observe-hc --state "<dir>/state.json"` (one row per herdr worker and manager: `observed_state`, `status_state`, `turn`, `blocked_msg`, `exit_code`, `reason`, `parent`) | Reconciliation (6.4) |
+| List sessions | `"<dir>/.supervisor/svctl" observe-hc --state "<dir>/state.json"` (one row per herdr worker and manager: `observed_state`, `status_state`, `turn`, `blocked_msg`, `exit_code`, `reason`, `parent`) | Reconciliation (6.4) |
 | Get one session | `hc get <terminal> --json` (`state`, `status`, `turn`, `parent`, `foreground.cwd`) | Checking one worker or manager |
-| Read the latest message | First `hc wait <terminal> --timeout 60`: a session sends its report signal as its last tool call, just before its final message, so wait until it stops working. Then `python3 "<dir>/.supervisor/state_tool.py" last-message --state "<dir>/state.json" --id <worker id or p-NNNN> --out "<dir>/.supervisor/last-message.txt"`: the last assistant message of the session's Claude transcript (found by `session_id` and `cwd`), and its `message_ref` (the entry's uuid). When the transcript cannot be read, `hc read --lines 200 <terminal>` with `message_ref` `hc:<handle>:<turn>` | Reading the report block (6.3, 6.11) |
-| Send a message | `hc send <terminal> "<text>"`; several lines: `state_tool.py send` | Nudges, resubmission requests, follow-up and push messages, answers (blockers too, 6.3 step 4) |
+| Read the latest message | First `hc wait <terminal> --timeout 60`: a session sends its report signal as its last tool call, just before its final message, so wait until it stops working. Then `"<dir>/.supervisor/svctl" last-message --state "<dir>/state.json" --id <worker id or p-NNNN> --out "<dir>/.supervisor/last-message.txt"`: the last assistant message of the session's Claude transcript (found by `session_id` and `cwd`), and its `message_ref` (the entry's uuid). When the transcript cannot be read, `hc read --lines 200 <terminal>` with `message_ref` `hc:<handle>:<turn>` | Reading the report block (6.3, 6.11) |
+| Send a message | `hc send <terminal> "<text>"`; several lines: `svctl send` | Nudges, resubmission requests, follow-up and push messages, answers (blockers too, 6.3 step 4) |
 | Terminate a session | `hc kill <terminal>`, then `hc rm <terminal>`, then for a git worker `remove-worktree --path <worktree_path>` (6.3 step 6) | Finishing workers and managers |
 | Run a subagent with a brief and a `model` | `Agent` | Questions and investigations (6.0) |
 | Watch notes and forwarded session changes | The `sv-watch` terminal (section 3) | Waking `sv` on note changes and on notes `hc` sent to an earlier `sv` |
@@ -89,7 +89,7 @@ The procedures use these commands; the words in the left column are the verbs us
 | Track PR status | The same `sv-watch`, through read-only `gh api`, for every `pr` row of a live task (6.18) | Waking `sv` with `pr-status:` messages, and `pr-ci:` / `pr-conflict:` messages (6.19) |
 | Read and answer chat requests | `chat-inbox` and `chat-reply` (6.14) | The user's requests from `sv-chat` |
 
-`<terminal>` is the session's `terminal` in `observe-hc` and `digest` (`<name_prefix><handle>`, equal to `handle` without a `name_prefix`); the ids passed to `state_tool.py` (`--id`, `--worker`, `--project`) and `message_ref` stay unprefixed.
+`<terminal>` is the session's `terminal` in `observe-hc` and `digest` (`<name_prefix><handle>`, equal to `handle` without a `name_prefix`); the ids passed to `svctl` (`--id`, `--worker`, `--project`) and `message_ref` stay unprefixed.
 
 There is no rename (a session's name is set once at start), no push notification, and no delete. `hc` never refuses a start because of the kind of turn: the rules of this file decide when to start.
 
@@ -114,12 +114,12 @@ Every state change runs this set. Never skip it, never batch unrelated edits acr
 3. Commit (`--notes` only when there are note ops):
 
    ```bash
-   python3 "<dir>/.supervisor/state_tool.py" commit --state "<dir>/state.json" --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json"
+   "<dir>/.supervisor/svctl" commit --state "<dir>/state.json" --candidate "<dir>/state.next.json" --notes "<dir>/state.next.notes.json"
    ```
 
 4. Exit 0 means the state was committed; it prints `{"rev": n, "notes_written": [...], "notes_deferred": [...], "notes_failed": [...], "note_problems": [...]}`. `notes_deferred`: the user changed that note's status or assignee after your scan, so its props were not written; the next `notes-scan` reports the change. `notes_failed`: the next commit re-applies the write once (twice at most, then it warns). Tell the user `note_problems` (for example an `art_set` row the user deleted).
 5. Non-zero exit means nothing of this candidate was written: the `error:` lines on stderr name each violated invariant or malformed field, and `state.json` and this candidate's note ops are unchanged (the re-application of an earlier commit's unwritten note changes, step 4, may already have happened; that is committed state). Copy `state.json` again (never reuse the rejected candidate), redo the edit correctly, and commit again. Never bypass the invariants. When the error says a note changed after `notes-scan`, or a delivery check (`termination requested but task lacks ...`) or a follow-up url check fails, the user may have edited the note meanwhile: run `notes-scan` again, handle its events, and rebuild the candidate and the ops from fresh copies.
-6. Follow-ups: in every candidate that records a newly verified `pr` artifact (6.3 step 6, 6.3 step 7 "Verification", and 6.4 for an external archive or a missing worker that reappeared), run `state_tool.py follow-ups` once, after all Edits and right before step 3, as [references/state-change-details.md](references/state-change-details.md) (Follow-ups) says. Its exit 1 is not a failure of the state-change set.
+6. Follow-ups: in every candidate that records a newly verified `pr` artifact (6.3 step 6, 6.3 step 7 "Verification", and 6.4 for an external archive or a missing worker that reappeared), run `svctl follow-ups` once, after all Edits and right before step 3, as [references/state-change-details.md](references/state-change-details.md) (Follow-ups) says. Its exit 1 is not a failure of the state-change set.
 
 Note ops (all idempotent; `commit` fills a missing action `id`, `UA-` or `AA-` by kind (section 5), and artifact `n`):
 
@@ -151,12 +151,12 @@ Artifacts, work branches, and the completion report, whenever you record a verif
 - `## 成果物` lists only what the user reviews or reads: `pr`, `ci`, `file`, `doc`, and `explainer` rows. Record a git worker's branch and verified head in the task's `branches` (`{ref: "<cwd>#<branch>", head, pushed}`), never as a `branch` or `commit` row.
 - In the candidate in which a task's work finishes (`commit` would add the completion ask), add `report_set` with the completion report, written from what you verified, with the result and evidence of each done criterion; `commit` fails with `the work of T-xxxx is finished: add report_set` otherwise.
 
-Figures and explainer pages: when a report carries `figures` (images in the worker's figures folder `<dir>/.supervisor/figures/<worker id>/`) or `explainers` (pages there), copy each with `state_tool.py attach` in the candidate that records the report, and put each printed `embed` / `link` on its own line, with one line saying what it shows, in the text written for that report (`log`, a guidance body, `report_set`, or `ua_answer`). Also record each page, never a figure, in `## 成果物` with `art_add` (kind `explainer`), whatever the report's status. A gone or rejected figure does not fail the report: `log` what `attach` said. Command, folders, and rules: [references/state-change-details.md](references/state-change-details.md).
+Figures and explainer pages: when a report carries `figures` (images in the worker's figures folder `<dir>/.supervisor/figures/<worker id>/`) or `explainers` (pages there), copy each with `svctl attach` in the candidate that records the report, and put each printed `embed` / `link` on its own line, with one line saying what it shows, in the text written for that report (`log`, a guidance body, `report_set`, or `ua_answer`). Also record each page, never a figure, in `## 成果物` with `art_add` (kind `explainer`), whatever the report's status. A gone or rejected figure does not fail the report: `log` what `attach` said. Command, folders, and rules: [references/state-change-details.md](references/state-change-details.md).
 
 Wording elsewhere in this file and its references maps to schema 3 as follows: add / remove a user action = `ua_add` / `ua_ack`; append / replace an artifact group = `art_add` / `art_replace_group` (a later `url` = `art_set`); record / replace a work branch = an entry of the task's `branches` (Work branches, [references/state-change-details.md](references/state-change-details.md)); record a follow-up = `ua_add {kind: req}` from this chat, `ua_adopt` of the user's `### @agent` from the note (6.7); `task.request` = the `request` of `note-show` (the `依頼の原文` callout when present, otherwise `## 概要`), which also prints the bodies and answers of the open actions and `requests`, every open `req` item including unnumbered ones, the note's `path` (relative to the notes folder), and its absolute `abs_path`:
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" note-show --state "<dir>/state.json" --uid 20261109_221500
+"<dir>/.supervisor/svctl" note-show --state "<dir>/state.json" --uid 20261109_221500
 ```
 
 ### 5. User actions
@@ -186,7 +186,7 @@ Turn outline: every turn (the user's chat, a signal, a `sv-watch` message) start
 
 Every fact from outside `<dir>` reaches the supervisor as a result file in `<dir>/.supervisor/observations/`. [references/observer-brief.md](references/observer-brief.md) has the fields of every purpose.
 
-1. Fixed facts: `python3 "<dir>/.supervisor/state_tool.py" observe --state "<dir>/state.json" --purpose <purpose> --id <id> --target <name>=<value> ...` runs the read-only git / gh commands of the purpose, writes `<purpose>-<id>.json`, and prints it. Purposes: repository candidates (`locate`, 6.1), repository kind (`kind`, 6.1), base branch (`base`, 6.2), verification (`verify-git`, `verify-files`, 6.3; `verify-remote` for a cloud worker), repo-side checks (`repo-side`, 6.4), the PR state of a branch (`pr-state`, 6.3 step 7 and 6.7), and the user's git identity (`git-identity`, cloud workers). `<id>` is the worker id (the task id for `kind` and `locate`; for `pr-state`, the worker being started or the worker that pushes).
+1. Fixed facts: `"<dir>/.supervisor/svctl" observe --state "<dir>/state.json" --purpose <purpose> --id <id> --target <name>=<value> ...` runs the read-only git / gh commands of the purpose, writes `<purpose>-<id>.json`, and prints it. Purposes: repository candidates (`locate`, 6.1), repository kind (`kind`, 6.1), base branch (`base`, 6.2), verification (`verify-git`, `verify-files`, 6.3; `verify-remote` for a cloud worker), repo-side checks (`repo-side`, 6.4), the PR state of a branch (`pr-state`, 6.3 step 7 and 6.7), and the user's git identity (`git-identity`, cloud workers). `<id>` is the worker id (the task id for `kind` and `locate`; for `pr-state`, the worker being started or the worker that pushes).
 2. It reports facts; the calling procedure holds the rules. When a fact that the rules need is `null` because its command is in `errors`, it was not observed: run `observe` once more, and if that fails too, do not verify or terminate, and tell the user. Never type the git / gh commands yourself instead.
 3. Questions and investigations about code or files go to an observer subagent with purpose `question`: fill the brief in references/observer-brief.md, run it on model `haiku`, and relay the answer from its result file. Never read target files yourself, not even as a fallback.
 
@@ -280,7 +280,7 @@ Several tasks delegated in one message form a `batch` whose results the user con
 
 #### 6.18 PR status tracking
 
-`sv-watch` tracks every `pr` row of a live task and sends `pr-status:` messages; record each with `state_tool.py pr-status` in its own candidate, and keep the PR status in the task's `summary`. Procedure: [references/queues-batches-prs.md](references/queues-batches-prs.md).
+`sv-watch` tracks every `pr` row of a live task and sends `pr-status:` messages; record each with `svctl pr-status` in its own candidate, and keep the PR status in the task's `summary`. Procedure: [references/queues-batches-prs.md](references/queues-batches-prs.md).
 
 #### 6.19 CI failure and conflict response
 
@@ -292,10 +292,10 @@ A task that waits for a PR review or another third party shows `waiting` / `exte
 
 ### 7. Recovery (compact / resume / clear / re-creation)
 
-The SessionStart hook runs `state_tool.py digest` and injects at most 10,000 characters: the state path, `rev`, `session_ids` (desktop-app supervisor sessions of earlier versions; unused on Herdr), whether `termination_consent` exists, user actions (a follow-up ends with `[follow-up <rule> <close_on>]` and its PR url when the description does not contain it), one line per task, and the instruction to run the Capability check and reconciliation before acting. When `## Locations` has `reference`, the digest's `reference:` line names that file: read it before step 1 below (it says `missing` when the file does not exist yet; create it when there is something to record). When the vault cannot be read, the digest shows `<uid> (<note path>)` instead of titles; it also lists the notes on hold for invalid values. If the digest is missing (hook did not fire), run it yourself:
+The SessionStart hook runs `svctl digest` and injects at most 10,000 characters: the state path, `rev`, `session_ids` (desktop-app supervisor sessions of earlier versions; unused on Herdr), whether `termination_consent` exists, user actions (a follow-up ends with `[follow-up <rule> <close_on>]` and its PR url when the description does not contain it), one line per task, and the instruction to run the Capability check and reconciliation before acting. When `## Locations` has `reference`, the digest's `reference:` line names that file: read it before step 1 below (it says `missing` when the file does not exist yet; create it when there is something to record). When the vault cannot be read, the digest shows `<uid> (<note path>)` instead of titles; it also lists the notes on hold for invalid values. If the digest is missing (hook did not fire), run it yourself:
 
 ```bash
-python3 "<dir>/.supervisor/state_tool.py" digest --state "<dir>/state.json"
+"<dir>/.supervisor/svctl" digest --state "<dir>/state.json"
 ```
 
 Then:

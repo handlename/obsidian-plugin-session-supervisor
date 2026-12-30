@@ -27,7 +27,7 @@ export function noteBody(text: string): string[] {
 }
 
 /**
- * The `when` guards of the moves, from the note body (state_tool.py's note format).
+ * The `when` guards of the moves, from the note body (svctl's note format).
  * A finished task shows in progress/user with only its completion ask (auto=task_done) open, or done/agent when it
  * belongs to a batch and waits for its batch confirmation task; a project the manager proposes as done shows in
  * progress/user with its completion ask.
@@ -71,7 +71,7 @@ export interface NoteState {
 }
 
 /**
- * `status/assignee` as state_tool reads it. A drag on the user's kanban changes only the status, so until the
+ * `status/assignee` as svctl reads it. A drag on the user's kanban changes only the status, so until the
  * supervisor writes the pair, `external` outside `waiting` means the user, and `user` in `waiting` means external.
  */
 function notePair(status: string, assignee: string): string {
@@ -126,8 +126,8 @@ export function reasonOf(text: string, section: string): string {
 
 /**
  * text with reason as the body of `## <section>`: an existing one is replaced, or removed when reason is blank; a new
- * one goes where state_tool keeps `## 完了報告`, before `## 関連ノート`, `## 関連資料`, or `## ログ`, else at the end.
- * state_tool keeps sections it does not know as they are.
+ * one goes where svctl keeps `## 完了報告`, before `## 関連ノート`, `## 関連資料`, or `## ログ`, else at the end.
+ * svctl keeps sections it does not know as they are.
  */
 export function withReason(
 	text: string,
