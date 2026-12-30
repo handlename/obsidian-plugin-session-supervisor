@@ -183,7 +183,7 @@ def test_a_guard_that_does_not_work_stops_everything_until_run_setup(old, skill,
             assert done.returncode == 2, (role, call)
             assert "[session-supervisor guard] blocked: svctl, which checks" in done.stderr and "Run setup" in done.stderr
             # The cause, in the words of the shell or of Go.
-            cause = {"missing": "No such file", "not executable": "ermission denied", "panic": "panic: crash", "killed": "exit code 137"}.get(how, "exit code")
+            cause = {"missing": "exit code 127", "not executable": "ermission denied", "panic": "panic: crash", "killed": "exit code 137"}.get(how, "exit code")
             assert cause in done.stderr
             # Sessions that started before the switch.
             done = old.run("/bin/sh", "-c", before[role], input=json.dumps(call))
