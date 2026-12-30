@@ -4,6 +4,7 @@ package guard
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -56,7 +57,7 @@ func Decide(payload any, dir string, getenv func(string) string, role string) (s
 			case locations.Unusable(err):
 				t.unknown = true
 			default:
-				return "", err
+				return "", unreadable(dir, err)
 			}
 		}
 		violations = BashViolations(value, role, t)
@@ -111,7 +112,11 @@ func notesOf(dir string) (notes, reference string, err error) {
 	if locations.Unusable(err) {
 		return locations.DefaultVault(dir), "", nil
 	}
-	return "", "", err
+	return "", "", unreadable(dir, err)
+}
+
+func unreadable(dir string, err error) error {
+	return fmt.Errorf("%w. The user has to repair %s", err, py.Join(dir, "CLAUDE.md"))
 }
 
 func pathViolation(path, cwd, dir, config string, temp []string, allowReference bool, notes, reference string) string {

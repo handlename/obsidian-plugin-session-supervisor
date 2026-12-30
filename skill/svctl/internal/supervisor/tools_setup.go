@@ -33,7 +33,8 @@ func supervisorSettings() *Obj {
 // reported is one line of what setup did: a status and the path, which may be followed by a remark.
 type reported struct{ status, path string }
 
-type hook struct{ event, matcher, command string }
+// hook is one that setup installs. earlier is the command that the setups before svctl wrote for it.
+type hook struct{ event, matcher, command, earlier string }
 
 func insideGit(path string) bool {
 	for dir := locations.Real(path); ; dir = py.Dir(dir) {
@@ -105,26 +106,22 @@ func cmdSetup(a args.Values) (int, error) {
 	if err := makeDirs(py.Join(target, ".supervisor")); err != nil {
 		return 0, err
 	}
-	script, statePath := py.Join(target, ".supervisor/"+stateTool), py.Join(target, "state.json")
+	script, svctl, statePath := py.Join(target, ".supervisor/"+stateTool), py.Join(target, ".supervisor/svctl"), py.Join(target, "state.json")
 	var report []reported
 	if a.S("skill") != "" {
 		// Before the script that passes calls on to it. A failure up to here leaves the installed version in use.
-		dest := py.Join(target, ".supervisor/svctl")
-		status, err := installSelf(dest, target)
+		status, err := installSelf(svctl, target)
 		if err != nil {
 			return 0, err
 		}
-		report = append(report, reported{status, dest})
+		report = append(report, reported{status, svctl})
 	}
 	status, err := installFile(py.Join(SkillDir, "scripts/"+stateTool), script)
 	if err != nil {
 		return 0, err
 	}
 	report = append(report, reported{status, script})
-	wanted := []hook{
-		{"SessionStart", "startup|resume|clear|compact", "python3 " + py.Quote(script) + " digest --state " + py.Quote(statePath)},
-		{"PreToolUse", guardMatcher, guardHookCommand(script, target, "")},
-	}
+	wanted := []hook{digestHook(target), guardHook(target, target, "")}
 	// A model the user already chose is kept; the Capability check (references/capability-check.md) reports a non-opus supervisor.
 	if status, err = installHooks(settingsPath, settings, wanted, supervisorSettings()); err != nil {
 		return 0, err
@@ -153,10 +150,13 @@ func cmdSetup(a args.Values) (int, error) {
 	}
 	for _, step := range []func() ([]reported, error){
 		func() ([]reported, error) { return setupVault(target) },
-		func() ([]reported, error) { return setupChat(target, script) },
+		func() ([]reported, error) { return setupChat(target) },
 		func() ([]reported, error) { return setupLauncher(target) },
 		func() ([]reported, error) {
 			return installAsset("references/core-rules.md", py.Join(target, coreRules))
+		},
+		func() ([]reported, error) {
+			return setupProjectHooks(target, func(h hook) hook { return h }), nil
 		},
 	} {
 		done, err := step()
@@ -210,7 +210,7 @@ func tryBinary(binary, dir string) error {
 	if got := strings.TrimSpace(done.Stdout); done.Code != 0 || got != SourceHash {
 		return fmt.Errorf("version printed %q instead of %q", got, SourceHash)
 	}
-	hook := py.Quote(binary) + guardHookEnd(dir, "")
+	hook := guardHookCommand(binary, dir, "")
 	for _, try := range []struct {
 		command string
 		want    int
@@ -324,15 +324,14 @@ func setupVault(dir string) ([]reported, error) {
 
 // setupChat prepares <dir>/chat, where the free-form session sv-chat runs: its guard (role chat) and its brief CLAUDE.md,
 // which is overwritten when it differs, so that it stays in step with the chat subcommands.
-func setupChat(dir, script string) ([]reported, error) {
+func setupChat(dir string) ([]reported, error) {
 	chat := py.Join(dir, chatDir)
 	settingsPath := py.Join(chat, ".claude/settings.json")
 	settings, err := readSettings(settingsPath, []string{"PreToolUse"}, "setup")
 	if err != nil {
 		return nil, err
 	}
-	wanted := []hook{{"PreToolUse", guardMatcher, guardHookCommand(script, chat, "chat")}}
-	status, err := installHooks(settingsPath, settings, wanted, py.Obj("model", supervisorModel))
+	status, err := installHooks(settingsPath, settings, []hook{guardHook(dir, chat, "chat")}, py.Obj("model", supervisorModel))
 	if err != nil {
 		return nil, err
 	}
@@ -361,17 +360,112 @@ func setupLauncher(dir string) ([]reported, error) {
 	return report, os.Chmod(dest, 0o755)
 }
 
-func guardHookCommand(script, dir, role string) string {
-	return "python3 " + py.Quote(script) + guardHookEnd(dir, role)
+func digestHook(dir string) hook {
+	tool, digest := py.Join(dir, ".supervisor/"), " digest --state "+py.Quote(py.Join(dir, "state.json"))
+	return hook{"SessionStart", "startup|resume|clear|compact", py.Quote(tool+"svctl") + digest, "python3 " + py.Quote(tool+stateTool) + digest}
 }
 
-// guardHookEnd is the hook after the tool.
-func guardHookEnd(dir, role string) string {
-	// The guard exits 3 on a block; anything else (missing script, stale copy, crash) must not block the call.
+// guardHook is the guard of the session that runs in dir and belongs to the supervisor directory sup.
+func guardHook(sup, dir, role string) hook {
+	earlier := "python3 " + py.Quote(py.Join(sup, ".supervisor/"+stateTool)) + guardArgs(dir, role) + "; [ $? -eq 3 ] && exit 2; exit 0"
+	return hook{"PreToolUse", guardMatcher, guardHookCommand(py.Join(sup, ".supervisor/svctl"), dir, role), earlier}
+}
+
+func guardArgs(dir, role string) string {
 	if role != "" {
 		role = " --role " + role
 	}
-	return " guard --dir " + py.Quote(dir) + role + "; [ $? -eq 3 ] && exit 2; exit 0"
+	return " guard --dir " + py.Quote(dir) + role
+}
+
+// guardHookCommand lets a call through only on the exit code that means "allowed", and Claude Code blocks it on 2. So a
+// guard that is missing, cannot run, or crashes stops everything it covers (ADR 45). What the shell or svctl printed
+// before the last line names the cause.
+func guardHookCommand(svctl, dir, role string) string {
+	return py.Quote(svctl) + guardArgs(dir, role) + " --hook; code=$?; [ $code -eq 10 ] && exit 0; [ $code -eq 3 ] && exit 2; " +
+		`echo "[session-supervisor guard] blocked: svctl, which checks every edit and command, did not work (exit code $code; ` +
+		`the cause is above), so all of them are stopped. Only the user can repair this, with Run setup in the settings of the ` +
+		`Obsidian plugin Session Supervisor. Tell the user, and do not work around it." >&2; exit 2`
+}
+
+// setupProjectHooks brings the guards of the open projects up to date, as prepare-dir --project does for one. What it
+// cannot update it reports, and goes on.
+func setupProjectHooks(dir string, change func(hook) hook) []reported {
+	statePath := py.Join(dir, "state.json")
+	failed := func(path string, problem any) reported {
+		return reported{"NOT UPDATED", fmt.Sprintf("%s (%v)", path, problem)}
+	}
+	// Of any schema version: a state that has yet to be migrated has projects too.
+	value, err := readJSON(statePath)
+	state, ok := value.(*Obj)
+	if err != nil {
+		return []reported{failed("the guards of the projects", "cannot read "+statePath+": "+errorText(err))}
+	} else if !ok {
+		return []reported{failed("the guards of the projects", statePath+" holds no object")}
+	}
+	var report []reported
+	for _, project := range objects(state.L("projects")) {
+		dest := project.S("dir")
+		if dest == "" || truthyAt(project, "close") {
+			continue
+		}
+		path := py.Join(dest, ".claude/settings.json")
+		if !py.IsDir(dest) {
+			report = append(report, failed(path, "the directory of "+project.S("id")+" is missing"))
+			continue
+		}
+		settings, err := readSettings(path, []string{"PreToolUse"}, "setup")
+		status := ""
+		if err == nil {
+			status, err = installHooks(path, settings, []hook{change(guardHook(dir, dest, "manager"))}, py.NewObject())
+		}
+		if err != nil {
+			report = append(report, failed(path, errorText(err)))
+			continue
+		}
+		report = append(report, reported{status, path})
+	}
+	return report
+}
+
+// cmdRestoreHooks puts the hooks of the Python version back in the place of the ones of svctl, on the way back to that
+// version (references/setup.md). Its setup adds them beside, and does not know the ones of the projects.
+func cmdRestoreHooks(a args.Values) (int, error) {
+	dir := py.AbsPath(py.ExpandUser(a.S("dir")))
+	script := py.Join(dir, ".supervisor/"+stateTool)
+	done, err := Run(Command{Argv: []string{"python3", script, "version"}, NoInput: true, Timeout: time.Minute})
+	if err != nil {
+		return 0, err
+	}
+	if version := strings.TrimSpace(done.Stdout); done.Code != 0 || version == "" || version == SourceHash {
+		return 0, fail("%s is not the one of the Python version; run the setup of the earlier plugin version first", script)
+	}
+	back := func(h hook) hook { h.command, h.earlier = h.earlier, h.command; return h }
+	var report []reported
+	chat := py.Join(dir, chatDir)
+	for _, folder := range []struct {
+		path  string
+		hooks []hook
+	}{{dir, []hook{back(digestHook(dir)), back(guardHook(dir, dir, ""))}}, {chat, []hook{back(guardHook(dir, chat, "chat"))}}} {
+		path := py.Join(folder.path, ".claude/settings.json")
+		settings, err := readSettings(path, []string{"SessionStart", "PreToolUse"}, "restore-hooks")
+		if err != nil {
+			return 0, err
+		}
+		status, err := installHooks(path, settings, folder.hooks, py.NewObject())
+		if err != nil {
+			return 0, err
+		}
+		report = append(report, reported{status, path})
+	}
+	code := 0
+	for _, r := range append(report, setupProjectHooks(dir, back)...) {
+		if r.status == "NOT UPDATED" {
+			code = 1
+		}
+		fmt.Fprintf(Stdout, "%s: %s\n", r.status, r.path)
+	}
+	return code, nil
 }
 
 func readSettings(path string, events []string, rerun string) (*Obj, error) {
@@ -427,8 +521,9 @@ func hookEntriesOK(hooks any, event string) bool {
 	})
 }
 
-// installHooks adds each missing hook and each missing default key, keeping existing entries. It returns created,
-// updated or exists.
+// installHooks adds each missing hook and each missing default key, keeping existing entries. A hook that is exactly the
+// earlier command of a wanted one gets the wanted command, or goes when that is there too. It returns created, updated or
+// exists.
 func installHooks(path string, settings *Obj, wanted []hook, defaults *Obj) (string, error) {
 	changed := false
 	for _, w := range wanted {
@@ -436,15 +531,40 @@ func installHooks(path string, settings *Obj, wanted []hook, defaults *Obj) (str
 			settings.Set("hooks", py.NewObject())
 		}
 		hooks := settings.O("hooks")
-		entries := hooks.L(w.event)
-		if slices.ContainsFunc(objects(entries), func(e *Obj) bool {
-			return slices.ContainsFunc(objects(e.L("hooks")), func(h *Obj) bool { return h.S("command") == w.command })
-		}) {
-			continue
+		has := func(command string) bool {
+			return slices.ContainsFunc(objects(hooks.L(w.event)), func(e *Obj) bool {
+				return slices.ContainsFunc(objects(e.L("hooks")), func(h *Obj) bool { return h.S("command") == command })
+			})
 		}
-		command := py.Obj("type", "command", "command", w.command)
-		hooks.Set(w.event, append(slices.Clone(entries), py.Obj("matcher", w.matcher, "hooks", []any{command})))
-		changed = true
+		if has(w.earlier) {
+			changed = true
+			var kept []any
+			for _, entry := range objects(hooks.L(w.event)) {
+				var list []any
+				for _, h := range objects(entry.L("hooks")) {
+					if h.S("command") == w.earlier {
+						if has(w.command) {
+							continue
+						}
+						h.Set("command", w.command)
+					}
+					list = append(list, h)
+				}
+				if len(list) < len(entry.L("hooks")) {
+					if len(list) == 0 {
+						continue
+					}
+					entry.Set("hooks", list)
+				}
+				kept = append(kept, entry)
+			}
+			hooks.Set(w.event, kept)
+		}
+		if !has(w.command) {
+			command := py.Obj("type", "command", "command", w.command)
+			hooks.Set(w.event, append(slices.Clone(hooks.L(w.event)), py.Obj("matcher", w.matcher, "hooks", []any{command})))
+			changed = true
+		}
 	}
 	for _, key := range defaults.Keys() {
 		if !settings.Has(key) {

@@ -7,6 +7,7 @@ runs the svctl beside it, and in the skill it answers `setup` and `version`, whi
 
 import json
 import os
+import subprocess
 import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -23,7 +24,14 @@ try:
         sys.exit(0)
     else:
         sys.exit("error: run <dir>/.supervisor/svctl instead")
+    if argv[:1] == ["guard"] and not in_skill:
+        # The hooks of the sessions that started before the switch block a call only on 3. So 3 is every answer but
+        # "allowed", also when svctl crashes.
+        code = subprocess.run([*command, "--hook"]).returncode
+        if code not in (3, 10):
+            print(f"[session-supervisor guard] blocked: svctl did not work (exit code {code})", file=sys.stderr)
+        sys.exit(0 if code == 10 else 3)
     os.execv(command[0], command)
 except (OSError, ValueError) as e:
-    # Exit code 1, as from any failure of the script: the guard hook blocks a call only on 3.
-    sys.exit(f"error: svctl cannot run: {e}; run setup again (Run setup in the plugin's settings)")
+    print(f"error: svctl cannot run: {e}; run setup again (Run setup in the plugin's settings)", file=sys.stderr)
+    sys.exit(3 if argv[:1] == ["guard"] else 1)

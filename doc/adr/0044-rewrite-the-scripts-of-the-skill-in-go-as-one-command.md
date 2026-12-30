@@ -8,6 +8,8 @@ Accepted
 
 Amends [3. Embed the skill in main.js and extract it on desktop](0003-embed-the-skill-in-main-js-and-extract-it-on-desktop.md)
 
+Amended by [45. Stop the calls the guard covers when it cannot judge them](0045-stop-the-calls-the-guard-covers-when-it-cannot-judge-them.md)
+
 ## Context
 
 Three scripts carry out the fixed procedures of the skill: `state_tool.py` (Python, about 8,600 lines), `sv.sh`, and `acp_in_dir.py`. The user asked whether a stricter language and one command would serve them better, judged by maintainability, security, and performance, without counting the work of the rewrite.

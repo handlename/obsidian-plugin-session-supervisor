@@ -33,6 +33,11 @@ FAILED = ["error"]
 SKIPPED_COMMANDS = ("version", "guard")
 # svctl compares its own version with the one of the extracted skill (test_switch.py), the script its text.
 OUTDATED_TOOL = re.compile(r', "the installed state_tool\.py differs from the extracted skill \([^"]*"')
+# The hooks that setup writes call svctl itself, and block when it does not work (ADR 45). Tested in test_switch.py.
+HOOKS = [(re.compile(r"""(?<="command": ")python3 ('?)(/[^'"\n]*)/state_tool\.py\1 (guard|digest) ([^;"\n]*)(?:; \[ \$\? -eq 3 \] && exit 2; exit 0)?(?="\n)"""), r"HOOK \2 \3 \4"),
+         # Go changes the hook that Python wrote.
+         (re.compile(r"(?m)^(?:exists|updated)(: .*/\.claude/settings\.json)$"), r"there\1"),
+         (re.compile(r"""(?<="command": ")('?)(/[^'"\n]*)/svctl\1 (guard|digest) ([^;"\n]*?)(?: --hook; code=[^\n]*; exit 2)?(?="\n)"""), r"HOOK \2 \3 \4")]
 real_run = subprocess.run
 real_mkdtemp = tempfile.mkdtemp
 
@@ -179,7 +184,16 @@ def same_files(go):
         shutil.rmtree(store, ignore_errors=True)
 
 
-def compare_run(go, argv, want, run, request, env, cwd, roots, same=lambda v: OUTDATED_TOOL.sub("", v) if isinstance(v, str) else v):
+def without_intended(value):
+    """value without what differs on purpose."""
+    if isinstance(value, str):
+        value = OUTDATED_TOOL.sub("", value)
+        for pattern, name in HOOKS:
+            value = pattern.sub(name, value)
+    return value
+
+
+def compare_run(go, argv, want, run, request, env, cwd, roots, same=without_intended):
     got, files = run(lambda: go.main(request, env, cwd))
     go.calls[f"command {argv[0] if argv else ''}"] += 1
     name = f"command {argv}"

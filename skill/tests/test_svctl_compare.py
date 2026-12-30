@@ -219,8 +219,9 @@ def test_guard_as_a_command(go, tmp_path):
               push % (b"", b"") + b" x", b"", b"{", b"null", b"[]", b"3", b'"git push"', b'{"tool_name":["Bash"],"tool_input":{"command":"git push"}}',
               b'{"tool_name":"Bash","tool_input":{"command":"git push; echo ' + b"hc " * 2000 + b'"}}',
               *(write % v for v in (b"null", b'""', b"0", b"false", b"[]", b"{}", b"5", b'"/tmp"'))]
-    # Python cannot read these payloads and lets the call through; Go judges it.
-    stricter = {"surrogateescape": set(), "strict": {inputs[1]}}
+    # Python cannot read these payloads and lets the call through. Go judges it, or blocks what it cannot read (ADR 45).
+    unreadable = {push % (b"", b"") + b" x", b"\xef\xbb\xbf" + push % (b"", b""), b"", b"{", b"null", b"[]", b"3", b'"git push"'}
+    stricter = {"surrogateescape": set(unreadable), "strict": {inputs[1], *unreadable}}
     for errors in stricter:
         stricter[errors].add(write % b"5")
         env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PYTHONIOENCODING": f"utf-8:{errors}"}

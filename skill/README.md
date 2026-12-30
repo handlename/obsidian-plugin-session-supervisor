@@ -4,7 +4,7 @@ This skill turns one Claude Code session into a **supervisor** that delegates wo
 
 Every task and project is a note in an Obsidian vault. You delegate a task by setting its note to `backlog` / `agent`, answer the agent's questions inside the note, and follow progress on a kanban dashboard note (`Supervisor.md`), where a task with the note property `priority: A` (of `A`, `B`, `C`) stays at the top of its column even when nothing changed in it. The supervisor's runtime data lives in a validated `state.json` that survives context compaction, resume, `/clear`, and re-creation of the supervisor.
 
-The supervisor itself never edits, commits, or pushes. Changes go to workers, investigations go to subagents, and a PreToolUse guard installed by `setup` blocks out-of-directory edits and mutating git / jj / gh commands. A push or pull request happens only when you consent to it, and always by a worker.
+The supervisor itself never edits, commits, or pushes. Changes go to workers, investigations go to subagents, and a PreToolUse guard installed by `setup` blocks out-of-directory edits and mutating git / jj / gh commands. When the guard itself cannot run, it stops every command and edit until you select **Run setup** in the plugin. A push or pull request happens only when you consent to it, and always by a worker.
 
 ---
 
@@ -12,7 +12,7 @@ The supervisor itself never edits, commits, or pushes. Changes go to workers, in
 
 *   **Claude Code** (`claude`), running inside **Herdr** with `hc` (herdr-core) installed.
 *   Access to GitHub when `setup` runs, which downloads `svctl`, the tool of the skill, for macOS or Linux (arm64, amd64). Without it, or on another platform, **Go** to build `svctl` from the source in the skill.
-*   **Python 3** (standard library only) for the hooks, which call `svctl` through `state_tool.py`.
+*   **Python 3** (standard library only) only after the switch from a version with the Python scripts, for sessions and Agent Client registrations that still name them.
 *   **Obsidian** with the core **Bases** plugin for the kanban dashboard, and the [Session Supervisor](https://github.com/handlename/obsidian-plugin-session-supervisor) plugin (installed with BRAT) for the status and project commands and the kanban styles.
 
 ---
