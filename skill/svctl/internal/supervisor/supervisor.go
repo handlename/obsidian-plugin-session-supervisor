@@ -147,6 +147,9 @@ func printJSON(v any) {
 func Main(argv []string) (code int) {
 	command, values, err := args.Parse(argv, commands)
 	if err != nil {
+		if command == "session" { // the one command that the user types
+			fmt.Fprint(Stderr, sessionUsage())
+		}
 		fmt.Fprintf(Stderr, "svctl: error: %v\n", err)
 		return 2
 	}

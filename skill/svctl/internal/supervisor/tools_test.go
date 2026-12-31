@@ -187,7 +187,7 @@ func setupDir(t *testing.T) (root, dir string) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "gitconfig"))
 	os.WriteFile(filepath.Join(root, "gitconfig"), []byte("[user]\nname = x\nemail = x@example.invalid\n"), 0o600)
 	dir = filepath.Join(root, "sup")
-	if code, out := cli(t, "setup", "--dir", dir); code != 0 || strings.Count(out, "created: ") != 9 {
+	if code, out := cli(t, "setup", "--dir", dir); code != 0 || strings.Count(out, "created: ") != 8 {
 		t.Fatalf("setup: %d %s", code, out)
 	}
 	md := "## Locations\n- clone_root: " + root + "/src\n- work_root: " + root + "/work\n- worktree_root: " + root + "/trees\n- advisor: " + root + "/bin\n"
@@ -206,6 +206,9 @@ func expect(t *testing.T, wantCode int, want string, argv ...string) string {
 
 func TestSetupKeepsWhatIsThere(t *testing.T) {
 	_, dir := setupDir(t)
+	if _, err := os.Stat(filepath.Join(dir, "sv.sh")); err == nil {
+		t.Error("a new directory has sv.sh")
+	}
 	settings := filepath.Join(dir, ".claude/settings.json")
 	os.WriteFile(settings, []byte(`{"model": "sonnet", "hooks": {"PreToolUse": [{"matcher": "x", "hooks": []}]}}`), 0o600)
 	os.WriteFile(filepath.Join(dir, "sv.sh"), []byte("old"), 0o600)
@@ -300,7 +303,7 @@ func TestChat(t *testing.T) {
 
 func TestAdvisorBrief(t *testing.T) {
 	root, dir := setupDir(t)
-	out := expect(t, 0, "started by `sv.sh` in `"+root+"/bin`", "advisor-brief", "--dir", dir)
+	out := expect(t, 0, "started by `svctl session` in `"+root+"/bin`", "advisor-brief", "--dir", dir)
 	if strings.ContainsAny(out, "{}‵") {
 		t.Error("a field or a stand-in is left in the brief")
 	}

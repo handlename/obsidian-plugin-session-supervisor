@@ -5,8 +5,8 @@ import "github.com/handlename/obsidian-plugin-session-supervisor/skill/svctl/int
 // commands are the subcommands with their options; run has what they do.
 var commands = map[string][]args.Option{
 	"session": {
-		{Name: "action", Kind: args.Positional, Required: true, Choices: []string{"start", "restart", "stop", "chat", "advisor"}},
-		{Name: "--dir", Required: true},
+		{Name: "action", Kind: args.Positional, Required: true, Choices: sessionActionNames()},
+		{Name: "--dir"},
 	},
 	"setup": {
 		{Name: "--dir", Required: true},

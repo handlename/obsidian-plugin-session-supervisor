@@ -67,7 +67,7 @@ The sessions: `observe-hc` prints one row per herdr worker and manager, matched 
   - `foreign_session`: the manager started a terminal (the project's workers, which `launch-plan` starts under it, never count); add "Session `<name>` was started by the P-xxxx project manager; check it in Herdr".
   - Never process a turn or a report of a session in `previous_session_ids`.
 - A task whose `next_action` starts with `verify w-` or `approve R-` was deferred by an earlier version: verify the worker, or build the `approve_ok` candidate, now (turn-end.md 6.3 steps 5 and 6).
-- Stale waits: for each entry of `waits`, add the Hub wait (kind `hub`) or Review wait (kind `review`) user action of section 5 to the worker's task. A wait for a manager that is being started again is left out, and it counts anew from that start (also one by `sv.sh`). With no entry, change nothing.
+- Stale waits: for each entry of `waits`, add the Hub wait (kind `hub`) or Review wait (kind `review`) user action of section 5 to the worker's task. A wait for a manager that is being started again is left out, and it counts anew from that start (also one by `svctl session`). With no entry, change nothing.
 - Send the project manager a Roster update after a candidate in which one of its project's workers became `terminated` or `missing`, or was replaced (6.8, 6.9).
 
 Run the state-change set only when something differs.

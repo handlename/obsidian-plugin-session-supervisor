@@ -9,7 +9,7 @@ import (
 	"github.com/handlename/obsidian-plugin-session-supervisor/skill/svctl/internal/py"
 )
 
-// managersResumed is touched by sv.sh when it resumed a manager, which it cannot record in state.json.
+// managersResumed is touched by `svctl session` when it resumed a manager, which it cannot record in state.json.
 const managersResumed = ".supervisor/managers-resumed"
 
 // The question that earlier versions asked instead of a fourth replacement: acked when found, never asked again.

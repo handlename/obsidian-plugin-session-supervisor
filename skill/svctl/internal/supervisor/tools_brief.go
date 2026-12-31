@@ -96,7 +96,7 @@ func cmdWorkerRules(a args.Values) (int, error) {
 	return 0, nil
 }
 
-// advisorBrief is the brief of sv-advisor (passed with --append-system-prompt by sv.sh). It fails when `advisor` is not
+// advisorBrief is the brief of sv-advisor (passed with --append-system-prompt by `svctl session`). It fails when `advisor` is not
 // set or is not a directory outside the supervisor directory.
 func advisorBrief(dir string) (string, error) {
 	dir = locations.Real(dir)

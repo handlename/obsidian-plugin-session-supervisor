@@ -302,7 +302,7 @@ func sendArgv(state *Obj, ident, message, prefix string) ([]string, error) {
 }
 
 // resumeCommand is the directory and argv of the program that resumes the conversation of the herdr manager ident, without
-// a prompt: after a Herdr restart its kept terminal holds only a shell (`hc keep`), and sv.sh runs this in that shell
+// a prompt: after a Herdr restart its kept terminal holds only a shell (`hc keep`), and `svctl session` runs this in that shell
 // (launch-plan --resume --exec) so that the terminal keeps its address and the workers started under it stay its children.
 func resumeCommand(state *Obj, ident string, herdr *Obj, prefix string) (dir string, argv []string, err error) {
 	argv, err = resumeArgv(state, ident, herdr, prefix)
@@ -314,7 +314,7 @@ func resumeCommand(state *Obj, ident string, herdr *Obj, prefix string) (dir str
 }
 
 // resumeArgv is the `hc run` argv that resumes the conversation of the herdr manager ident in a new terminal under `sv`:
-// sv.sh's fallback when it cannot resume it in its own terminal (resumeCommand).
+// `svctl session`'s fallback when it cannot resume it in its own terminal (resumeCommand).
 func resumeArgv(state *Obj, ident string, herdr *Obj, prefix string) ([]string, error) {
 	kind, session, cwd, label, err := herdrTarget(state, ident)
 	if err != nil {
