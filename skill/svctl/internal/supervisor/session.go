@@ -52,8 +52,51 @@ func selfOutput(argv ...string) (string, int) {
 
 func warn(format string, a ...any) { fmt.Fprintf(Stderr, "warning: "+format+"\n", a...) }
 
+// sessionActions are what `session` does, with the lines of its usage.
+var sessionActions = [][]string{
+	{"start", "start sv, sv-watch, sv-chat, and sv-advisor (sv must not exist; sv-chat and sv-advisor only when they",
+		"do not exist, sv-advisor only with advisor in ## Locations),",
+		"resume the project managers a restart left as a shell or removed, and give the live ones a pane"},
+	{"restart", "end sv-watch and sv, then start them again (sv-chat and sv-advisor are left as they are),",
+		"resume the project managers a restart left as a shell or removed, and give the live ones a pane"},
+	{"stop", "end sv-watch, sv, sv-chat, and sv-advisor (workers and managers keep running)"},
+	{"chat", "end sv-chat, then start it again"},
+	{"advisor", "end sv-advisor, then start it again (needs advisor in ## Locations)"},
+}
+
+func sessionActionNames() []string {
+	var names []string
+	for _, action := range sessionActions {
+		names = append(names, action[0])
+	}
+	return names
+}
+
+func sessionUsage() string {
+	text := "usage: svctl session " + strings.Join(sessionActionNames(), "|") + " [--dir <supervisor directory>]\n" +
+		"Run it from a Herdr terminal other than sv. Without --dir it is the directory that this svctl is installed in.\n"
+	for _, action := range sessionActions {
+		text += fmt.Sprintf("  %-8s %s\n", action[0], strings.Join(action[1:], "\n"+strings.Repeat(" ", 11)))
+	}
+	return text
+}
+
+// ownDirectory is the supervisor directory whose .supervisor folder holds this svctl.
+func ownDirectory() (string, error) {
+	// As it was called first, so that a directory reached through a link keeps the name the user gave.
+	for _, path := range []string{Self, py.RealPath(Self)} {
+		if folder := filepath.Dir(path); filepath.Base(folder) == ".supervisor" {
+			return filepath.Dir(folder), nil
+		}
+	}
+	return "", fail("%s is not installed in a supervisor directory; name the directory with --dir", Self)
+}
+
 func cmdSession(a args.Values) (int, error) {
 	dir, err := filepath.Abs(a.S("dir"))
+	if !a.Given("dir") {
+		dir, err = ownDirectory()
+	}
 	if err != nil {
 		return 1, err
 	}

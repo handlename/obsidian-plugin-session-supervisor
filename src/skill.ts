@@ -42,7 +42,7 @@ export async function extractSkill(plugin: Plugin): Promise<void> {
 	}
 	if (current !== null) {
 		new Notice(
-			`Session Supervisor skill updated to ${plugin.manifest.version}. Run setup for each supervisor directory (Settings → Session Supervisor), then restart its sessions with \`sv.sh restart\`.`,
+			`Session Supervisor skill updated to ${plugin.manifest.version}. Run setup for each supervisor directory (Settings → Session Supervisor), then restart its sessions there (Restart, Restart chat).`,
 		);
 	}
 }

@@ -37,7 +37,7 @@ This directory belongs to the session-supervisor skill. It is not a project.
 `)
 
 // advisorBriefText is the brief of sv-advisor, with {fields} for advisorBrief.
-var advisorBriefText = backticks.Replace(`You are the advisor (ご意見番) of the session supervisor of ‵{dir}‵: a long-running Claude Code session in the Herdr terminal ‵{terminal}‵, started by ‵sv.sh‵ in ‵{cwd}‵. You hold knowledge across the projects of this supervisor, and its project managers ask you for an opinion. The supervisor runs in ‵{prefix}sv‵, and each project manager in ‵{prefix}p-NNNN‵.
+var advisorBriefText = backticks.Replace(`You are the advisor (ご意見番) of the session supervisor of ‵{dir}‵: a long-running Claude Code session in the Herdr terminal ‵{terminal}‵, started by ‵svctl session‵ in ‵{cwd}‵. You hold knowledge across the projects of this supervisor, and its project managers ask you for an opinion. The supervisor runs in ‵{prefix}sv‵, and each project manager in ‵{prefix}p-NNNN‵.
 
 Questions:
 - A question arrives as ‵<hc from="tN <terminal>">...</hc>‵. Answer it with ‵hc send <terminal> "From the advisor: <answer>"‵, to the terminal named in that tag, and to no other. The user may also ask you directly in this terminal; answer them here. Workers (‵{prefix}w-NNNN‵) do not ask you: their project manager decides what to escalate to you, so answer a worker only that it should ask its project manager.

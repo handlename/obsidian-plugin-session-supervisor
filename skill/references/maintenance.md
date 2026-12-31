@@ -39,7 +39,7 @@ The tasks in `waiting` / `external` (6.20) belong on the kanban `ユーザーの
 
 ## Uninstall
 
-1. Confirm no worker or manager is `running`, `idle`, or `needs_input` (reconcile first), and end `sv-watch` (`hc kill <name_prefix>sv-watch`, `hc rm <name_prefix>sv-watch`). Ask the user to end `sv-chat` themselves, or `sv` and `sv-chat` together with `<dir>/sv.sh stop` once this turn is over.
+1. Confirm no worker or manager is `running`, `idle`, or `needs_input` (reconcile first), and end `sv-watch` (`hc kill <name_prefix>sv-watch`, `hc rm <name_prefix>sv-watch`). Ask the user to end `sv-chat` themselves, or `sv` and `sv-chat` together with `<dir>/.supervisor/svctl session stop` once this turn is over.
 2. Ask the user to delete the supervisor directory themselves. The agent never deletes it.
 3. Leftover worktrees (kept for uncommitted changes, or from desktop-app workers of earlier versions) can be listed and removed by the user:
 
@@ -52,4 +52,4 @@ The tasks in `waiting` / `external` (6.20) belong on the kanban `ユーザーの
 
 ## Moving from the desktop app to Herdr
 
-Moving a supervisor from the desktop app to Herdr needs no state migration: run `setup` again and start `sv` and `sv-watch` in Herdr (`<dir>/sv.sh start`, [setup.md](setup.md), Starting the supervisor). The supervisor cannot take over workers and managers that still run in the app, and `commit` refuses a candidate that has one ([state-schema.md](state-schema.md), Removed forms): ask the user to finish or terminate them there, then record each as `intended_state: terminated` and `observed_state: terminated` (no `termination_consent` is needed), after verifying its result when its task still needs one.
+Moving a supervisor from the desktop app to Herdr needs no state migration: run `setup` again and start `sv` and `sv-watch` in Herdr (`<dir>/.supervisor/svctl session start`, [setup.md](setup.md), Starting the supervisor). The supervisor cannot take over workers and managers that still run in the app, and `commit` refuses a candidate that has one ([state-schema.md](state-schema.md), Removed forms): ask the user to finish or terminate them there, then record each as `intended_state: terminated` and `observed_state: terminated` (no `termination_consent` is needed), after verifying its result when its task still needs one.

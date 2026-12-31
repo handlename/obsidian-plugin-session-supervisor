@@ -275,11 +275,12 @@ def test_the_agent_that_agent_client_runs(old, skill):
 
 
 def test_sv_sh(switched):
+    """What an earlier plugin and a running session call."""
     sv = switched.dir / "sv.sh"
     assert os.access(sv, os.X_OK)
     for argv in ((), ("nonesuch",), ("--help",), ("stop", "x")):
         done = switched.run(sv, *argv)
-        assert done.returncode == 2 and done.stderr.startswith("usage: sv.sh start|restart|stop|chat|advisor\n")
+        assert done.returncode == 2 and done.stderr.startswith("usage: svctl session start|restart|stop|chat|advisor ")
     assert not switched.calls.exists()
     sv.chmod(0o644)
     switched.ok("/bin/bash", sv, "stop")  # as the plugin runs it
@@ -290,6 +291,37 @@ def test_sv_sh(switched):
     assert "No such file or directory: 'hc'" in switched.run("/bin/bash", sv, "stop").stderr
     done = switched.run("/bin/bash", sv, "advisor")
     assert done.returncode == 1 and "no advisor" in done.stderr
+    (switched.dir / ".supervisor/svctl").chmod(0o644)
+    done = switched.run("/bin/bash", sv, "stop")
+    assert done.returncode == 126 and "ermission denied" in done.stderr and "Run setup" in done.stderr
+
+
+def test_svctl_session(switched, skill):
+    """The command does what sv.sh does, in a directory without that file too, and setup does not bring it back."""
+    svctl, results = switched.dir / ".supervisor/svctl", []
+    for argv in ((switched.dir / "sv.sh", "stop"), (svctl, "session", "stop")):
+        switched.calls.unlink(missing_ok=True)
+        results.append((switched.ok(*argv), switched.calls.read_text()))
+    assert results[0] == results[1] and "hc kill sv\n" in results[0][1]
+    (switched.dir / "sv.sh").unlink()
+    assert "sv.sh" not in switched.ok("/bin/bash", skill / "scripts/setup.sh", "--dir", switched.dir)
+    assert not (switched.dir / "sv.sh").exists()
+    # The guard lets sv and a manager run what it let them run as sv.sh, and stops sv-chat, which has no use for it.
+    for role, blocked in (("", False), ("manager", False), ("chat", True)):
+        for command in (f"'{svctl}' session restart", f"sh -c \"'{svctl}' session stop\"", "env A=1 .supervisor/svctl session chat"):
+            done = switched.guard(role, {"tool_name": "Bash", "tool_input": {"command": command}})
+            assert done.returncode == (2 if blocked else 0), (role, command, done.stderr)
+
+
+def test_way_back_without_sv_sh(old, skill):
+    old.ok("/bin/bash", skill / "scripts/setup.sh", "--dir", old.dir)
+    (old.dir / "sv.sh").unlink()
+    assert f"created: {old.dir}/sv.sh" in old.setup_old()
+    assert (old.dir / "sv.sh").read_bytes() == (OLD / "assets/sv.sh").read_bytes()
+    assert old.restore_hooks().returncode == 0
+    (old.dir / ".supervisor/svctl").unlink()
+    old.ok(old.dir / "sv.sh", "stop")
+    assert "hc kill sv\n" in old.calls.read_text()
 
 
 def test_the_way_back(old, skill):

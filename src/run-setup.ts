@@ -36,7 +36,7 @@ const childProcess = () =>
 /**
  * Runs file with args and the PATH of the user's login shell: an Obsidian started from the Dock has a minimal PATH,
  * which would miss go, hc, and herdr-app, and would end up in `worker_path` of CLAUDE.md and in the sessions
- * sv.sh starts.
+ * svctl starts.
  */
 async function runWithLoginPath(
 	file: string,
@@ -55,11 +55,11 @@ async function runWithLoginPath(
 			),
 		));
 	const env = { ...process.env, ...(path ? { PATH: path } : {}) };
-	return new Promise((resolve) =>
+	return new Promise<SetupResult>((resolve) =>
 		execFile(file, args, { env, timeout }, (e, stdout, stderr) =>
 			resolve(setupResult(e, String(stdout), String(stderr))),
 		),
-	);
+	).catch((e: Error) => ({ ok: false, output: e.message })); // execFile throws for a program of another platform
 }
 
 /**
@@ -119,9 +119,15 @@ export function readClaudeMd(dir: string): string | undefined {
 	}
 }
 
+/** The program that runs a session command of the supervisor directory, and its arguments. */
+export const svCommandLine = (dir: string, command: SvCommand) => ({
+	tool: `${dir}/.supervisor/svctl`,
+	args: ["session", command, "--dir", dir],
+});
+
 /**
- * Runs `<dir>/sv.sh <command>`. /bin/bash runs it (worker_path may lack /bin), so a copy that lost its executable bit still works. Its PATH is
- * `worker_path` of CLAUDE.md when set, else the login shell's: sv.sh needs hc and herdr-app, which an interactive shell
+ * Runs `svctl session <command>` of the supervisor directory. Its PATH is
+ * `worker_path` of CLAUDE.md when set, else the login shell's: svctl needs hc and herdr-app, which an interactive shell
  * profile may be the only one to add, and passes this PATH on to the sessions it starts, like workers get worker_path.
  */
 export async function runSv(
@@ -129,29 +135,38 @@ export async function runSv(
 	command: SvCommand,
 ): Promise<SetupResult> {
 	// biome-ignore lint/style/useNodejsImportProtocol: esbuild keeps only the bare builtin names external
-	const { existsSync } = require("fs") as typeof import("fs");
+	const { statSync } = require("fs") as typeof import("fs");
 	// biome-ignore lint/style/useNodejsImportProtocol: esbuild keeps only the bare builtin names external
 	const { homedir } = require("os") as typeof import("os");
-	const script = `${expandHome(dir, homedir())}/sv.sh`;
-	if (!existsSync(script))
-		return { ok: false, output: `${script} is missing. Run setup first.` };
-	// sv.sh reports a missing CLAUDE.md itself.
+	const { tool, args } = svCommandLine(expandHome(dir, homedir()), command);
+	// An empty file would run as an empty script, which succeeds.
+	if (!statSync(tool, { throwIfNoEntry: false })?.size)
+		return {
+			ok: false,
+			output: `${tool} is missing or empty. Run setup first.`,
+		};
+	// svctl reports a missing CLAUDE.md itself.
 	const md = readClaudeMd(dir);
 	const path = md === undefined ? undefined : workerPath(md);
 	return svResult(
-		// ponytail: fixed 10-minute cap; sv.sh waits about 20 s for each project manager it resumes.
-		await runWithLoginPath("/bin/bash", [script, command], 600000, path),
+		// ponytail: fixed 10-minute cap; svctl waits about 20 s for each project manager it resumes.
+		await runWithLoginPath(tool, args, 600000, path),
 	);
 }
 
-/** The result of sv.sh, with a hint when it could not find hc or herdr-app. */
+/** The result of `svctl session`, with a hint when svctl could not run, or could not find hc or herdr-app. */
 export function svResult(result: SetupResult): SetupResult {
+	if (!result.ok && result.output.startsWith("spawn "))
+		return {
+			ok: false,
+			output: `${result.output}\nsvctl does not run on this machine. Run setup repairs it.`,
+		};
 	const missing = result.output.match(
 		/No such file or directory: '(hc|herdr-app)'/,
 	);
 	if (result.ok || !missing) return result;
 	return {
 		ok: false,
-		output: `${result.output}\n${missing[1]} was not found on the PATH sv.sh ran with. Add its directory to worker_path in ## Herdr of the supervisor's CLAUDE.md, or to PATH in your login shell's profile (for example ~/.zprofile).`,
+		output: `${result.output}\n${missing[1]} was not found on the PATH svctl ran with. Add its directory to worker_path in ## Herdr of the supervisor's CLAUDE.md, or to PATH in your login shell's profile (for example ~/.zprofile).`,
 	};
 }

@@ -54,7 +54,7 @@ export class SetupSettingTab extends PluginSettingTab {
 		this.showRoots(containerEl);
 	}
 
-	/** The supervisor directory (setup.sh with this vault as vault) and its sessions (sv.sh); desktop only. */
+	/** The supervisor directory (setup.sh with this vault as vault) and its sessions (svctl session); desktop only. */
 	private supervisorSetup(el: HTMLElement): void {
 		const adapter = this.app.vault.adapter;
 		if (!Platform.isDesktopApp || !(adapter instanceof FileSystemAdapter))
@@ -66,7 +66,7 @@ export class SetupSettingTab extends PluginSettingTab {
 		new Setting(el)
 			.setName("Directory")
 			.setDesc(
-				"Run setup downloads svctl, the tool of the skill, from the release of this plugin version when it is missing or outdated, places it, CLAUDE.md, sv.sh, and the hooks in this directory, with this vault as vault, and creates the root folder and dashboard of its ## Locations. Run it first, and again after editing ## Locations or updating the plugin: it only adds what is missing, updates a dashboard you have not edited, and keeps your values.",
+				"Run setup downloads svctl, the tool of the skill, from the release of this plugin version when it is missing or outdated, places it, CLAUDE.md, and the hooks in this directory, with this vault as vault, and creates the root folder and dashboard of its ## Locations. Run it first, and again after editing ## Locations or updating the plugin: it only adds what is missing, updates a dashboard you have not edited, and keeps your values.",
 			)
 			.addText((t) =>
 				t
@@ -115,7 +115,7 @@ export class SetupSettingTab extends PluginSettingTab {
 		new Setting(el)
 			.setName("Supervisor sessions")
 			.setDesc(
-				"Start and end the sessions of the directory above in Herdr, with its sv.sh. The Herdr app must be running.",
+				"Start and end the sessions of the directory above in Herdr, with its svctl. The Herdr app must be running.",
 			)
 			.setHeading();
 		const sessions = el.createDiv();
@@ -176,7 +176,7 @@ export class SetupSettingTab extends PluginSettingTab {
 								if (
 									(command === "restart" || command === "stop") &&
 									!window.confirm(
-										`sv.sh ${command}: end the running sv session?`,
+										`svctl session ${command}: end the running sv session?`,
 									)
 								)
 									return;
@@ -192,8 +192,8 @@ export class SetupSettingTab extends PluginSettingTab {
 								}
 								new Notice(
 									result.ok
-										? `sv.sh ${command} done.`
-										: `sv.sh ${command} failed.`,
+										? `svctl session ${command} done.`
+										: `svctl session ${command} failed.`,
 								);
 								output.setText(result.output);
 								output.toggleClass("mod-warning", !result.ok);

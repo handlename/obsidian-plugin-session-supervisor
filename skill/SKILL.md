@@ -17,7 +17,7 @@ One supervisor session, Claude Code running in the Herdr terminal `sv` in a dedi
 
 The supervisor decides where to delegate without asking the user: it picks the most likely target directory (cloning a repository or creating a work directory under the `## Locations` of `<dir>/CLAUDE.md` when none exists), routes a follow-up request to its existing task, and replaces a worker that went missing or unverified. It asks about delegation only when a worker is not progressing or replacements reached their limit (6.8), or when a request from a note names no place it can resolve (6.1 step 2; asked in the note, not in this chat).
 
-A task may belong to a **project** (6.10): an id, a name, a context document (a GitHub issue or a Notion page), a project directory under `work_root`, and a **project manager** session that the supervisor starts there. The manager only reads (repositories, PRs, the context document) and returns decisions in a `project-report` block: verdicts on the reviews the supervisor requests after verifying a project worker's `done` (the worker is kept, and later terminated, only after an approval), redo work, new-task proposals (started only after the user approves), and questions (a question about one task goes to that task's note, so the project note holds only project-level questions and the knowledge, `## 知見`, that the tasks taught). Project workers send questions about other work of the project to the manager directly and wait with `awaiting_manager`. When `## Locations` sets `advisor`, an **advisor** session (ご意見番, `sv-advisor`, started by `sv.sh`, not tracked in `state.json`) holds knowledge across projects, and managers ask it for opinions (6.10). Tasks without a project behave as before.
+A task may belong to a **project** (6.10): an id, a name, a context document (a GitHub issue or a Notion page), a project directory under `work_root`, and a **project manager** session that the supervisor starts there. The manager only reads (repositories, PRs, the context document) and returns decisions in a `project-report` block: verdicts on the reviews the supervisor requests after verifying a project worker's `done` (the worker is kept, and later terminated, only after an approval), redo work, new-task proposals (started only after the user approves), and questions (a question about one task goes to that task's note, so the project note holds only project-level questions and the knowledge, `## 知見`, that the tasks taught). Project workers send questions about other work of the project to the manager directly and wait with `awaiting_manager`. When `## Locations` sets `advisor`, an **advisor** session (ご意見番, `sv-advisor`, started by `svctl session`, not tracked in `state.json`) holds knowledge across projects, and managers ask it for opinions (6.10). Tasks without a project behave as before.
 
 Determinism lives in `svctl` (a Go command that `setup` puts at `<dir>/.supervisor/svctl`; a bare `svctl` below means this file): validated atomic commits, status derivation, note writing, the recovery digest, report parsing, the project roster, wait timeouts, read-only git / gh facts (`observe`), and the mapping of a manager's report to actions. The supervisor (the LLM) only operates sessions through `hc` and `svctl`, delegates investigations to subagents, and makes judgments.
 
@@ -30,14 +30,14 @@ Reference files. Sections 4 to 8 keep in this file what every turn needs and a s
 - [references/state-schema.md](references/state-schema.md): schema 3, the domain view, note props, note events, `state.json` fields, status derivation, invariants, report-to-artifact mapping
 - [references/worker-prompt.md](references/worker-prompt.md), [references/manager-prompt.md](references/manager-prompt.md), [references/observer-brief.md](references/observer-brief.md): the worker, project manager, and observer briefs, the messages sent to them, and the `supervisor-report` / `project-report` blocks
 - [references/capability-check.md](references/capability-check.md): the Capability check (section 2) and the observed facts about `hc` and Claude Code (F1-F11, S1-S9, C1-C4)
-- [references/setup.md](references/setup.md): `setup`, `## Locations`, `## Herdr`, `name_prefix`, the guard, the files `setup` places, the plugin, note tags, the Vault interview, starting with `sv.sh` (section 3)
+- [references/setup.md](references/setup.md): `setup`, `## Locations`, `## Herdr`, `name_prefix`, the guard, the files `setup` places, the plugin, note tags, the Vault interview, starting with `svctl session` (section 3)
 - [references/follow-ups-format.md](references/follow-ups-format.md): the `## Follow-ups` and `## Merge-ready` rules of `<dir>/CLAUDE.md`
 - [references/note-format.md](references/note-format.md): examples and layout of what `commit --notes` writes
 - [references/maintenance.md](references/maintenance.md): sections 9 and 10, and updating dashboards and kanbans from earlier versions (6.5)
 - [references/state-change-details.md](references/state-change-details.md): section 4 details (artifacts, work branches, completion report, `follow-ups`, figures, explainer pages)
 - [references/user-actions.md](references/user-actions.md): section 5 details
 - [references/intake-launch.md](references/intake-launch.md) (6.1-6.2.2), [references/turn-end.md](references/turn-end.md) (6.3), [references/reconciliation.md](references/reconciliation.md) (6.4), [references/task-changes.md](references/task-changes.md) (6.6-6.9), [references/projects.md](references/projects.md) (6.10-6.12), [references/note-events.md](references/note-events.md) (6.13-6.14), [references/queues-batches-prs.md](references/queues-batches-prs.md) (6.15-6.20), [references/cloud-workers.md](references/cloud-workers.md) (cloud workers), [references/degraded-modes.md](references/degraded-modes.md) (section 8), [references/verification.md](references/verification.md) (Verification)
-- [assets/chat-CLAUDE.md](assets/chat-CLAUDE.md): the brief of `sv-chat` (6.14), copied to `<dir>/chat/CLAUDE.md`; [assets/sv.sh](assets/sv.sh): the user's script that starts, restarts, and stops `sv`, `sv-watch`, and `sv-chat`, copied to `<dir>/sv.sh`
+- [assets/chat-CLAUDE.md](assets/chat-CLAUDE.md): the brief of `sv-chat` (6.14), copied to `<dir>/chat/CLAUDE.md`
 
 In the commands below, `<skill-dir>` is the directory containing this SKILL.md and `<dir>` is the supervisor directory.
 
@@ -69,7 +69,7 @@ Decide which case applies before anything else:
 
 ### 1. Core rules
 
-The core rules are in [references/core-rules.md](references/core-rules.md). `sv.sh` starts `sv` with them in its system prompt, so that they survive compaction. If your system prompt has no part titled "Session supervisor: core rules", read that file now and after every compaction, before you act, and tell the user once to run `<dir>/sv.sh restart`.
+The core rules are in [references/core-rules.md](references/core-rules.md). `svctl session` starts `sv` with them in its system prompt, so that they survive compaction. If your system prompt has no part titled "Session supervisor: core rules", read that file now and after every compaction, before you act, and tell the user once to run `<dir>/.supervisor/svctl session restart`.
 
 ### 2. Capabilities
 
@@ -97,8 +97,8 @@ Run the Capability check in [references/capability-check.md](references/capabili
 
 ### 3. Setup
 
-Read [references/setup.md](references/setup.md) when you set up a supervisor directory (Entry, section 0, or a differing version in the Capability check), run the Vault interview, or tell the user how to start the supervisor (`sv.sh`, "Starting the supervisor"), and when you need the details of `## Locations` and `## Herdr` in `<dir>/CLAUDE.md`, the terminal names with a `name_prefix`, the exact rules of the guard, the files `setup` places (`chat/`, `sv.sh`, the dashboard), the plugin's commands and styles, or the note tags.
-`sv.sh` is the user's script: `sv` never runs it (it would end `sv` itself).
+Read [references/setup.md](references/setup.md) when you set up a supervisor directory (Entry, section 0, or a differing version in the Capability check), run the Vault interview, or tell the user how to start the supervisor (`svctl session`, "Starting the supervisor"), and when you need the details of `## Locations` and `## Herdr` in `<dir>/CLAUDE.md`, the terminal names with a `name_prefix`, the exact rules of the guard, the files `setup` places (`chat/`, `svctl`, the dashboard), the plugin's commands and styles, or the note tags.
+`svctl session` is for the user: `sv` never runs it (it would end `sv` itself).
 
 ### 4. The state-change set
 

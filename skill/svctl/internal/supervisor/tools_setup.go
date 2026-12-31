@@ -349,10 +349,13 @@ func installAsset(name, dest string) ([]reported, error) {
 	return []reported{{status, dest}}, err
 }
 
-// setupLauncher writes <dir>/sv.sh, the user's script that starts, restarts, and stops sv, sv-watch, and sv-chat. It is
-// overwritten when it differs, like chat/CLAUDE.md, so that it keeps starting the sessions as this version expects.
+// setupLauncher makes the <dir>/sv.sh of an earlier version call `svctl session`, for the sessions, plugins, and habits
+// that name it. A directory without one gets none (ADR 46).
 func setupLauncher(dir string) ([]reported, error) {
 	dest := py.Join(dir, "sv.sh")
+	if !py.Exists(dest) {
+		return nil, nil
+	}
 	report, err := installAsset("assets/sv.sh", dest)
 	if err != nil || report[0].status == "skipped" {
 		return report, err

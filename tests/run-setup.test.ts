@@ -1,10 +1,21 @@
 import type { ExecFileException } from "node:child_process";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	expandHome,
 	locations,
 	pathFromEnv,
+	runSv,
 	setupResult,
+	svCommandLine,
 	svResult,
 	workerPath,
 } from "../src/run-setup";
@@ -40,13 +51,13 @@ describe("run-setup", () => {
 		});
 	});
 
-	it("adds a hint when sv.sh could not find hc or herdr-app", () => {
+	it("adds a hint when svctl could not find hc or herdr-app", () => {
 		const failed = {
 			ok: false,
 			output: "error: [Errno 2] No such file or directory: 'hc'",
 		};
 		expect(svResult(failed).output).toMatch(
-			/hc was not found on the PATH sv.sh ran with/,
+			/hc was not found on the PATH svctl ran with/,
 		);
 		const other = {
 			ok: false,
@@ -55,6 +66,39 @@ describe("run-setup", () => {
 		expect(svResult(other)).toBe(other);
 		const done = { ok: true, output: "" };
 		expect(svResult(done)).toBe(done);
+	});
+
+	it("runs svctl itself, for its own directory", () => {
+		expect(svCommandLine("/d", "chat")).toEqual({
+			tool: "/d/.supervisor/svctl",
+			args: ["session", "chat", "--dir", "/d"],
+		});
+	});
+
+	it("names the cause and the repair when svctl is missing or cannot run", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "run-sv-"));
+		const tool = join(dir, ".supervisor/svctl");
+		mkdirSync(join(dir, ".supervisor"));
+		// worker_path spares the login shell.
+		writeFileSync(join(dir, "CLAUDE.md"), "## Herdr\n\n- worker_path: /bin\n");
+		const run = async () => await runSv(dir, "stop");
+		try {
+			expect((await run()).output).toMatch(/is missing or empty. Run setup/);
+			writeFileSync(tool, "", { mode: 0o755 });
+			expect((await run()).output).toMatch(/is missing or empty. Run setup/);
+			writeFileSync(tool, "#!/bin/sh\necho $*\n");
+			chmodSync(tool, 0o644);
+			const refused = await run();
+			expect(refused.ok).toBe(false);
+			expect(refused.output).toMatch(/EACCES[\s\S]*Run setup repairs it/);
+			chmodSync(tool, 0o755);
+			expect(await run()).toEqual({
+				ok: true,
+				output: `session stop --dir ${dir}`,
+			});
+		} finally {
+			rmSync(dir, { recursive: true });
+		}
 	});
 
 	it("reads worker_path of ## Herdr only", () => {

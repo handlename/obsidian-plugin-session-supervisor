@@ -38,6 +38,8 @@ HOOKS = [(re.compile(r"""(?<="command": ")python3 ('?)(/[^'"\n]*)/state_tool\.py
          # Go changes the hook that Python wrote.
          (re.compile(r"(?m)^(?:exists|updated)(: .*/\.claude/settings\.json)$"), r"there\1"),
          (re.compile(r"""(?<="command": ")('?)(/[^'"\n]*)/svctl\1 (guard|digest) ([^;"\n]*?)(?: --hook; code=[^\n]*; exit 2)?(?="\n)"""), r"HOOK \2 \3 \4")]
+# setup of svctl creates no sv.sh (ADR 46). Tested in test_switch.py.
+LAUNCHER = [(re.compile(r"(?m)^created: .*/sv\.sh\n"), "")]
 real_run = subprocess.run
 real_mkdtemp = tempfile.mkdtemp
 
@@ -188,7 +190,7 @@ def without_intended(value):
     """value without what differs on purpose."""
     if isinstance(value, str):
         value = OUTDATED_TOOL.sub("", value)
-        for pattern, name in HOOKS:
+        for pattern, name in HOOKS + LAUNCHER:
             value = pattern.sub(name, value)
     return value
 
@@ -207,6 +209,8 @@ def compare_run(go, argv, want, run, request, env, cwd, roots, same=without_inte
             go.differ(f"{name}: {key}", want[key], got[key])
     after = snapshot(roots)
     for path in sorted(after.keys() | files.keys()):
+        if argv[:1] == ["setup"] and path.endswith("/sv.sh") and path not in files:
+            continue
         if tuple(map(same, after.get(path, ()))) != tuple(map(same, files.get(path, ()))):
             go.differ(f"{name}: file {path}", after.get(path), files.get(path))
 

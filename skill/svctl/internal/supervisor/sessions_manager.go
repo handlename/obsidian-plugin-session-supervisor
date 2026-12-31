@@ -64,7 +64,7 @@ func gone(session *Obj) bool {
 
 // waits are the workers whose wait for their project manager crossed a threshold and has no wait user action yet. The user
 // can do nothing about a wait for a manager that the supervisor starts again (recorded so, or in restarting: project ids),
-// and the wait counts anew from that start, or from resumedAt, when sv.sh last resumed managers.
+// and the wait counts anew from that start, or from resumedAt, when `svctl session` last resumed managers.
 func waits(state *Obj, now any, hubMinutes, reviewMinutes int, restarting []any, resumedAt any) ([]any, error) {
 	nowT, ok := parseTime(now)
 	if !ok {
@@ -165,7 +165,7 @@ func restartDue(manager *Obj, now py.Time) (time.Time, bool) {
 }
 
 // vanishedManagers are the handles of the running herdr managers whose terminal is gone from `hc ls --all` (ownTerminals)
-// and that can be resumed: after a machine or Herdr restart sv.sh resumes them (launch-plan --resume --run). A manager with
+// and that can be resumed: after a machine or Herdr restart `svctl session` resumes them (launch-plan --resume --run). A manager with
 // `resumed_at` already had its resume and is left to the supervisor (references/projects.md 6.12); one of a project on hold
 // stays stopped.
 func vanishedManagers(state *Obj, terminals []any) []string {

@@ -38,7 +38,7 @@ It creates, among others:
 | `<dir>/state.json` | Runtime state, written only through `svctl commit`. |
 | `<dir>/CLAUDE.md` | `## Locations` (`clone_root`, `work_root`, `worktree_root`, `vault`, `root`, `reference`, `attachments`, `name_prefix`, `herdr_space`, ...) and `## Herdr` (`max_workers`, `worker_path`). |
 | `<dir>/.claude/settings.json` | The SessionStart hook (re-injects a digest after compaction) and the PreToolUse guard. |
-| `<dir>/sv.sh` | Starts, restarts, and stops the supervisor's sessions. |
+| `<dir>/.supervisor/svctl` | The command of the skill. You use `svctl session`, which starts, restarts, and stops the supervisor's sessions. |
 | `<dir>/chat/` | The directory of `sv-chat`, the conversational front end. |
 | `<vault>/Supervisor.md` | The kanban dashboard note (`<vault>/<root>/Supervisor.md` when `root` sets the notes folder in a shared vault). |
 
@@ -51,7 +51,7 @@ Before the first worker in a git repository, open that repository once with `cla
 From any Herdr terminal other than `sv`:
 
 ```bash
-~/supervisor/sv.sh start
+~/supervisor/.supervisor/svctl session start
 ```
 
 | Subcommand | What it does |
@@ -61,6 +61,8 @@ From any Herdr terminal other than `sv`:
 | `stop` | Stops `sv`, `sv-watch`, `sv-chat`, and `sv-advisor`. Workers and managers keep running; the next `sv` takes them over. |
 | `chat` | Restarts `sv-chat`. |
 | `advisor` | Restarts `sv-advisor`. |
+
+The settings tab of the plugin has the same operations (**Supervisor sessions**). When the shell cannot run `svctl` (`no such file`, `permission denied`, `exec format error`), select **Run setup** there, or run `setup.sh` again. A directory from an earlier version also has `sv.sh`, which only calls `svctl session`; it goes away in a later version.
 
 After Herdr restarts (a machine restart, for example), every terminal with a pane is kept, but its program is replaced by a login shell. `start` and `restart` end such a project manager terminal and resume the manager's conversation in a new one under `sv` (`launch-plan --resume`: `claude --resume <session_id>`, no new prompt). When a manager's terminal is gone altogether (Herdr did not keep it), `start` and `restart` resume its conversation in a new terminal under `sv` the same way; the supervisor does so too when it finds such a manager while running (references/projects.md 6.12). While a project is open, the supervisor starts a stopped manager again by itself, without asking: it resumes the conversation, or starts a new manager when that is not possible. A manager that keeps ending right after its start is started less and less often, down to once an hour, and the project note says so. The manager of a project that is closed or on hold stays stopped. Workers are not resumed: they end, and the supervisor replaces them as usual.
 
@@ -72,7 +74,7 @@ The sessions it starts:
 *   **`sv-advisor`** (optional): the advisor (ご意見番), started only when `## Locations` sets `advisor: <directory>`. It runs in that directory, holds knowledge across projects, and answers the project managers' questions. It does no work unless the `AGENTS.md` / `CLAUDE.md` of its directory tells it to (for example to keep a wiki up to date from the questions).
 *   **`w-NNNN`** (workers) and **`p-NNNN`** (project managers): started by `sv`.
 
-To run a second supervisor in the same Herdr, set it up in another directory and give it a `name_prefix` in `## Locations` (for example `work-`): all of its terminal names then carry it (`work-sv`, `work-w-0001`, ...), and each supervisor sees and messages only its own terminals. With `herdr_space`, `sv.sh` gives `sv`, `sv-chat`, and the project managers their panes in that Herdr space; a terminal that already has a pane stays where it is until `sv.sh restart` or `sv.sh chat` starts it again.
+To run a second supervisor in the same Herdr, set it up in another directory and give it a `name_prefix` in `## Locations` (for example `work-`): all of its terminal names then carry it (`work-sv`, `work-w-0001`, ...), and each supervisor sees and messages only its own terminals. With `herdr_space`, `svctl session` gives `sv`, `sv-chat`, and the project managers their panes in that Herdr space; a terminal that already has a pane stays where it is until `svctl session restart` or `svctl session chat` starts it again.
 
 ---
 
