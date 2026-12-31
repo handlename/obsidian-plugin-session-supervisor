@@ -22,7 +22,7 @@ Alternatives considered:
 - The command is `<dir>/.supervisor/svctl session start|restart|stop|chat|advisor`, the same `svctl` that the hooks and the sessions call. Without `--dir` it works on the supervisor directory it is installed in.
 - The actions and their usage text are defined only in `svctl`, which prints them for a wrong or missing action. The plugin runs `svctl session` itself, and all instructions name it.
 - `setup` no longer creates `sv.sh`. It turns one that an earlier version made into a file that only passes its arguments to `svctl session`, and says how to repair an `svctl` that the shell cannot run.
-- `sv.sh` goes away in the change that removes the Python version: at the earliest two weeks after the release with the switch, and once every supervisor directory in use was set up by it and its sessions were restarted. `setup` then deletes a `sv.sh` that is exactly this file.
+- `sv.sh` goes away in the change that removes the Python version: at the earliest two weeks after the release with the switch, and once every supervisor directory in use was set up by it and its sessions were restarted. `setup` then deletes a `sv.sh` that is exactly this file. Nothing changes for `state_tool.py` and `acp_in_dir.py`: they stay, as ADR 44 says.
 
 ## Consequences
 

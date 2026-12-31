@@ -25,7 +25,7 @@ With `--vault <path>` (absolute or starting with `~`), `setup` writes `vault: <p
 
 `svctl` then tries itself, guard included, in `<dir>/.supervisor/` before it replaces the installed one. When it cannot be had or does not work, `setup` says why, and the installed version stays in use. `setup` can still fail later, for example at a vault it cannot write; `svctl` is in use then, so fix the cause and run `setup` again.
 
-`setup` also leaves files at the paths of the scripts that `svctl` replaced (ADR 44): `<dir>/.supervisor/state_tool.py`, `<dir>/sv.sh` (only where an earlier `setup` made it), and in the skill `scripts/state_tool.py` and `scripts/acp_in_dir.py`. They only call `svctl`, so that running sessions, hooks, registered agents, and an earlier plugin that name them keep working. Name `svctl` in anything new. They go away together with the Python version (ADR 46).
+`setup` also leaves files at the paths of the scripts that `svctl` replaced (ADR 44): `<dir>/.supervisor/state_tool.py`, `<dir>/sv.sh` (only where an earlier `setup` made it), and in the skill `scripts/state_tool.py` and `scripts/acp_in_dir.py`. They only call `svctl`, so that running sessions, hooks, registered agents, and an earlier plugin that name them keep working. Name `svctl` in anything new. Only `sv.sh` goes away together with the Python version (ADR 46). `state_tool.py`, in the supervisor directory and in the skill, and `acp_in_dir.py` stay (ADR 44): without `<dir>/.supervisor/state_tool.py`, the hook of an earlier version, which a closed project may still have, lets every call through.
 
 To go back to the version with the Python scripts:
 
